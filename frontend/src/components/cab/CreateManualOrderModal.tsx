@@ -1,0 +1,822 @@
+import React, { useState, useEffect, useMemo } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
+import { useToast } from "@/hooks/use-toast";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Car,
+  Bike,
+  Navigation,
+  Clock,
+  Loader2,
+  MapPin,
+  Sparkles,
+  Phone,
+  User,
+  PlusCircle,
+  AlertCircle,
+  Truck,
+  Bus,
+} from "lucide-react";
+import {
+  DEFAULT_PRICING,
+  VehiclePricing,
+  VehicleModel,
+  PricingConfigMap,
+} from "./VehiclePricingSettings";
+
+interface CreateManualOrderModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onOrderCreated: () => void;
+}
+
+type ServiceCategoryType = "transport" | "rent_a_car" | "driver_hire" | "delivery";
+type VehicleKey = "car" | "van" | "three_wheeler" | "motorbike" | "lorry" | "bus";
+
+const VEHICLE_OPTIONS: { key: VehicleKey; label: string; icon: string }[] = [
+  { key: "car", label: "Car", icon: "🚗" },
+  { key: "van", label: "Van", icon: "🚐" },
+  { key: "three_wheeler", label: "Three-wheeler", icon: "🛺" },
+  { key: "motorbike", label: "Bike", icon: "🏍️" },
+  { key: "lorry", label: "Lorry", icon: "🚚" },
+  { key: "bus", label: "Bus", icon: "🚌" },
+];
+
+export default function CreateManualOrderModal({
+  isOpen,
+  onClose,
+  onOrderCreated,
+}: CreateManualOrderModalProps) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+
+  // Service Type
+  const [serviceType, setServiceType] = useState<ServiceCategoryType>("transport");
+
+  // Customer Details
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+
+  // Route Details
+  const [pickupAddress, setPickupAddress] = useState("");
+  const [dropoffAddress, setDropoffAddress] = useState("");
+  const [distanceKm, setDistanceKm] = useState<number>(0);
+  const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
+  const [distanceSource, setDistanceSource] = useState<string | null>(null);
+
+  // Booking & Schedule
+  const [bookingType, setBookingType] = useState<"now" | "schedule">("now");
+  const [scheduledTime, setScheduledTime] = useState("");
+  const [tripType, setTripType] = useState<"one_way" | "round_trip">("one_way");
+
+  // Vehicle Category & Model Selection
+  const [selectedVehicleKey, setSelectedVehicleKey] = useState<VehicleKey>("car");
+  const [selectedModelId, setSelectedModelId] = useState<string>("");
+  const [pricingConfig, setPricingConfig] = useState<PricingConfigMap>(DEFAULT_PRICING);
+
+  // Fare Details (Auto-calculated with manual override option)
+  const [totalFare, setTotalFare] = useState<number>(0);
+  const [isFareOverridden, setIsFareOverridden] = useState(false);
+
+  // Extra Attributes
+  const [isAc, setIsAc] = useState(true);
+  const [isNonAc, setIsNonAc] = useState(false);
+  const [isSingleDay, setIsSingleDay] = useState(true);
+  const [isMoreDay, setIsMoreDay] = useState(false);
+  const [isHighroof, setIsHighroof] = useState(false);
+  const [isFlatroof, setIsFlatroof] = useState(false);
+  const [specialInstructions, setSpecialInstructions] = useState("");
+
+  // Submitting
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Load latest pricing settings from DB
+  useEffect(() => {
+    async function loadPricing() {
+      try {
+        let query = supabase
+          .schema("central_cab")
+          .from("settings")
+          .select("value")
+          .eq("key", "cab_pricing");
+
+        if (user?.id) {
+          query = query.eq("user_id", user.id);
+        }
+
+        const { data } = await query.order("updated_at", { ascending: false }).limit(1).maybeSingle();
+        if (data?.value && typeof data.value === "object") {
+          const merged: PricingConfigMap = { ...DEFAULT_PRICING };
+          const loaded = data.value as any;
+          for (const k of Object.keys(DEFAULT_PRICING)) {
+            if (loaded[k]) {
+              merged[k] = {
+                ...DEFAULT_PRICING[k],
+                ...loaded[k],
+                models: Array.isArray(loaded[k].models) && loaded[k].models.length > 0
+                  ? loaded[k].models
+                  : DEFAULT_PRICING[k]?.models || [],
+              };
+            }
+          }
+          setPricingConfig(merged);
+        }
+      } catch (err) {
+        console.warn("Failed to load cab_pricing in CreateManualOrderModal:", err);
+      }
+    }
+    if (isOpen) {
+      loadPricing();
+    }
+  }, [isOpen, user]);
+
+  // Current category configuration
+  const currentCategoryConfig: VehiclePricing = useMemo(() => {
+    return pricingConfig[selectedVehicleKey] || DEFAULT_PRICING[selectedVehicleKey] || {
+      label: selectedVehicleKey,
+      base_price: 500,
+      per_km_rate: 150,
+      coverage_km: 2,
+      discount_percentage: 10,
+      models: [],
+    };
+  }, [pricingConfig, selectedVehicleKey]);
+
+  // Available models for currently selected vehicle category
+  const availableModels: VehicleModel[] = useMemo(() => {
+    if (Array.isArray(currentCategoryConfig.models) && currentCategoryConfig.models.length > 0) {
+      return currentCategoryConfig.models;
+    }
+    return DEFAULT_PRICING[selectedVehicleKey]?.models || [];
+  }, [currentCategoryConfig, selectedVehicleKey]);
+
+  // Auto-select first model whenever category changes
+  useEffect(() => {
+    if (availableModels.length > 0) {
+      setSelectedModelId(availableModels[0].id || "");
+    } else {
+      setSelectedModelId("");
+    }
+  }, [selectedVehicleKey, availableModels]);
+
+  // Active selected model
+  const activeModel: Partial<VehicleModel> | undefined = useMemo(() => {
+    return availableModels.find((m) => m.id === selectedModelId) || availableModels[0];
+  }, [availableModels, selectedModelId]);
+
+  // Auto-calculate fare when distance, model, or trip type changes
+  useEffect(() => {
+    if (isFareOverridden) return;
+
+    const basePrice = Number(activeModel?.base_price ?? currentCategoryConfig.base_price) || 0;
+    const perKmRate = Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 0;
+    const coverageKm = Number(activeModel?.coverage_km ?? currentCategoryConfig.coverage_km) || 0;
+    const discountPercentage = Number(activeModel?.discount_percentage ?? currentCategoryConfig.discount_percentage) || 0;
+
+    const effectiveDistance = tripType === "round_trip" ? distanceKm * 2 : distanceKm;
+    const chargeableKm = Math.max(0, effectiveDistance - coverageKm);
+    let calculated = basePrice + chargeableKm * perKmRate;
+
+    if (tripType === "round_trip" && discountPercentage > 0) {
+      const discount = calculated * (discountPercentage / 100);
+      calculated = Math.max(0, calculated - discount);
+    }
+
+    setTotalFare(Math.max(basePrice, Math.round(calculated)));
+  }, [distanceKm, activeModel, currentCategoryConfig, tripType, isFareOverridden]);
+
+  // Auto-calculate distance via resolve-location-central_cab
+  const handleCalculateDistance = async () => {
+    if (!pickupAddress.trim() || !dropoffAddress.trim()) {
+      toast({
+        title: "Pickup & Drop-off Required",
+        description: "Please enter both pickup and destination locations to calculate route distance.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      setIsCalculatingDistance(true);
+      setDistanceSource(null);
+
+      const { data, error } = await supabase.functions.invoke("resolve-location-central_cab", {
+        body: { from: pickupAddress.trim(), to: dropoffAddress.trim() },
+      });
+
+      if (!error && data?.ok && data.distance_km) {
+        const km = Number(data.distance_km);
+        setDistanceKm(km);
+        setIsFareOverridden(false);
+        setDistanceSource(`${data.source || "OSRM Road Routing"} (${km} KM)`);
+        toast({
+          title: "Distance Calculated",
+          description: `Route distance: ${km} KM via road routing.`,
+        });
+      } else {
+        toast({
+          title: "Notice",
+          description: "Could not auto-calculate GPS distance. You can type the KM manually.",
+        });
+      }
+    } catch (err: any) {
+      console.warn("Distance calculate error:", err);
+      toast({
+        title: "Distance Error",
+        description: "Failed to calculate road route. You can manually enter the KM.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsCalculatingDistance(false);
+    }
+  };
+
+  // Generate prefix-based sequential order code (e.g. Hir 001, Rnt 001, Drv 001, Del 001)
+  const generateNewOrderCode = async (prefix: string): Promise<string> => {
+    try {
+      const { data, error } = await supabase
+        .schema("central_cab")
+        .from("orders")
+        .select("order_code")
+        .ilike("order_code", `${prefix} %`)
+        .order("created_at", { ascending: false })
+        .limit(50);
+
+      if (!error && Array.isArray(data)) {
+        let maxNum = 0;
+        for (const row of data) {
+          const match = String(row.order_code || "").match(/\d+/);
+          if (match) {
+            const val = parseInt(match[0], 10);
+            if (!isNaN(val) && val > maxNum) {
+              maxNum = val;
+            }
+          }
+        }
+        const nextNum = maxNum + 1;
+        return `${prefix} ${String(nextNum).padStart(3, "0")}`;
+      }
+    } catch (e) {
+      console.warn("Error getting order sequence:", e);
+    }
+    return `${prefix} ${Date.now().toString().slice(-4)}`;
+  };
+
+  // Submit and create order in DB
+  const handleCreateOrder = async () => {
+    // Basic validation
+    if (!customerName.trim()) {
+      toast({ title: "Customer Name Required", description: "Please enter customer's name.", variant: "destructive" });
+      return;
+    }
+
+    const cleanPhone = customerPhone.replace(/\D/g, "");
+    if (!cleanPhone || cleanPhone.length < 9) {
+      toast({
+        title: "Valid Phone Required",
+        description: "Please enter a valid customer WhatsApp / phone number (at least 9 digits).",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // Standardize Sri Lankan phone number (077... -> 9477...)
+    let formattedPhone = cleanPhone;
+    if (formattedPhone.startsWith("0")) {
+      formattedPhone = "94" + formattedPhone.slice(1);
+    } else if (!formattedPhone.startsWith("94") && formattedPhone.length === 9) {
+      formattedPhone = "94" + formattedPhone;
+    }
+
+    if (!pickupAddress.trim()) {
+      toast({ title: "Pickup Location Required", description: "Please provide a pickup location.", variant: "destructive" });
+      return;
+    }
+
+    if (serviceType !== "rent_a_car" && !dropoffAddress.trim()) {
+      toast({ title: "Drop-off Location Required", description: "Please provide a drop-off location.", variant: "destructive" });
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+
+      // Determine prefix according to service category
+      let codePrefix = "Hir";
+      if (serviceType === "rent_a_car") codePrefix = "Rnt";
+      else if (serviceType === "driver_hire") codePrefix = "Drv";
+      else if (serviceType === "delivery") codePrefix = "Del";
+
+      const orderCode = await generateNewOrderCode(codePrefix);
+
+      // Vehicle display name
+      const variationName = activeModel?.name || currentCategoryConfig.label || selectedVehicleKey;
+      const vehicleTypeDisplay = `${currentCategoryConfig.label} (${variationName})`;
+
+      // Schedule string
+      const schedTime =
+        bookingType === "schedule" && scheduledTime.trim()
+          ? scheduledTime.trim()
+          : "Immediate (Now)";
+
+      // Custom fields payload
+      const customFields = {
+        manual_creation: true,
+        created_by_admin: true,
+        created_at_utc: new Date().toISOString(),
+        vehicle_model_id: selectedModelId,
+        vehicle_variation_name: variationName,
+        is_ac: isAc,
+        is_non_ac: isNonAc,
+        is_single_day: isSingleDay,
+        is_more_day: isMoreDay,
+        is_highroof: isHighroof,
+        is_flatroof: isFlatroof,
+        raw_data: {
+          driver_date_duration: isMoreDay ? `${schedTime} for multi-days` : schedTime,
+          rent_duration: isMoreDay ? "Multi-day" : "1 Day",
+        },
+      };
+
+      const { data: newOrder, error } = await supabase
+        .schema("central_cab")
+        .from("orders")
+        .insert([
+          {
+            user_id: user?.id,
+            order_code: orderCode,
+            service_type: serviceType,
+            customer_name: customerName.trim(),
+            customer_phone: formattedPhone,
+            whatsapp_phone: formattedPhone,
+            pickup_address: pickupAddress.trim(),
+            dropoff_address: dropoffAddress.trim() || pickupAddress.trim(),
+            distance_km: Number(distanceKm) || 0,
+            base_price: Number(activeModel?.base_price ?? currentCategoryConfig.base_price) || 0,
+            per_km_rate: Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 0,
+            coverage_km: Number(activeModel?.coverage_km ?? currentCategoryConfig.coverage_km) || 0,
+            discount_percentage: Number(activeModel?.discount_percentage ?? currentCategoryConfig.discount_percentage) || 0,
+            total_fare: Number(totalFare) || 0,
+            total_amount: Number(totalFare) || 0,
+            vehicle_type: vehicleTypeDisplay,
+            booking_type: bookingType,
+            scheduled_time: schedTime,
+            trip_type: tripType,
+            special_instructions: specialInstructions.trim() || null,
+            status: "pending",
+            broadcasted_groups: [],
+            order_items: [],
+            custom_fields: customFields,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+        ])
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      toast({
+        title: "🎉 Order Created Successfully!",
+        description: `Manual order #${orderCode} has been recorded in the Dispatch Center.`,
+      });
+
+      onOrderCreated();
+      onClose();
+    } catch (err: any) {
+      console.error("Manual order creation failed:", err);
+      toast({
+        title: "Order Creation Failed",
+        description: err.message || "Could not save manual order.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-2xl sm:max-w-3xl w-[95vw] max-h-[92vh] flex flex-col p-0 overflow-hidden shadow-2xl">
+        {/* Header */}
+        <div className="p-5 pb-4 border-b bg-background shrink-0">
+          <DialogHeader>
+            <div className="flex items-center gap-2">
+              <Badge className="bg-primary text-primary-foreground font-mono font-bold text-xs">
+                MANUAL ENTRY
+              </Badge>
+              <DialogTitle className="text-lg font-bold flex items-center gap-1.5">
+                <PlusCircle className="h-5 w-5 text-primary" />
+                Create Manual Booking
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-xs mt-1">
+              Add phone-in or walk-in customer bookings with auto-distance and dynamic pricing calculation.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
+
+        {/* Scrollable Form Body */}
+        <div className="overflow-y-auto p-5 sm:p-6 space-y-5 flex-1 text-xs">
+          {/* 1. Service Type Tabs */}
+          <div className="space-y-1.5">
+            <Label className="font-bold text-muted-foreground uppercase tracking-wider text-[11px]">
+              1. Service Category *
+            </Label>
+            <Tabs
+              value={serviceType}
+              onValueChange={(v) => setServiceType(v as ServiceCategoryType)}
+              className="w-full"
+            >
+              <TabsList className="grid grid-cols-2 sm:grid-cols-4 h-9">
+                <TabsTrigger value="transport" className="text-xs gap-1 font-semibold">
+                  🚖 Cab / Taxi
+                </TabsTrigger>
+                <TabsTrigger value="rent_a_car" className="text-xs gap-1 font-semibold">
+                  🚗 Rent a Car
+                </TabsTrigger>
+                <TabsTrigger value="driver_hire" className="text-xs gap-1 font-semibold">
+                  👨‍✈️ Driver Hire
+                </TabsTrigger>
+                <TabsTrigger value="delivery" className="text-xs gap-1 font-semibold">
+                  📦 Delivery
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+
+          {/* 2. Customer Information */}
+          <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
+            <div className="font-bold text-foreground flex items-center gap-1.5">
+              <User className="h-4 w-4 text-primary" />
+              <span>Customer Details</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Customer Name *</Label>
+                <Input
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="e.g. John Doe"
+                  className="h-8 text-xs font-medium"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">WhatsApp / Phone Number *</Label>
+                <div className="relative">
+                  <Input
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="e.g. 0771234567 or 94771234567"
+                    className="h-8 text-xs font-medium pl-7 font-mono"
+                  />
+                  <Phone className="h-3.5 w-3.5 absolute left-2 top-2.5 text-muted-foreground" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Route & Distance Calculation */}
+          <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="font-bold text-foreground flex items-center gap-1.5">
+                <MapPin className="h-4 w-4 text-emerald-600" />
+                <span>Route & Distance</span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCalculateDistance}
+                disabled={isCalculatingDistance || !pickupAddress.trim() || !dropoffAddress.trim()}
+                className="h-7 text-xs gap-1.5 border-primary/30 text-primary hover:bg-primary/10"
+              >
+                {isCalculatingDistance ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                )}
+                <span>Auto-Calculate Road Distance</span>
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
+                  Pickup Location (From) *
+                </Label>
+                <Input
+                  value={pickupAddress}
+                  onChange={(e) => setPickupAddress(e.target.value)}
+                  placeholder="e.g. Colombo Fort or Batticaloa town"
+                  className="h-8 text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs text-red-700 dark:text-red-400 font-semibold">
+                  Drop-off Location (To) {serviceType === "rent_a_car" ? "(Optional)" : "*"}
+                </Label>
+                <Input
+                  value={dropoffAddress}
+                  onChange={(e) => setDropoffAddress(e.target.value)}
+                  placeholder="e.g. Kandy Clock Tower"
+                  className="h-8 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1 border-t">
+              <div className="flex items-center gap-2">
+                <Label className="font-semibold shrink-0">Distance (KM):</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={distanceKm || ""}
+                  onChange={(e) => {
+                    setDistanceKm(Math.max(0, Number(e.target.value) || 0));
+                    setIsFareOverridden(false);
+                  }}
+                  className="w-24 h-8 text-center font-bold text-xs"
+                  placeholder="0"
+                />
+              </div>
+              {distanceSource && (
+                <Badge variant="outline" className="text-[11px] text-emerald-700 bg-emerald-50 border-emerald-300">
+                  ✨ {distanceSource}
+                </Badge>
+              )}
+            </div>
+          </div>
+
+          {/* 4. Vehicle Category & Model Variations */}
+          <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
+            <div className="font-bold text-foreground flex items-center gap-1.5">
+              <Car className="h-4 w-4 text-blue-600" />
+              <span>Vehicle & Dynamic Pricing</span>
+            </div>
+
+            {/* Vehicle Category Chips */}
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {VEHICLE_OPTIONS.map((item) => {
+                const isSelected = selectedVehicleKey === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setSelectedVehicleKey(item.key);
+                      setIsFareOverridden(false);
+                    }}
+                    className={`p-2 rounded-lg border text-center transition-all ${
+                      isSelected
+                        ? "bg-primary text-primary-foreground font-bold shadow-xs border-primary"
+                        : "bg-background hover:bg-slate-100 dark:hover:bg-slate-800 text-foreground"
+                    }`}
+                  >
+                    <div className="text-base">{item.icon}</div>
+                    <div className="text-[11px] mt-0.5 truncate">{item.label}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Models / Variations for selected category */}
+            {availableModels.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <Label className="text-xs font-semibold text-muted-foreground">Select Model / Variation:</Label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {availableModels.map((m) => {
+                    const isSelected = selectedModelId === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedModelId(m.id || "");
+                          setIsFareOverridden(false);
+                        }}
+                        className={`p-2.5 rounded-lg border text-left transition-all ${
+                          isSelected
+                            ? "bg-blue-50 dark:bg-blue-950/40 border-blue-500 shadow-2xs"
+                            : "bg-background hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        <div className="font-bold text-xs flex items-center justify-between">
+                          <span>{m.name}</span>
+                          {isSelected && <Badge className="text-[10px] h-4 px-1.5">Selected</Badge>}
+                        </div>
+                        {m.description && (
+                          <div className="text-[10px] text-muted-foreground truncate mt-0.5">
+                            {m.description}
+                          </div>
+                        )}
+                        <div className="text-[11px] font-semibold text-primary mt-1">
+                          Base: Rs {m.base_price || currentCategoryConfig.base_price} | Rs {m.per_km_rate || currentCategoryConfig.per_km_rate}/km
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Fare Summary & Custom Adjustment */}
+            <div className="p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 flex flex-wrap items-center justify-between gap-3 mt-2">
+              <div className="space-y-0.5">
+                <span className="text-[11px] text-muted-foreground font-semibold">Calculated Total Fare</span>
+                <div className="text-lg font-black text-emerald-700 dark:text-emerald-400">
+                  LKR {Number(totalFare).toLocaleString("en-US")}
+                </div>
+                <div className="text-[10px] text-muted-foreground">
+                  Based on {distanceKm} KM ({tripType === "round_trip" ? "Round Trip" : "One Way"})
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Label className="text-xs font-semibold shrink-0">Adjust Fare (LKR):</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={totalFare || ""}
+                  onChange={(e) => {
+                    setTotalFare(Number(e.target.value) || 0);
+                    setIsFareOverridden(true);
+                  }}
+                  className="w-28 h-8 font-black text-xs text-right bg-white dark:bg-slate-900 border"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 5. Schedule & Trip Details */}
+          <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
+            <div className="font-bold text-foreground flex items-center gap-1.5">
+              <Clock className="h-4 w-4 text-amber-600" />
+              <span>Schedule & Conditions</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Booking Timing</Label>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={bookingType === "now" ? "default" : "outline"}
+                    onClick={() => setBookingType("now")}
+                    className="h-8 text-xs flex-1"
+                  >
+                    Immediate (Now)
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={bookingType === "schedule" ? "default" : "outline"}
+                    onClick={() => setBookingType("schedule")}
+                    className="h-8 text-xs flex-1"
+                  >
+                    Schedule Date
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs">Trip Direction</Label>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={tripType === "one_way" ? "default" : "outline"}
+                    onClick={() => setTripType("one_way")}
+                    className="h-8 text-xs flex-1"
+                  >
+                    One Way
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={tripType === "round_trip" ? "default" : "outline"}
+                    onClick={() => setTripType("round_trip")}
+                    className="h-8 text-xs flex-1"
+                  >
+                    Round Trip
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {bookingType === "schedule" && (
+              <div className="space-y-1 pt-1">
+                <Label className="text-xs">Scheduled Date & Time *</Label>
+                <Input
+                  value={scheduledTime}
+                  onChange={(e) => setScheduledTime(e.target.value)}
+                  placeholder="e.g. Tomorrow 09:00 AM or 2026/12/15 at 8:00 PM"
+                  className="h-8 text-xs font-medium"
+                />
+              </div>
+            )}
+
+            {/* Condition Checkboxes */}
+            <div className="pt-2 border-t grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              <label className="flex items-center gap-1.5 cursor-pointer font-medium">
+                <Checkbox
+                  checked={isAc}
+                  onCheckedChange={(v) => {
+                    setIsAc(!!v);
+                    if (v) setIsNonAc(false);
+                  }}
+                />
+                <span>AC</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer font-medium">
+                <Checkbox
+                  checked={isNonAc}
+                  onCheckedChange={(v) => {
+                    setIsNonAc(!!v);
+                    if (v) setIsAc(false);
+                  }}
+                />
+                <span>Non-AC</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer font-medium">
+                <Checkbox
+                  checked={isSingleDay}
+                  onCheckedChange={(v) => {
+                    setIsSingleDay(!!v);
+                    if (v) setIsMoreDay(false);
+                  }}
+                />
+                <span>Single-day</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer font-medium">
+                <Checkbox
+                  checked={isMoreDay}
+                  onCheckedChange={(v) => {
+                    setIsMoreDay(!!v);
+                    if (v) setIsSingleDay(false);
+                  }}
+                />
+                <span>More-day</span>
+              </label>
+            </div>
+          </div>
+
+          {/* 6. Special Instructions */}
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Special Instructions / Customer Notes (Optional)</Label>
+            <Textarea
+              value={specialInstructions}
+              onChange={(e) => setSpecialInstructions(e.target.value)}
+              placeholder="e.g. Customer requested infant car seat, airport terminal pickup..."
+              rows={2}
+              className="text-xs leading-relaxed"
+            />
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="p-4 border-t bg-slate-50 dark:bg-slate-900/60 flex items-center justify-between shrink-0">
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSubmitting}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleCreateOrder}
+            disabled={isSubmitting}
+            className="gap-1.5 bg-primary text-primary-foreground font-bold px-4"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Creating Order...</span>
+              </>
+            ) : (
+              <>
+                <PlusCircle className="h-4 w-4" />
+                <span>Create & Record Order</span>
+              </>
+            )}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

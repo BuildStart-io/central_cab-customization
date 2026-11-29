@@ -32,10 +32,12 @@ import {
   Eye,
   AlertTriangle,
   UserCheck,
+  Plus,
 } from "lucide-react";
 import OrderDetailDispatchCard from "./OrderDetailDispatchCard";
 import { DriverGroup } from "./CabSystemSettings";
 import DriverAssignConfirmModal from "./DriverAssignConfirmModal";
+import CreateManualOrderModal from "./CreateManualOrderModal";
 
 export interface CabOrder {
   id: string;
@@ -72,6 +74,7 @@ export default function CabOrdersList() {
   const [activeServiceTab, setActiveServiceTab] = useState<"taxi" | "rent" | "driver_hire" | "all">("taxi");
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [confirmModalOrder, setConfirmModalOrder] = useState<CabOrder | null>(null);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [activeStageTab, setActiveStageTab] = useState<"all" | "pending" | "dispatched" | "confirmation" | "confirmed" | "cancelled">("all");
 
   const { user } = useAuth();
@@ -341,19 +344,29 @@ export default function CabOrdersList() {
               Live customer ride and rental requests. Review routes and send to driver groups with one click.
             </CardDescription>
           </div>
-          <Button
-            onClick={() => {
-              setRefreshing(true);
-              fetchOrders();
-            }}
-            variant="outline"
-            size="sm"
-            disabled={refreshing || loading}
-            className="gap-1.5 text-xs"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={() => setIsCreateModalOpen(true)}
+              size="sm"
+              className="gap-1.5 text-xs bg-primary text-primary-foreground font-bold shadow-xs hover:bg-primary/90"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Create Manual Booking
+            </Button>
+            <Button
+              onClick={() => {
+                setRefreshing(true);
+                fetchOrders();
+              }}
+              variant="outline"
+              size="sm"
+              disabled={refreshing || loading}
+              className="gap-1.5 text-xs"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+          </div>
         </div>
 
           {/* Service Filter Tabs */}
@@ -703,6 +716,13 @@ export default function CabOrdersList() {
             driverGroups={getGroupsForOrder(confirmModalOrder).groups}
           />
         )}
+
+        {/* Manual Order Creation Modal */}
+        <CreateManualOrderModal
+          isOpen={isCreateModalOpen}
+          onClose={() => setIsCreateModalOpen(false)}
+          onOrderCreated={fetchOrders}
+        />
       </CardContent>
     </Card>
   );
