@@ -126,6 +126,21 @@ serve(async (req) => {
         },
       });
 
+      // If initial sendPoll failed due to a temporary WAHA/WebJS internal glitch (e.g. 500 error), retry once after a short delay
+      if (!res.ok && res.status >= 500) {
+        console.warn(`[send-whatsapp-central_cab] sendPoll temporary error [${res.status}], retrying in 800ms...`);
+        await new Promise((r) => setTimeout(r, 800));
+        res = await wahaFetch("/api/sendPoll", {
+          session: sessionName,
+          chatId,
+          poll: {
+            name: poll.name,
+            options: poll.options,
+            multipleAnswers: Boolean(poll.multipleAnswers || false),
+          },
+        });
+      }
+
       // Graceful fallback to text menu if sendPoll fails on WAHA (unless session is offline)
       if (!res.ok) {
         const pollErr = await res.text();

@@ -1,10 +1,11 @@
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -16,25 +17,30 @@ import {
 import {
   Car,
   Bike,
-  Truck,
-  Bus,
-  Package,
   Navigation,
   Phone,
   Clock,
   CheckCircle2,
   XCircle,
-  Volume2,
   RefreshCw,
   Loader2,
   MapPin,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Send,
+  Eye,
+  AlertTriangle,
+  UserCheck,
 } from "lucide-react";
+import OrderDetailDispatchCard from "./OrderDetailDispatchCard";
+import { DriverGroup } from "./CabSystemSettings";
+import DriverAssignConfirmModal from "./DriverAssignConfirmModal";
 
 export interface CabOrder {
   id: string;
   order_code: string;
-  service_type: "transport" | "delivery";
+  service_type: string;
   customer_name: string;
   customer_phone: string;
   vehicle_type: string;
@@ -48,21 +54,76 @@ export interface CabOrder {
   total_fare: number;
   status: "pending" | "assigned" | "confirmed" | "completed" | "cancelled";
   assigned_voice_url?: string;
+  broadcasted_groups?: any[];
+  special_instructions?: string;
   created_at: string;
+  custom_fields?: any;
 }
 
 export default function CabOrdersList() {
   const [orders, setOrders] = useState<CabOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [driverGroups, setDriverGroups] = useState<DriverGroup[]>([]);
+  const [hireGroups, setHireGroups] = useState<DriverGroup[]>([]);
+  const [rentCarGroups, setRentCarGroups] = useState<DriverGroup[]>([]);
+  const [driverHireGroups, setDriverHireGroups] = useState<DriverGroup[]>([]);
+  const [activeServiceTab, setActiveServiceTab] = useState<"taxi" | "rent" | "driver_hire" | "all">("taxi");
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [confirmModalOrder, setConfirmModalOrder] = useState<CabOrder | null>(null);
+  const [activeStageTab, setActiveStageTab] = useState<"all" | "pending" | "dispatched" | "confirmation" | "confirmed" | "cancelled">("all");
+
   const { user } = useAuth();
   const { toast } = useToast();
 
   useEffect(() => {
     if (user) {
       fetchOrders();
+      fetchSettings();
     }
   }, [user]);
+
+  const fetchSettings = async () => {
+    try {
+      const { data } = await supabase
+        .schema("central_cab")
+        .from("settings")
+        .select("value")
+        .eq("key", "cab_system_settings")
+        .maybeSingle();
+
+      if (data?.value) {
+        const val = data.value;
+        const parsedHire = Array.isArray(val.hire_driver_groups) ? val.hire_driver_groups : [];
+        const parsedRent = Array.isArray(val.rent_a_car_groups) ? val.rent_a_car_groups : [];
+        const parsedDriver = Array.isArray(val.driver_hire_groups) ? val.driver_hire_groups : [];
+        const fallback = Array.isArray(val.target_driver_groups) ? val.target_driver_groups : [];
+
+        setHireGroups(parsedHire.length > 0 ? parsedHire : fallback);
+        setRentCarGroups(parsedRent);
+        setDriverHireGroups(parsedDriver);
+        setDriverGroups(parsedHire.length > 0 ? [...parsedHire, ...parsedRent, ...parsedDriver] : fallback);
+      }
+    } catch (err) {
+      console.warn("Load settings error:", err);
+    }
+  };
+
+  // Strictly isolate driver groups by service so orders do NOT collide
+  const getGroupsForOrder = (order: CabOrder): { groups: DriverGroup[]; serviceCategory: string } => {
+    const sType = String(order.service_type || "").toLowerCase();
+    const code = String(order.order_code || "").toUpperCase();
+
+    if (sType.includes("rent") || code.startsWith("RNT")) {
+      return { groups: rentCarGroups, serviceCategory: "Rent a Car" };
+    }
+    if (sType.includes("driver") || code.startsWith("DRV") || code.startsWith("DH")) {
+      return { groups: driverHireGroups, serviceCategory: "Driver Hire" };
+    }
+    // Default: Hire Drivers (covers both Short Trips "ride_now", "HIRS", Bike, Tuk and Long Distance "ride_schedule", "HIR", Outstation, Car, Van)
+    return { groups: hireGroups, serviceCategory: "Hire Drivers (Short & Long)" };
+  };
 
   const fetchOrders = async () => {
     try {
@@ -77,7 +138,11 @@ export default function CabOrdersList() {
       if (error) {
         console.error("Fetch cab orders error:", error);
       } else {
-        setOrders(data || []);
+        const orderList = data || [];
+        setOrders(orderList);
+        if (orderList.length > 0 && !expandedOrderId) {
+          setExpandedOrderId(orderList[0].id);
+        }
       }
     } catch (err) {
       console.error("Load orders error:", err);
@@ -114,25 +179,154 @@ export default function CabOrdersList() {
     }
   };
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
+  const handleBroadcastCancellation = async (order: CabOrder, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    try {
+      setCancellingOrderId(order.id);
+      const groups = order.broadcasted_groups || [];
+      if (groups.length === 0) {
+        toast({
+          title: "No Driver Groups",
+          description: "This order was not previously broadcasted to any driver groups.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      const cancelText = `🚫 *ඇණවුම අවලංගු කරන ලදී (Order Cancelled)*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n📁 *සේවාව:* ${order.service_type || "Transport"}\n━━━━━━━━━━━━━━━━━━━━\nමෙම වෙන්කිරීම පාරිභෝගිකයා විසින් අවලංගු කර ඇති බැවින් තවදුරටත් වලංගු නොවේ.`;
+
+      const queueRows = groups.map((g: any) => {
+        const chatId = g.chat_id || g.group_chat_id || (driverGroups.find((dg) => dg.name === g.group_name)?.chat_id) || g.group_name;
+        return {
+          order_code: order.order_code,
+          user_id: user?.id || order.id,
+          group_chat_id: chatId,
+          group_name: g.group_name || "Driver Group",
+          message_text: cancelText,
+          status: "pending",
+        };
+      });
+
+      const { error: insErr } = await supabase
+        .schema("central_cab")
+        .from("order_broadcast_queue")
+        .insert(queueRows);
+
+      if (insErr) throw insErr;
+
+      supabase.functions
+        .invoke("send-broadcast-central_cab", {
+          body: { trigger: "admin_manual_cancel_send", orderCode: order.order_code },
+        })
+        .catch((err) => console.warn("Trigger send-broadcast cancel error:", err));
+
+      // Also send private WhatsApp alert to assigned driver if one was assigned
+      const assignedDriverPhone = order.custom_fields?.assigned_driver_phone;
+      if (assignedDriverPhone) {
+        supabase.functions
+          .invoke("send-whatsapp-central_cab", {
+            body: {
+              to: assignedDriverPhone,
+              message: `🚫 *CENTRAL CAB - HIRE CANCELLED / අවලංගු කරන ලදී*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n👤 *Customer:* ${order.customer_name}\n━━━━━━━━━━━━━━━━━━━━\n⚠️ This assigned hire has been cancelled by the customer/admin. Please do NOT proceed to pickup.`,
+            },
+          })
+          .catch((err) => console.warn("Driver cancellation dispatch error:", err));
+      }
+
+      const updatedCustom = {
+        ...(order.custom_fields || {}),
+        cancel_broadcasted: true,
+        cancel_broadcasted_at: new Date().toISOString(),
+      };
+
+      await supabase
+        .schema("central_cab")
+        .from("orders")
+        .update({
+          custom_fields: updatedCustom,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id);
+
+      toast({
+        title: "🚫 Cancellation Alert Broadcasted!",
+        description: `Order #${order.order_code} cancellation alert dispatched to ${groups.length} driver group(s).`,
+      });
+
+      fetchOrders();
+    } catch (err: any) {
+      toast({
+        title: "Cancel Broadcast Failed",
+        description: err.message || "Failed to broadcast cancellation.",
+        variant: "destructive",
+      });
+    } finally {
+      setCancellingOrderId(null);
+    }
+  };
+
+  const getStatusBadge = (order: CabOrder) => {
+    const isCancelled = order.status === "cancelled";
+    const isBroadcasted = Array.isArray(order.broadcasted_groups) && order.broadcasted_groups.length > 0;
+
+    if (isCancelled) {
+      if (isBroadcasted) {
+        return (
+          <Badge variant="destructive" className="bg-red-600 hover:bg-red-700 font-bold gap-1 text-[11px]">
+            <XCircle className="h-3 w-3" />
+            Cancelled (Dispatched)
+          </Badge>
+        );
+      }
+      return (
+        <Badge variant="destructive" className="bg-rose-100 text-rose-800 border-rose-300 font-bold text-[11px]">
+          Cancelled
+        </Badge>
+      );
+    }
+
+    switch (order.status) {
       case "confirmed":
         return <Badge className="bg-emerald-500 hover:bg-emerald-600">Confirmed</Badge>;
       case "assigned":
-        return <Badge className="bg-blue-500 hover:bg-blue-600">Assigned</Badge>;
+        return <Badge className="bg-blue-600 hover:bg-blue-700">Dispatched</Badge>;
       case "completed":
         return <Badge variant="outline" className="text-muted-foreground border-muted-foreground">Completed</Badge>;
-      case "cancelled":
-        return <Badge variant="destructive">Cancelled</Badge>;
       case "pending":
       default:
-        return <Badge variant="secondary" className="bg-amber-100 text-amber-800 border-amber-300">Pending Driver</Badge>;
+        return <Badge variant="secondary" className="bg-amber-100 text-amber-900 border-amber-300 font-bold">Pending Review</Badge>;
     }
   };
 
   const formatLKR = (amount: number) => {
     return `LKR ${Number(amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
   };
+
+  // Filter orders by service tab and stage sub-tab
+  const filteredOrders = orders.filter((order) => {
+    let serviceMatch = true;
+    if (activeServiceTab === "driver_hire") {
+      serviceMatch = order.service_type === "driver_hire" || Boolean(order.service_type?.includes("driver"));
+    } else if (activeServiceTab === "rent") {
+      serviceMatch = order.service_type === "rent_a_car" || Boolean(order.service_type?.includes("rent"));
+    } else if (activeServiceTab === "taxi") {
+      serviceMatch = !order.service_type?.includes("rent") && !order.service_type?.includes("driver");
+    }
+
+    if (!serviceMatch) return false;
+
+    if (activeStageTab === "all") return true;
+    if (activeStageTab === "pending") return order.status === "pending";
+    if (activeStageTab === "dispatched") return order.status === "assigned";
+    if (activeStageTab === "confirmation") {
+      // Sub-tab for orders waiting for driver/owner assignment
+      return order.status !== "cancelled" && (!order.custom_fields?.assigned_driver_phone || order.status !== "confirmed");
+    }
+    if (activeStageTab === "confirmed") return order.status === "confirmed";
+    if (activeStageTab === "cancelled") return order.status === "cancelled";
+
+    return true;
+  });
 
   return (
     <Card className="border shadow-sm">
@@ -141,10 +335,10 @@ export default function CabOrdersList() {
           <div>
             <CardTitle className="text-lg font-bold flex items-center gap-2">
               <Car className="h-5 w-5 text-primary" />
-              Ceylon Central Cabs & Delivery Bookings
+              Central Cab Bookings & Dispatch Center
             </CardTitle>
             <CardDescription className="text-xs">
-              Live customer ride & delivery requests with distance calculations and driver voice updates.
+              Live customer ride and rental requests. Review routes and send to driver groups with one click.
             </CardDescription>
           </div>
           <Button
@@ -161,6 +355,105 @@ export default function CabOrdersList() {
             Refresh
           </Button>
         </div>
+
+          {/* Service Filter Tabs */}
+          <div className="pt-2">
+            <Tabs
+              value={activeServiceTab}
+              onValueChange={(val) => setActiveServiceTab(val as any)}
+              className="w-full"
+            >
+              <TabsList className="grid grid-cols-2 sm:grid-cols-4 max-w-xl">
+                <TabsTrigger value="taxi" className="text-xs font-bold gap-1.5">
+                  <span>🚖 Taxi & Cabs</span>
+                  <span className="text-[10px] opacity-75">
+                    ({orders.filter((o) => !o.service_type?.includes("rent") && !o.service_type?.includes("driver")).length})
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="rent" className="text-xs font-bold gap-1.5">
+                  <span>🚗 Rent a Car</span>
+                  <span className="text-[10px] opacity-75">
+                    ({orders.filter((o) => o.service_type?.includes("rent")).length})
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="driver_hire" className="text-xs font-bold gap-1.5">
+                  <span>👨‍✈️ Driver Hire</span>
+                  <span className="text-[10px] opacity-75">
+                    ({orders.filter((o) => o.service_type?.includes("driver")).length})
+                  </span>
+                </TabsTrigger>
+                <TabsTrigger value="all" className="text-xs font-bold gap-1.5">
+                  <span>📋 All Orders</span>
+                  <span className="text-[10px] opacity-75">({orders.length})</span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+
+          {/* Stage Sub-Tabs (All, Pending, Dispatched, Confirmation, Confirmed, Cancelled) */}
+          <div className="pt-3 flex flex-wrap items-center gap-1.5 border-t mt-2">
+            <Button
+              size="sm"
+              variant={activeStageTab === "all" ? "default" : "outline"}
+              className="h-7 text-xs font-semibold px-2.5 rounded-full"
+              onClick={() => setActiveStageTab("all")}
+            >
+              All Bookings ({orders.length})
+            </Button>
+            <Button
+              size="sm"
+              variant={activeStageTab === "pending" ? "default" : "outline"}
+              className="h-7 text-xs font-semibold px-2.5 rounded-full"
+              onClick={() => setActiveStageTab("pending")}
+            >
+              Pending Review ({orders.filter((o) => o.status === "pending").length})
+            </Button>
+            <Button
+              size="sm"
+              variant={activeStageTab === "dispatched" ? "default" : "outline"}
+              className="h-7 text-xs font-semibold px-2.5 rounded-full"
+              onClick={() => setActiveStageTab("dispatched")}
+            >
+              Dispatched ({orders.filter((o) => o.status === "assigned").length})
+            </Button>
+            <Button
+              size="sm"
+              variant={activeStageTab === "confirmation" ? "default" : "outline"}
+              className={`h-7 text-xs font-bold px-2.5 rounded-full gap-1.5 ${
+                activeStageTab === "confirmation"
+                  ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                  : "border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50"
+              }`}
+              onClick={() => setActiveStageTab("confirmation")}
+            >
+              <UserCheck className="h-3.5 w-3.5" />
+              Confirmation / To Assign (
+              {
+                orders.filter(
+                  (o) =>
+                    o.status !== "cancelled" &&
+                    (!o.custom_fields?.assigned_driver_phone || o.status !== "confirmed")
+                ).length
+              }
+              )
+            </Button>
+            <Button
+              size="sm"
+              variant={activeStageTab === "confirmed" ? "default" : "outline"}
+              className="h-7 text-xs font-semibold px-2.5 rounded-full"
+              onClick={() => setActiveStageTab("confirmed")}
+            >
+              Confirmed ({orders.filter((o) => o.status === "confirmed").length})
+            </Button>
+            <Button
+              size="sm"
+              variant={activeStageTab === "cancelled" ? "default" : "outline"}
+              className="h-7 text-xs font-semibold px-2.5 rounded-full"
+              onClick={() => setActiveStageTab("cancelled")}
+            >
+              Cancelled ({orders.filter((o) => o.status === "cancelled").length})
+            </Button>
+          </div>
       </CardHeader>
 
       <CardContent className="p-0">
@@ -168,143 +461,247 @@ export default function CabOrdersList() {
           <div className="flex items-center justify-center p-12">
             <Loader2 className="h-8 w-8 animate-spin text-primary" />
           </div>
-        ) : orders.length === 0 ? (
+        ) : filteredOrders.length === 0 ? (
           <div className="text-center py-12 px-4">
             <Car className="h-10 w-10 mx-auto text-muted-foreground/40 mb-3" />
             <p className="text-base font-semibold">No Bookings Found</p>
             <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
-              Incoming customer WhatsApp bookings for Cabs and Delivery will appear here automatically.
+              Incoming WhatsApp customer bookings will appear here. Expand any order to inspect details and dispatch.
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead className="w-[100px]">Order ID</TableHead>
-                  <TableHead>Customer</TableHead>
-                  <TableHead>Type & Vehicle</TableHead>
-                  <TableHead>Route (Pickup → Drop)</TableHead>
-                  <TableHead>Distance & Fare</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Voice Note</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="w-[110px] font-bold">Order ID</TableHead>
+                  <TableHead className="w-[160px] font-bold">Customer</TableHead>
+                  <TableHead className="w-[160px] font-bold">Service & Vehicle</TableHead>
+                  <TableHead className="min-w-[200px] font-bold">Route (Pickup → Drop)</TableHead>
+                  <TableHead className="w-[120px] font-bold">Distance & Fare</TableHead>
+                  <TableHead className="w-[120px] font-bold">Status</TableHead>
+                  <TableHead className="w-[130px] font-bold">Broadcast Info</TableHead>
+                  <TableHead className="w-[150px] text-right font-bold">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {orders.map((order) => (
-                  <TableRow key={order.id} className="hover:bg-muted/40">
-                    <TableCell className="font-mono font-bold text-primary">
-                      {order.order_code}
-                    </TableCell>
+                {filteredOrders.map((order) => {
+                  const isExpanded = expandedOrderId === order.id;
+                  const isBroadcasted = Array.isArray(order.broadcasted_groups) && order.broadcasted_groups.length > 0;
 
-                    <TableCell>
-                      <div className="font-medium text-sm">{order.customer_name}</div>
-                      <a
-                        href={`https://wa.me/${order.customer_phone.replace(/\D/g, "")}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs text-muted-foreground flex items-center gap-1 hover:text-emerald-600 transition-colors"
+                  return (
+                    <React.Fragment key={order.id}>
+                      <TableRow
+                        className={`hover:bg-muted/40 cursor-pointer transition-colors ${
+                          isExpanded ? "bg-primary/[0.04] border-b-0" : ""
+                        }`}
+                        onClick={() => setExpandedOrderId(isExpanded ? null : order.id)}
                       >
-                        <Phone className="h-3 w-3" />
-                        {order.customer_phone}
-                      </a>
-                    </TableCell>
+                        <TableCell className="font-mono font-bold text-primary">
+                          #{order.order_code}
+                        </TableCell>
 
-                    <TableCell>
-                      <div className="flex items-center gap-1.5 text-xs font-semibold">
-                        {order.service_type === "delivery" ? (
-                          <Package className="h-3.5 w-3.5 text-purple-600" />
-                        ) : (
-                          <Car className="h-3.5 w-3.5 text-blue-600" />
-                        )}
-                        <span className="capitalize">{order.service_type}</span>
-                      </div>
-                      <div className="text-xs text-muted-foreground">
-                        {order.vehicle_type}
-                        {order.trip_type === "round_trip" && " (Round Trip)"}
-                      </div>
-                      {order.booking_type === "schedule" && order.scheduled_time && (
-                        <div className="flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 mt-1 w-fit font-medium">
-                          <Clock className="h-3 w-3" />
-                          <span>Sched: {order.scheduled_time}</span>
-                        </div>
-                      )}
-                      {order.booking_type === "now" && (
-                        <div className="flex items-center gap-1 text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 mt-1 w-fit font-medium">
-                          <span>Immediate (Now)</span>
-                        </div>
-                      )}
-                      {order.delivery_items && (
-                        <div className="text-[11px] text-muted-foreground/80 italic mt-0.5 line-clamp-1">
-                          Items: {order.delivery_items}
-                        </div>
-                      )}
-                    </TableCell>
+                        <TableCell>
+                          <div className="font-medium text-sm">{order.customer_name}</div>
+                          <a
+                            href={`https://wa.me/${order.customer_phone.replace(/\D/g, "")}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-xs text-muted-foreground flex items-center gap-1 hover:text-emerald-600 transition-colors"
+                          >
+                            <Phone className="h-3 w-3" />
+                            {order.customer_phone}
+                          </a>
+                        </TableCell>
 
-                    <TableCell className="max-w-[220px]">
-                      <div className="text-xs flex items-center gap-1 text-muted-foreground">
-                        <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
-                        <span className="truncate" title={order.pickup_address}>
-                          {order.pickup_address}
-                        </span>
-                      </div>
-                      <div className="text-xs flex items-center gap-1 text-muted-foreground mt-0.5">
-                        <ArrowRight className="h-3 w-3 text-red-500 shrink-0" />
-                        <span className="truncate" title={order.dropoff_address}>
-                          {order.dropoff_address}
-                        </span>
-                      </div>
-                    </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-1.5 text-xs font-semibold">
+                            <Car className="h-3.5 w-3.5 text-blue-600" />
+                            <span className="capitalize">{order.service_type || "Transport"}</span>
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {order.vehicle_type}
+                            {order.trip_type === "round_trip" && " (Round Trip)"}
+                          </div>
+                          {order.booking_type === "schedule" && order.scheduled_time && (
+                            <div className="flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 mt-1 w-fit font-medium">
+                              <Clock className="h-3 w-3" />
+                              <span>Sched: {order.scheduled_time}</span>
+                            </div>
+                          )}
+                          {order.booking_type === "now" && (
+                            <div className="flex items-center gap-1 text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 mt-1 w-fit font-medium">
+                              <span>Immediate (Now)</span>
+                            </div>
+                          )}
+                          {order.custom_fields?.assigned_driver_name && (
+                            <div className="flex items-center gap-1 text-[11px] text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-300 mt-1 w-fit font-semibold shadow-2xs">
+                              <UserCheck className="h-3 w-3 text-emerald-600 shrink-0" />
+                              <span className="truncate max-w-[140px]" title={`${order.custom_fields.assigned_driver_name} (${order.custom_fields.assigned_driver_phone})`}>
+                                {order.custom_fields.assigned_driver_name}
+                              </span>
+                            </div>
+                          )}
+                        </TableCell>
 
-                    <TableCell>
-                      <div className="text-xs font-semibold">{formatLKR(order.total_fare)}</div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {order.distance_km} KM
-                      </div>
-                    </TableCell>
+                        <TableCell className="max-w-[220px]">
+                          <div className="text-xs flex items-center gap-1 text-muted-foreground">
+                            <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
+                            <span className="truncate" title={order.pickup_address}>
+                              {order.pickup_address}
+                            </span>
+                          </div>
+                          <div className="text-xs flex items-center gap-1 text-muted-foreground mt-0.5">
+                            <ArrowRight className="h-3 w-3 text-red-500 shrink-0" />
+                            <span className="truncate" title={order.dropoff_address}>
+                              {order.dropoff_address}
+                            </span>
+                          </div>
+                        </TableCell>
 
-                    <TableCell>{getStatusBadge(order.status)}</TableCell>
+                        <TableCell>
+                          <div className="text-xs font-semibold">{formatLKR(order.total_fare)}</div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {order.distance_km} KM
+                          </div>
+                        </TableCell>
 
-                    <TableCell>
-                      {order.assigned_voice_url ? (
-                        <audio
-                          controls
-                          src={order.assigned_voice_url}
-                          className="h-7 w-36 max-w-full"
-                        />
-                      ) : (
-                        <span className="text-xs text-muted-foreground italic">None</span>
+                        <TableCell>{getStatusBadge(order)}</TableCell>
+
+                        <TableCell>
+                          {isBroadcasted ? (
+                            <div className="flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 w-fit">
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>Sent ({order.broadcasted_groups?.length} Grps)</span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 font-medium">
+                              Not Sent Yet
+                            </span>
+                          )}
+                        </TableCell>
+
+                        <TableCell className="text-right space-x-1.5" onClick={(e) => e.stopPropagation()}>
+                          {/* Cancel Alert Broadcast Button (Only if cancelled AND was already broadcasted to drivers) */}
+                          {order.status === "cancelled" && isBroadcasted && !order.custom_fields?.cancel_broadcasted && (
+                            <Button
+                              onClick={(e) => handleBroadcastCancellation(order, e)}
+                              disabled={cancellingOrderId === order.id}
+                              size="sm"
+                              variant="destructive"
+                              className="h-8 text-xs gap-1.5 font-bold shadow-sm bg-red-600 hover:bg-red-700"
+                              title="Broadcast cancellation message to dispatched driver groups"
+                            >
+                              {cancellingOrderId === order.id ? (
+                                <>
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  Sending...
+                                </>
+                              ) : (
+                                <>
+                                  <AlertTriangle className="h-3.5 w-3.5" />
+                                  Send Cancel Alert
+                                </>
+                              )}
+                            </Button>
+                          )}
+
+                          {order.status === "cancelled" && isBroadcasted && order.custom_fields?.cancel_broadcasted && (
+                            <Badge variant="outline" className="text-[11px] text-red-600 border-red-300 bg-red-50 font-bold mr-1 py-1">
+                              Cancel Sent ✓
+                            </Badge>
+                          )}
+
+                          {order.status !== "cancelled" && (
+                            <Button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmModalOrder(order);
+                              }}
+                              size="sm"
+                              variant={order.status === "confirmed" ? "outline" : "default"}
+                              className={`h-8 text-xs gap-1 font-bold shadow-xs ${
+                                order.status === "confirmed"
+                                  ? "text-emerald-700 border-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                              }`}
+                              title="Assign driver or vehicle owner and dispatch 3-way confirmation"
+                            >
+                              <UserCheck className="h-3.5 w-3.5" />
+                              {order.status === "confirmed" ? "Edit Driver" : "Assign Driver"}
+                            </Button>
+                          )}
+
+                          <Button
+                            onClick={() => setExpandedOrderId(isExpanded ? null : order.id)}
+                            size="sm"
+                            variant={isExpanded ? "default" : order.status === "cancelled" ? "outline" : "outline"}
+                            className="h-8 text-xs gap-1.5 font-semibold shadow-sm"
+                          >
+                            {isExpanded ? (
+                              <>
+                                <ChevronUp className="h-3.5 w-3.5" />
+                                Hide Details
+                              </>
+                            ) : order.status === "cancelled" ? (
+                              <>
+                                <Eye className="h-3.5 w-3.5 text-muted-foreground" />
+                                View Details
+                                <ChevronDown className="h-3 w-3 opacity-60" />
+                              </>
+                            ) : (
+                              <>
+                                <Send className="h-3.5 w-3.5 text-primary" />
+                                Review & Send
+                                <ChevronDown className="h-3 w-3 opacity-60" />
+                              </>
+                            )}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+
+                      {/* Expandable Order Details Panel Matching User PDF Design */}
+                      {isExpanded && (
+                        <TableRow className="bg-slate-50/70 dark:bg-slate-900/70 hover:bg-slate-50/70">
+                          <TableCell colSpan={8} className="p-3 sm:p-5">
+                            {(() => {
+                              const target = getGroupsForOrder(order);
+                              return (
+                                <OrderDetailDispatchCard
+                                  order={order}
+                                  driverGroups={target.groups}
+                                  serviceCategoryName={target.serviceCategory}
+                                  onOrderUpdated={() => {
+                                    fetchOrders();
+                                  }}
+                                  onClose={() => setExpandedOrderId(null)}
+                                />
+                              );
+                            })()}
+                          </TableCell>
+                        </TableRow>
                       )}
-                    </TableCell>
-
-                    <TableCell className="text-right space-x-1">
-                      {order.status === "pending" && (
-                        <Button
-                          onClick={() => updateOrderStatus(order.id, "confirmed")}
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs text-emerald-600 border-emerald-300 hover:bg-emerald-50"
-                        >
-                          Confirm
-                        </Button>
-                      )}
-                      {order.status === "confirmed" && (
-                        <Button
-                          onClick={() => updateOrderStatus(order.id, "completed")}
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs"
-                        >
-                          Complete
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                    </React.Fragment>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
+        )}
+
+        {/* 3-Way Confirmation Modal Triggered from Table Row */}
+        {confirmModalOrder && (
+          <DriverAssignConfirmModal
+            order={confirmModalOrder}
+            isOpen={Boolean(confirmModalOrder)}
+            onClose={() => setConfirmModalOrder(null)}
+            onConfirmed={() => {
+              setConfirmModalOrder(null);
+              fetchOrders();
+            }}
+            driverGroups={getGroupsForOrder(confirmModalOrder).groups}
+          />
         )}
       </CardContent>
     </Card>

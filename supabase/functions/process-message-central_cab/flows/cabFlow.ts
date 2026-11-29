@@ -306,9 +306,9 @@ export async function handleCabFlowStep(
             data.vehicle_model = directModelMatch;
             data.vehicle_name = `${getVehicleDisplayName(vehicleKey, pricingSettings)} (${directModelMatch.name}${directModelMatch.description ? ` - ${directModelMatch.description}` : ""})`;
             return {
-              replyText: getStepPromptText("CAB_FLOW", "CAB_DISTRICT_VILLAGE", lang),
+              replyText: getStepPromptText("CAB_FLOW", "CAB_PICKUP", lang),
               nextFlow: "CAB_FLOW",
-              nextStep: "CAB_DISTRICT_VILLAGE",
+              nextStep: "CAB_PICKUP",
               sessionData: data,
             };
           }
@@ -331,9 +331,9 @@ export async function handleCabFlowStep(
 
       data.vehicle_name = getVehicleDisplayName(vehicleKey, pricingSettings);
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_DISTRICT_VILLAGE", lang),
+        replyText: getStepPromptText("CAB_FLOW", "CAB_PICKUP", lang),
         nextFlow: "CAB_FLOW",
-        nextStep: "CAB_DISTRICT_VILLAGE",
+        nextStep: "CAB_PICKUP",
         sessionData: data,
       };
     }
@@ -375,90 +375,53 @@ export async function handleCabFlowStep(
       data.vehicle_name = `${getVehicleDisplayName(vehicleKey, pricingSettings)} (${matchedModel.name}${matchedModel.description ? ` - ${matchedModel.description}` : ""})`;
 
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_DISTRICT_VILLAGE", lang),
-        nextFlow: "CAB_FLOW",
-        nextStep: "CAB_DISTRICT_VILLAGE",
-        sessionData: data,
-      };
-    }
-
-    case "CAB_DISTRICT_VILLAGE": {
-      // 1. If user sent a WhatsApp Location Pin or Google Maps Link directly, accept as pickup
-      if (isValidLocationInput(trimmed, rawPayload)) {
-        const loc = extractLocation(trimmed, rawPayload);
-        if (!loc.coords && loc.text) {
-          const resolved = await resolveLocationCoords(loc, "pickup");
-          if (resolved) loc.coords = resolved;
-        }
-        data.pickup_text = loc.text;
-        data.pickup_coords = loc.coords;
-        data.district_village = loc.text || "Location Pin";
-        data.district = loc.text || "Location Pin";
-
-        return {
-          replyText: getStepPromptText("CAB_FLOW", "CAB_DROPOFF", lang),
-          poll: getDropoffHelpPoll(lang),
-          sendTextWithPoll: true,
-          nextFlow: "CAB_FLOW",
-          nextStep: "CAB_DROPOFF",
-          sessionData: data,
-        };
-      }
-
-      // 2. Normal text response with District and Village / City
-      data.district_village = trimmed;
-      const parts = trimmed.split(/,|\n|-|\//).map((s: string) => s.trim()).filter(Boolean);
-      data.district = parts[0] || trimmed;
-
-      return {
         replyText: getStepPromptText("CAB_FLOW", "CAB_PICKUP", lang),
-        mediaUrl: "https://central-cab-customization.vercel.app/guides/pickup_guide.jpg",
         nextFlow: "CAB_FLOW",
         nextStep: "CAB_PICKUP",
         sessionData: data,
       };
     }
 
-    case "CAB_PICKUP": {
-      // Must be a valid WhatsApp Location Pin, Google Maps Link, or GPS Coordinates (NO plain text names)
-      if (!isValidLocationInput(trimmed, rawPayload)) {
-        return {
-          replyText: getLocationRejectMessage(lang, "pickup"),
-          mediaUrl: "https://central-cab-customization.vercel.app/guides/pickup_guide.jpg",
-          nextFlow: "CAB_FLOW",
-          nextStep: "CAB_PICKUP",
-          sessionData: data,
-        };
-      }
-
-      const loc = extractLocation(trimmed, rawPayload);
-      if (!loc.coords && loc.text) {
-        const resolved = await resolveLocationCoords(loc, "pickup");
-        if (resolved) loc.coords = resolved;
-      }
-      data.pickup_text = loc.text;
-      data.pickup_coords = loc.coords;
-
+    case "CAB_DISTRICT_VILLAGE": {
+      data.district_village = trimmed;
+      data.pickup_text = trimmed;
+      data.district = trimmed;
       return {
         replyText: getStepPromptText("CAB_FLOW", "CAB_DROPOFF", lang),
-        poll: getDropoffHelpPoll(lang),
-        sendTextWithPoll: true,
         nextFlow: "CAB_FLOW",
         nextStep: "CAB_DROPOFF",
         sessionData: data,
       };
     }
 
-    case "CAB_DROPOFF": {
-      // 1. Direct valid location provided: Google Maps link, WhatsApp Location Pin, or GPS coordinates
-      if (isValidLocationInput(trimmed, rawPayload)) {
-        const loc = extractLocation(trimmed, rawPayload);
-        if (!loc.coords && loc.text) {
-          const resolved = await resolveLocationCoords(loc, "dropoff");
-          if (resolved) loc.coords = resolved;
-        }
-        data.dropoff_text = loc.text;
-        data.dropoff_coords = loc.coords;
+    case "CAB_PICKUP": {
+      // Natural location input: accepts plain town names (e.g. Kandy), full route (e.g. Kandy to Colombo), or GPS pins/links
+      if (!trimmed || trimmed.length < 2) {
+        return await invalidFallback(getStepPromptText("CAB_FLOW", "CAB_PICKUP", lang));
+      }
+
+      // Check if user gave both From and To in one message (e.g. "Kandy to Colombo" or "Kandy -> Colombo" or "Kandy සිට Colombo")
+      const lowerText = trimmed.toLowerCase();
+      let routeSplit: string[] | null = null;
+      if (lowerText.includes(" to ")) {
+        routeSplit = trimmed.split(/ to /i);
+      } else if (lowerText.includes(" -> ")) {
+        routeSplit = trimmed.split(/ -> /);
+      } else if (lowerText.includes(" - ")) {
+        routeSplit = trimmed.split(/ - /);
+      } else if (lowerText.includes(" සිට ")) {
+        routeSplit = trimmed.split(/ සිට /);
+      } else if (lowerText.includes(" දක්වා ")) {
+        routeSplit = trimmed.split(/ දක්වා /);
+      } else if (lowerText.includes(" லிருந்து ")) {
+        routeSplit = trimmed.split(/ லிருந்து /);
+      } else if (lowerText.includes(" இருந்து ")) {
+        routeSplit = trimmed.split(/ இருந்து /);
+      }
+
+      if (routeSplit && routeSplit.length >= 2 && routeSplit[0].trim() && routeSplit[1].trim()) {
+        data.pickup_text = routeSplit[0].trim();
+        data.dropoff_text = routeSplit[1].trim();
 
         return {
           replyText: getStepPromptText("CAB_FLOW", "CAB_TRIP_TYPE", lang),
@@ -470,52 +433,49 @@ export async function handleCabFlowStep(
         };
       }
 
-      // 2. User selected Option 2 or asked for help / instructions
-      const isHelpChoice =
-        trimmed === "2" ||
-        lower.startsWith("2.") ||
-        lower.startsWith("2 ") ||
-        lower.includes("දන්නේ නෑ") ||
-        lower.includes("don't know") ||
-        lower.includes("dont know") ||
-        lower.includes("help") ||
-        lower.includes("guide") ||
-        lower.includes("උපදෙස්");
-
-      if (isHelpChoice) {
-        return {
-          replyText: getDropoffHelpGuide(lang),
-          mediaUrl: "https://central-cab-customization.vercel.app/guides/dropoff_guide.mp4",
-          nextFlow: "CAB_FLOW",
-          nextStep: "CAB_DROPOFF",
-          sessionData: data,
-        };
+      let locText = trimmed;
+      let locCoords: any = null;
+      if (isValidLocationInput(trimmed, rawPayload)) {
+        const loc = extractLocation(trimmed, rawPayload);
+        locText = loc.text || trimmed;
+        locCoords = loc.coords;
       }
 
-      // 3. User selected Option 1 / knows how to share link directly
-      const isDirectLinkChoice =
-        trimmed === "1" ||
-        lower.startsWith("1.") ||
-        lower.startsWith("1 ") ||
-        lower.includes("දන්නවා") ||
-        lower.includes("i know") ||
-        lower.includes("direct link");
+      data.pickup_text = locText;
+      data.pickup_coords = locCoords;
 
-      if (isDirectLinkChoice) {
-        return {
-          replyText: getDropoffDirectLinkPrompt(lang),
-          nextFlow: "CAB_FLOW",
-          nextStep: "CAB_DROPOFF",
-          sessionData: data,
-        };
+      return {
+        replyText: getStepPromptText("CAB_FLOW", "CAB_DROPOFF", lang),
+        nextFlow: "CAB_FLOW",
+        nextStep: "CAB_DROPOFF",
+        sessionData: data,
+      };
+    }
+
+    case "CAB_DROPOFF": {
+      if (!trimmed || trimmed.length < 2) {
+        return await invalidFallback(getStepPromptText("CAB_FLOW", "CAB_DROPOFF", lang));
       }
 
-      // 4. Plain typed text (e.g. "Colombo", "Kandy") or invalid input:
-      // Strictly reject and prompt for Google Maps link, re-rendering the help poll
-      return await invalidFallback(
-        getLocationRejectMessage(lang, "dropoff"),
-        getDropoffHelpPoll(lang)
-      );
+      let locText = trimmed;
+      let locCoords: any = null;
+      if (isValidLocationInput(trimmed, rawPayload)) {
+        const loc = extractLocation(trimmed, rawPayload);
+        locText = loc.text || trimmed;
+        locCoords = loc.coords;
+      }
+
+      data.dropoff_text = locText;
+      data.dropoff_coords = locCoords;
+
+      return {
+        replyText: getStepPromptText("CAB_FLOW", "CAB_TRIP_TYPE", lang),
+        poll: getTripTypePoll(lang),
+        sendTextWithPoll: true,
+        nextFlow: "CAB_FLOW",
+        nextStep: "CAB_TRIP_TYPE",
+        sessionData: data,
+      };
     }
 
     case "CAB_TRIP_TYPE": {
@@ -581,19 +541,15 @@ export async function handleCabFlowStep(
           distanceKm = distResult.distanceKm;
           distanceText = distResult.distanceText;
         } else {
-          // Distance calculation could not resolve valid coordinates: prevent fake bookings
-          console.warn(`[cabFlow] Distance calculation failed between pickup and dropoff for ${phoneNumber}`);
-          return {
-            replyText: lang === "en"
-              ? `⚠️ *Unable to calculate trip distance.*\n\nWe could not detect the exact map point of your destination link. Please share a valid *Google Maps Link* or your live *WhatsApp Location Pin* for your drop-off:`
-              : `⚠️ *ගමන් දුර ප්‍රමාණය ගණනය කිරීමට නොහැකි විය.*\n\nඔබ එවූ Link එකෙන් නිශ්චිත සිතියම් ලක්ෂ්‍යය (Location Point) හඳුනා ගැනීමට නොහැකි විය. කරුණාකර ඔබගේ ගමනාන්තයේ (Drop-off) වලංගු *Google Maps Link* එකක් හෝ සජීවී *WhatsApp Location Pin* එකක් නැවත එවන්න:`,
-            nextFlow: "CAB_FLOW",
-            nextStep: "CAB_DROPOFF",
-            sessionData: data,
-          };
+          // If distance calculation could not automatically map coordinates, provide an approximate base distance
+          // Admin can review and refine exact Km and fare in dashboard before dispatching
+          distanceKm = 10;
+          distanceText = "10 KM (Approx)";
         }
       } catch (err) {
         console.warn("Distance Matrix calculation notice:", err);
+        distanceKm = 10;
+        distanceText = "10 KM (Approx)";
       }
 
       // Calculate Fare
@@ -817,6 +773,8 @@ export async function generateOrderCode(
     prefix = "Del";
   } else if (cat.includes("rent")) {
     prefix = "Rnt";
+  } else if (cat.includes("driver")) {
+    prefix = "Drv";
   } else if (cat.includes("short") || cat.includes("now") || cat.includes("hirs")) {
     prefix = "Hirs";
   }
@@ -868,8 +826,8 @@ export async function saveOrderToDatabase(
   data: any
 ) {
   try {
-    const pickupDisplay = formatLocationDisplay(data.pickup_text, data.pickup_coords);
-    const dropoffDisplay = formatLocationDisplay(data.dropoff_text, data.dropoff_coords);
+    const pickupDisplay = formatLocationDisplay(data.pickup_text || data.pickup_address, data.pickup_coords);
+    const dropoffDisplay = formatLocationDisplay(data.dropoff_text || data.dropoff_address, data.dropoff_coords);
 
     const { error } = await supabase
       .schema("central_cab")
@@ -880,14 +838,14 @@ export async function saveOrderToDatabase(
         service_type: serviceType,
         booking_type: data.booking_type || "now",
         scheduled_time: data.scheduled_time || null,
-        special_instructions: data.booking_type === "schedule" && data.scheduled_time
-          ? `[Scheduled: ${data.scheduled_time}]`
-          : null,
+        special_instructions: data.route_summary
+          ? `[Route: ${data.route_summary}]`
+          : (data.booking_type === "schedule" && data.scheduled_time ? `[Scheduled: ${data.scheduled_time}]` : null),
         customer_name: data.customer_name || "Customer",
         customer_phone: data.customer_phone || "",
         whatsapp_phone: data.customer_whatsapp || data.customer_phone || "",
         district: data.district || data.district_village || null,
-        vehicle_type: data.vehicle_name || data.vehicle_key || "Car",
+        vehicle_type: data.vehicle_name || data.driver_vehicle_type || data.vehicle_key || "Car",
         pickup_address: pickupDisplay,
         dropoff_address: dropoffDisplay,
         pickup_coords: data.pickup_coords || null,
@@ -1000,10 +958,11 @@ export async function broadcastBooking(
       : `📱 *Contact:* ${data.customer_phone || data.customer_whatsapp}`;
 
     const isDelivery = category.toLowerCase() === "delivery";
-    const isRent = category.toLowerCase().includes("rent");
-    const isRideNow = data.booking_type === "now" || orderCode.startsWith("HIRS");
+    const isRent = category.toLowerCase().includes("rent") || orderCode.startsWith("RNT") || orderCode.startsWith("Rnt");
+    const isDriverHire = category.toLowerCase().includes("driver") || orderCode.toLowerCase().startsWith("drv") || orderCode.toLowerCase().startsWith("dh") || data.service_type === "driver_hire";
+    const isRideNow = data.booking_type === "now" || orderCode.startsWith("HIRS") || orderCode.startsWith("Hirs");
     const isScheduled = data.booking_type === "schedule" && data.scheduled_time;
-    const timingHeader = isScheduled ? `📅 *ගමන් දිනය/වේලාව:* ${data.scheduled_time} (දුර ගමනක්)\n` : (isRent ? "" : `⚡ *ක්ෂණික ගමනක් (ලග ගමනක්)*\n`);
+    const timingHeader = isScheduled ? `📅 *ගමන් දිනය/වේලාව:* ${data.scheduled_time} (දුර ගමනක්)\n` : (isRent || isDriverHire ? "" : `⚡ *ක්ෂණික ගමනක් (ලග ගමනක්)*\n`);
 
     const districtText = data.district_village || data.district || "";
     const districtGroupLine = districtText ? `🏘️ *දිස්ත්‍රික්කය සහ නගරය:* ${districtText}\n` : "";
@@ -1017,6 +976,9 @@ export async function broadcastBooking(
       const rentDisplay = formatLocationDisplay(rentLocationText, data.pickup_coords);
       const rentAdminPhone = (systemSettings?.rent_admin_number || systemSettings?.admin_whatsapp_number || "").trim() || "Admin Office";
       groupBroadcastText = `🚗 *නව Rent a Car ඉල්ලීමක්: ${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n👤 *පාරිභෝගිකයා:* ${data.customer_name || "Customer"}\n🚗 *වාහන වර්ගය:* ${data.rent_vehicle_category || "Car"}\n🚘 *අවශ්‍ය මොඩලය:* ${data.rent_model || "Any Model"}\n⏱️ *කාල සීමාව:* ${data.rent_duration || "1 Day"}\n${districtGroupLine}📍 *ස්ථානය (Location):*\n${rentDisplay}\n━━━━━━━━━━━━━━━━━━━━\n📞 *කාර්යාල දුරකථන:* ${rentAdminPhone}\n📌 මෙම කුලී සේවාව සඳහා 10% ක කොමිස් මුදලක් අදාළ වේ.`;
+    } else if (isDriverHire) {
+      const driverAdminPhone = (systemSettings?.driver_hire_admin_number || systemSettings?.admin_whatsapp_number || "").trim() || "Admin Office";
+      groupBroadcastText = `👨‍✈️ *නව Driver / Rider Hire ඉල්ලීමක්: ${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n👤 *පාරිභෝගිකයා:* ${data.customer_name || "Customer"}\n🚗 *අවශ්‍ය රියදුරු වර්ගය:* ${data.driver_vehicle_type || data.vehicle_name || "Driver"}\n📅 *දිනය සහ කාලය:* ${data.driver_date_duration || "N/A"}\n🛣️ *ගමන් මාර්ගය:* ${data.route_summary || data.route || pickupDisplay}\n📍 *ආරම්භක ස්ථානය (Pickup):*\n${pickupDisplay}\n🏁 *ගමනාන්තය (Drop-off):*\n${dropoffDisplay}\n${districtGroupLine}━━━━━━━━━━━━━━━━━━━━\n📞 *කාර්යාල දුරකථන:* ${driverAdminPhone}\n📌 මෙම සේවාව සඳහා කොමිස් මුදලක් අදාළ වේ.`;
     } else if (isDelivery) {
       const dropoffLoc = data.delivery_location || data.dropoff_address || data.dropoff_text || "Customer Location";
       const dropoffDisplay = formatLocationDisplay(dropoffLoc, data.dropoff_coords);
@@ -1041,15 +1003,17 @@ export async function broadcastBooking(
     if (isRent) {
       const rentLocationText = data.rent_location || data.pickup_text || "N/A";
       const rentDisplay = formatLocationDisplay(rentLocationText, data.pickup_coords);
-      adminBroadcastText = `🚗 *NEW RENT A CAR INQUIRY: ${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${data.customer_name || "Customer"}\n📱 *Contact Phone:* ${data.customer_phone || "N/A"}\n💬 *WhatsApp:* ${data.customer_whatsapp || data.customer_phone || "N/A"}\n🚗 *Category:* ${data.rent_vehicle_category || "Car"}\n🚘 *Model Preference:* ${data.rent_model || "Any Model"}\n⏱️ *Duration:* ${data.rent_duration || "1 Day"}\n${districtAdminLine}📍 *Location:*\n${rentDisplay}\n━━━━━━━━━━━━━━━━━━━━`;
+      adminBroadcastText = `🚗 *NEW RENT A CAR INQUIRY: #${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${data.customer_name || "Customer"}\n📱 *Contact Phone:* ${data.customer_phone || "N/A"}\n💬 *WhatsApp:* ${data.customer_whatsapp || data.customer_phone || "N/A"}\n🚗 *Category:* ${data.rent_vehicle_category || "Car"}\n🚘 *Model Preference:* ${data.rent_model || "Any Model"}\n⏱️ *Duration:* ${data.rent_duration || "1 Day"}\n${districtAdminLine}📍 *Location:*\n${rentDisplay}\n━━━━━━━━━━━━━━━━━━━━\n👉 *Review & Confirm on Dashboard:*\nhttp://localhost:8080/dashboard/orders`;
+    } else if (isDriverHire) {
+      adminBroadcastText = `👨‍✈️ *NEW DRIVER HIRE REQUEST: #${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${data.customer_name || "Customer"}\n${contactLine}\n🚗 *Driver For:* ${data.driver_vehicle_type || data.vehicle_name || "Driver"}\n📅 *Date & Duration:* ${data.driver_date_duration || "N/A"}\n🛣️ *Route:* ${data.route_summary || data.route || "N/A"}\n${districtAdminLine}📍 *Pickup Location:*\n${pickupDisplay}\n🏁 *Drop-off Location:*\n${dropoffDisplay}\n━━━━━━━━━━━━━━━━━━━━\n👉 *Review & Confirm on Dashboard:*\nhttp://localhost:8080/dashboard/orders`;
     } else if (isDelivery) {
       const dropoffLoc = data.delivery_location || data.dropoff_address || data.dropoff_text || "Customer Location";
-      adminBroadcastText = `📦 *NEW DELIVERY ORDER: ${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n📂 *Category:* ${data.delivery_category || "General Items"}\n📝 *Products:* ${data.delivery_products || data.delivery_items || "Package"}\n${districtAdminLine}📍 *Customer Delivery Location:*\n${dropoffDisplay}\n📱 *Customer Contact:* ${data.customer_phone || "N/A"}\n💬 *Customer WhatsApp:* ${data.customer_whatsapp || data.customer_phone || "N/A"}\n🌐 *Website:* www.centralonline.lk\n━━━━━━━━━━━━━━━━━━━━\n💡 *Order Confirmation Steps:*\n1️⃣ Reply with Order ID: *${orderCode}*\n2️⃣ Then send the Shop Pickup Location (Location Pin 📍 or Address)`;
+      adminBroadcastText = `📦 *NEW DELIVERY ORDER: #${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n📂 *Category:* ${data.delivery_category || "General Items"}\n📝 *Products:* ${data.delivery_products || data.delivery_items || "Package"}\n${districtAdminLine}📍 *Customer Delivery Location:*\n${dropoffDisplay}\n📱 *Customer Contact:* ${data.customer_phone || "N/A"}\n💬 *Customer WhatsApp:* ${data.customer_whatsapp || data.customer_phone || "N/A"}\n━━━━━━━━━━━━━━━━━━━━\n👉 *Review & Confirm on Dashboard:*\nhttp://localhost:8080/dashboard/orders`;
     } else if (isRideNow) {
-      adminBroadcastText = `🛵 *NEW SHORT TRIP BOOKING: ${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${data.customer_name}\n${contactLine}\n🛵 *Vehicle:* ${data.vehicle_name}\n${districtAdminLine}📍 *Pickup Location:*\n${pickupDisplay}\n🏁 *Drop-off Location:*\n${dropoffDisplay}\n🛣️ *Distance:* ${data.distance_text}\n💰 *Estimated Fare:* ${formatLKR(data.total_fare)}\n━━━━━━━━━━━━━━━━━━━━\n💡 Reply with *CONFIRM ${orderCode}* or *${orderCode}* and send Driver Voice Note to assign rider.`;
+      adminBroadcastText = `🛵 *NEW SHORT TRIP BOOKING: #${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${data.customer_name}\n${contactLine}\n🛵 *Vehicle:* ${data.vehicle_name}\n${districtAdminLine}📍 *Pickup Location:*\n${pickupDisplay}\n🏁 *Drop-off Location:*\n${dropoffDisplay}\n🛣️ *Distance:* ${data.distance_text}\n💰 *Estimated Fare:* ${formatLKR(data.total_fare)}\n━━━━━━━━━━━━━━━━━━━━\n👉 *Review & Confirm on Dashboard:*\nhttp://localhost:8080/dashboard/orders`;
     } else {
       // Transport: Admin receives full customer phone and whatsapp details
-      adminBroadcastText = `🚖 *NEW TRANSPORT BOOKING: ${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Customer:* ${data.customer_name}\n${contactLine}\n🚗 *Vehicle:* ${data.vehicle_name}\n${districtAdminLine}📍 *Pickup Location:*\n${pickupDisplay}\n🏁 *Drop-off Location:*\n${dropoffDisplay}\n🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n🛣️ *Distance:* ${data.distance_text}\n💰 *Estimated Fare:* ${formatLKR(data.total_fare)}\n━━━━━━━━━━━━━━━━━━━━\n💡 Reply with *CONFIRM ${orderCode}* or *${orderCode}* and send Driver Voice Note to assign driver.`;
+      adminBroadcastText = `🚖 *NEW TRANSPORT BOOKING: #${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Customer:* ${data.customer_name}\n${contactLine}\n🚗 *Vehicle:* ${data.vehicle_name}\n${districtAdminLine}📍 *Pickup Location:*\n${pickupDisplay}\n🏁 *Drop-off Location:*\n${dropoffDisplay}\n🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n🛣️ *Distance:* ${data.distance_text}\n💰 *Estimated Fare:* ${formatLKR(data.total_fare)}\n━━━━━━━━━━━━━━━━━━━━\n👉 *Review & Confirm on Dashboard:*\nhttp://localhost:8080/dashboard/orders`;
     }
 
     // 1. Send strictly to Dedicated Service Admin WhatsApp Number (No leaking across services)
@@ -1057,14 +1021,14 @@ export async function broadcastBooking(
     if (isRent) {
       const targetAdmin = systemSettings?.rent_admin_number?.trim() || systemSettings?.admin_whatsapp_number?.trim();
       if (targetAdmin) adminRecipients.add(targetAdmin);
+    } else if (isDriverHire) {
+      const targetAdmin = systemSettings?.driver_hire_admin_number?.trim() || systemSettings?.admin_whatsapp_number?.trim();
+      if (targetAdmin) adminRecipients.add(targetAdmin);
     } else if (isDelivery) {
       const targetAdmin = systemSettings?.delivery_admin_number?.trim() || systemSettings?.delivery_rider_admin_number?.trim() || systemSettings?.admin_whatsapp_number?.trim();
       if (targetAdmin) adminRecipients.add(targetAdmin);
-    } else if (isRideNow) {
-      const targetAdmin = systemSettings?.delivery_rider_admin_number?.trim() || systemSettings?.delivery_admin_number?.trim() || systemSettings?.admin_whatsapp_number?.trim();
-      if (targetAdmin) adminRecipients.add(targetAdmin);
     } else {
-      // isHire / general cab booking
+      // Both short trips (isRideNow) and scheduled trips (isScheduled) route strictly to Hire Admin!
       const targetAdmin = systemSettings?.hire_admin_number?.trim() || systemSettings?.admin_whatsapp_number?.trim();
       if (targetAdmin) adminRecipients.add(targetAdmin);
     }
@@ -1093,75 +1057,9 @@ export async function broadcastBooking(
       }
     }
 
-    // 2. Broadcast to Driver Groups via Database Queue & Cron (No blocking for-loop)
-    const catLower = (category || "").toLowerCase();
-    let driverGroups: any[] = [];
-
-    if (catLower.includes("rent")) {
-      driverGroups = systemSettings?.rent_a_car_groups?.length
-        ? systemSettings.rent_a_car_groups
-        : systemSettings?.target_driver_groups || [];
-    } else if (catLower.includes("delivery")) {
-      driverGroups = systemSettings?.delivery_driver_groups?.length
-        ? systemSettings.delivery_driver_groups
-        : systemSettings?.target_driver_groups || [];
-    } else if (isRideNow) {
-      driverGroups = systemSettings?.delivery_rider_groups?.length
-        ? systemSettings.delivery_rider_groups
-        : (systemSettings?.delivery_driver_groups || systemSettings?.target_driver_groups || []);
-    } else {
-      // Default Transport / Hire cab
-      driverGroups = systemSettings?.hire_driver_groups?.length
-        ? systemSettings.hire_driver_groups
-        : systemSettings?.target_driver_groups || [];
-    }
-
-    const resolvedUserId = userId || data.user_id;
-
-    const queueItems: any[] = [];
-    for (const group of driverGroups) {
-      if ((group as any)?.enabled === false) continue;
-      const targetChatId = group.chat_id || (group.id?.includes("@g.us") ? group.id : null);
-      if (targetChatId) {
-        queueItems.push({
-          order_code: orderCode,
-          user_id: resolvedUserId,
-          group_chat_id: targetChatId,
-          group_name: group.name || "Driver Group",
-          message_text: groupBroadcastText,
-          session_api_key: sessionApiKey,
-          status: "pending",
-        });
-      } else {
-        console.warn(`[broadcastBooking] Skipping group ${group.name}: No valid chat_id found!`, group);
-      }
-    }
-
-    if (queueItems.length > 0) {
-      const supabase = createClient(supabaseUrl, supabaseServiceKey, {
-        db: { schema: "central_cab" },
-      });
-
-      console.log(`[broadcastBooking] Enqueueing ${queueItems.length} groups to order_broadcast_queue for order ${orderCode}`);
-      const { error: insertErr } = await supabase
-        .from("order_broadcast_queue")
-        .insert(queueItems);
-
-      if (insertErr) {
-        console.error(`[broadcastBooking] Error enqueueing to order_broadcast_queue for order ${orderCode}:`, insertErr);
-      } else {
-        console.log(`[broadcastBooking] Successfully enqueued ${queueItems.length} groups for order ${orderCode}`);
-        // Immediately kick off processing in background without blocking
-        fetch(`${supabaseUrl}/functions/v1/send-broadcast-central_cab`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${supabaseServiceKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ trigger: "order_created", orderCode }),
-        }).catch((err) => console.warn(`[broadcastBooking] Immediate trigger of send-broadcast error:`, err));
-      }
-    }
+    // 2. Automatic broadcast to Driver Groups is disabled (manual review required in Orders Tab).
+    // The admin will review/edit the hire details and click "Send" from the dashboard to broadcast to driver groups.
+    console.log(`[broadcastBooking] Auto-broadcast to driver groups is disabled. Order ${orderCode} is ready for manual review & dispatch in the dashboard.`);
   } catch (broadcastErr) {
     console.error("[broadcastBooking] Error broadcasting booking:", broadcastErr);
   }

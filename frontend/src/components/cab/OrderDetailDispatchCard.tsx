@@ -1,0 +1,1790 @@
+import { useState, useMemo, useEffect } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
+import { useToast } from "@/hooks/use-toast";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from "@/components/ui/badge";
+import {
+  MapPin,
+  Calendar,
+  Phone,
+  Send,
+  Loader2,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Car,
+  Bike,
+  Sparkles,
+  ArrowRight,
+  Save,
+  Check,
+  RefreshCw,
+  UserCheck,
+} from "lucide-react";
+import { CabOrder } from "./CabOrdersList";
+import { DriverGroup } from "./CabSystemSettings";
+import DriverAssignConfirmModal from "./DriverAssignConfirmModal";
+import {
+  DEFAULT_PRICING,
+  PricingConfigMap,
+  VehiclePricing,
+  VehicleModel,
+} from "./VehiclePricingSettings";
+
+// Parse coordinates from text or Google/Apple Maps URLs
+function parseCoordinates(input: string): { lat: number; lng: number } | null {
+  if (!input) return null;
+  const trimmed = input.trim();
+  const urlMatch = trimmed.match(/(?:[?&](?:q|ll|daddr|saddr|loc)=(?:loc:)?|@)(-?[0-9]{1,2}\.[0-9]+)[,\s]+(-?[0-9]{1,3}\.[0-9]+)/i);
+  if (urlMatch) {
+    const lat = parseFloat(urlMatch[1]);
+    const lng = parseFloat(urlMatch[2]);
+    if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      return { lat, lng };
+    }
+  }
+  const parenMatch = trimmed.match(/\((-?[0-9]{1,2}\.[0-9]+)[,\s]+(-?[0-9]{1,3}\.[0-9]+)\)/);
+  if (parenMatch) {
+    const lat = parseFloat(parenMatch[1]);
+    const lng = parseFloat(parenMatch[2]);
+    if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      return { lat, lng };
+    }
+  }
+  const rawMatch = trimmed.match(/(-?[0-9]{1,2}\.[0-9]{3,})[,\s]+(-?[0-9]{1,3}\.[0-9]{3,})/);
+  if (rawMatch) {
+    const lat = parseFloat(rawMatch[1]);
+    const lng = parseFloat(rawMatch[2]);
+    if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      return { lat, lng };
+    }
+  }
+  return null;
+}
+
+// Geocode Sri Lankan address or city names via OpenStreetMap Nominatim with spelling error tolerance
+async function geocodeAddress(query: string): Promise<{ lat: number; lng: number } | null> {
+  const clean = query.replace(/https?:\/\/\S+/gi, "").replace(/[^\w\s,]/gi, "").trim();
+  if (!clean || clean.length < 3) return null;
+
+  const fetchSingle = async (q: string): Promise<{ lat: number; lng: number } | null> => {
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&countrycodes=lk&limit=1&q=${encodeURIComponent(q)}`,
+        { headers: { "Accept-Language": "en" } }
+      );
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data && data.length > 0) {
+        return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) };
+      }
+    } catch (e) {
+      console.warn("Geocoding notice for query:", q, e);
+    }
+    return null;
+  };
+
+  // 1. Direct search
+  const directMatch = await fetchSingle(clean);
+  if (directMatch) return directMatch;
+
+  // 2. Automated Sri Lankan Spelling & Transliteration Variants
+  const words = clean.split(/[\s,]+/).filter(Boolean);
+  const variants: string[] = [];
+
+  if (words.length >= 2) {
+    const w1 = words[0];
+    const w2 = words[1];
+    const w1Coll = w1.replace(/([bcdfghjklmnpqrstvwxyz])\1+/gi, "$1");
+    const w2Coll = w2.replace(/([bcdfghjklmnpqrstvwxyz])\1+/gi, "$1");
+
+    // Collapse double consonants (e.g. uranni -> urani)
+    variants.push(`${w1Coll}, ${w2}`);
+    variants.push(`${w1Coll.replace(/v/gi, "w")}, ${w2}`);
+    variants.push(`${w1Coll.replace(/w/gi, "v")}, ${w2}`);
+    variants.push(`${w1Coll.replace(/t(?!h)/gi, "th")}, ${w2}`);
+    variants.push(`${w1Coll.replace(/th/gi, "t")}, ${w2}`);
+    // Reverse word order (e.g. Batticaloa, Urani <-> Urani, Batticaloa)
+    variants.push(`${w2}, ${w1}`);
+    variants.push(`${w2}, ${w1Coll}`);
+    variants.push(`${w2Coll}, ${w1Coll}`);
+  } else if (words.length === 1) {
+    const w = words[0];
+    const wColl = w.replace(/([bcdfghjklmnpqrstvwxyz])\1+/gi, "$1");
+    variants.push(wColl);
+    variants.push(wColl.replace(/v/gi, "w"));
+    variants.push(wColl.replace(/w/gi, "v"));
+    variants.push(wColl.replace(/t(?!h)/gi, "th"));
+    variants.push(wColl.replace(/th/gi, "t"));
+  }
+
+  for (const v of variants) {
+    if (v === clean) continue;
+    const vMatch = await fetchSingle(v);
+    if (vMatch) return vMatch;
+  }
+
+  return null;
+}
+
+// Fetch OSRM road driving distance
+async function fetchOsrmDistance(
+  c1: { lat: number; lng: number },
+  c2: { lat: number; lng: number }
+): Promise<number | null> {
+  try {
+    const res = await fetch(
+      `https://router.project-osrm.org/route/v1/driving/${c1.lng},${c1.lat};${c2.lng},${c2.lat}?overview=false`
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.code === "Ok" && data.routes?.[0]?.distance) {
+      const meters = Number(data.routes[0].distance);
+      return Math.max(0.5, Math.round((meters / 1000) * 10) / 10);
+    }
+  } catch (e) {
+    console.warn("OSRM routing notice:", e);
+  }
+  return null;
+}
+
+// Calculate road distance with 1.3x Sri Lanka winding curvature factor
+function calculateRoadDistanceKm(
+  c1: { lat: number; lng: number },
+  c2: { lat: number; lng: number }
+): number {
+  const R = 6371;
+  const dLat = ((c2.lat - c1.lat) * Math.PI) / 180;
+  const dLng = ((c2.lng - c1.lng) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((c1.lat * Math.PI) / 180) *
+      Math.cos((c2.lat * Math.PI) / 180) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const rawDist = R * c;
+  return Math.max(0.5, Math.round(rawDist * 1.3 * 10) / 10);
+}
+
+type VehicleCategoryKey = "bike" | "threewheeler" | "car" | "van" | "lorry" | "bus" | string;
+
+interface CategoryMeta {
+  key: string;
+  label: string;
+  icon: string;
+  settingsKey: string;
+}
+
+const BASE_CATEGORIES: CategoryMeta[] = [
+  { key: "bike", label: "Bike", icon: "🏍️", settingsKey: "motorbike" },
+  { key: "threewheeler", label: "Three-wheeler", icon: "🛺", settingsKey: "three_wheeler" },
+  { key: "car", label: "Car", icon: "🚗", settingsKey: "car" },
+  { key: "van", label: "Van", icon: "🚐", settingsKey: "van" },
+  { key: "lorry", label: "Lorry", icon: "🚚", settingsKey: "lorry" },
+  { key: "bus", label: "Bus", icon: "🚌", settingsKey: "bus" },
+];
+
+function detectVehicleCategory(rawVehicle: string): VehicleCategoryKey {
+  const v = (rawVehicle || "").toLowerCase();
+  if (v.includes("bus") || v.includes("coach") || v.includes("rosa") || v.includes("coop") || v.includes("🚌")) {
+    return "bus";
+  }
+  if (v.includes("lorry") || v.includes("truck") || v.includes("dimo") || v.includes("cargo") || v.includes("🚚")) {
+    return "lorry";
+  }
+  if (v.includes("bike") || v.includes("motor") || v.includes("scooter") || v.includes("🏍")) {
+    return "bike";
+  }
+  if (
+    v.includes("three") ||
+    v.includes("tuk") ||
+    v.includes("wheeler") ||
+    v.includes("trishaw") ||
+    v.includes("🛺") ||
+    v.includes("bajaj") ||
+    v.includes("auto")
+  ) {
+    return "threewheeler";
+  }
+  if (v.includes("van") || v.includes("kdh") || v.includes("hiace") || v.includes("commuter") || v.includes("🚐")) {
+    return "van";
+  }
+  return "car";
+}
+
+// Calculate dynamic model fare using base price, coverage km, per-km rate, and progressive slabs
+function calculateModelFare(
+  distanceKm: number,
+  model: Partial<VehicleModel>,
+  categoryConfig: VehiclePricing,
+  isRoundTrip: boolean
+): number {
+  const basePrice = Number(model.base_price ?? categoryConfig.base_price) || 0;
+  const perKmRate = Number(model.per_km_rate ?? categoryConfig.per_km_rate) || 0;
+  const coverageKm = Number(model.coverage_km ?? categoryConfig.coverage_km) || 0;
+  const discountPercentage = Number(model.discount_percentage ?? categoryConfig.discount_percentage) || 0;
+
+  const slabs =
+    model.discount_slabs && model.discount_slabs.length > 0
+      ? model.discount_slabs
+      : categoryConfig.discount_slabs && categoryConfig.discount_slabs.length > 0
+      ? categoryConfig.discount_slabs
+      : [];
+
+  const effectiveDistance = isRoundTrip ? distanceKm * 2 : distanceKm;
+  const chargeableKm = Math.max(0, effectiveDistance - coverageKm);
+  const grossFare = basePrice + chargeableKm * perKmRate;
+
+  let totalFare = grossFare;
+
+  if (slabs.length > 0 && chargeableKm > 0) {
+    const sortedSlabs = [...slabs].sort((a, b) => (Number(a.from_km) || 0) - (Number(b.from_km) || 0));
+    let totalSlabKmCharge = 0;
+    let coveredKm = 0;
+
+    for (const slab of sortedSlabs) {
+      const slabStart = Math.max(0, Number(slab.from_km) || 0);
+      const slabEnd = slab.to_km != null && Number(slab.to_km) > slabStart ? Number(slab.to_km) : Infinity;
+
+      const effectiveStart = Math.max(slabStart, coverageKm);
+      const effectiveEnd = Math.min(slabEnd, effectiveDistance);
+
+      if (effectiveEnd > effectiveStart) {
+        const kmInSlab = effectiveEnd - effectiveStart;
+        const discountPct = Math.max(0, Math.min(100, Number(slab.discount_percentage) || 0));
+        const effectiveRate = perKmRate * (1 - discountPct / 100);
+        totalSlabKmCharge += kmInSlab * effectiveRate;
+        coveredKm += kmInSlab;
+      }
+    }
+
+    const remainingKm = Math.max(0, chargeableKm - coveredKm);
+    if (remainingKm > 0) {
+      totalSlabKmCharge += remainingKm * perKmRate;
+    }
+
+    totalFare = basePrice + totalSlabKmCharge;
+  }
+
+  if (isRoundTrip && discountPercentage > 0) {
+    const roundTripDiscount = totalFare * (discountPercentage / 100);
+    totalFare = Math.max(0, totalFare - roundTripDiscount);
+  }
+
+  return Math.max(basePrice, Math.round(totalFare));
+}
+
+// Build variations dynamically from Settings (cab_pricing)
+function buildVariationsForCategory(
+  categoryKey: string,
+  settingsKey: string,
+  pricingConfig: PricingConfigMap,
+  distanceKm: number,
+  isRoundTrip: boolean
+): VehicleVariation[] {
+  const config = pricingConfig[settingsKey] || DEFAULT_PRICING[settingsKey] || {
+    label: categoryKey,
+    base_price: 500,
+    per_km_rate: 150,
+    coverage_km: 2,
+    discount_percentage: 10,
+    models: [],
+  };
+
+  // 1. Get models from config, or fallback to DEFAULT_PRICING models
+  let models: VehicleModel[] =
+    Array.isArray(config.models) && config.models.length > 0
+      ? config.models
+      : (DEFAULT_PRICING[settingsKey]?.models || []);
+
+  // For car, if models is empty or legacy, ensure standard variations (Sedan, SUV, Hatchback)
+  if (categoryKey === "car" && (!models || models.length === 0)) {
+    models = DEFAULT_PRICING.car.models || [];
+  }
+  // For van, ensure standard models
+  if (categoryKey === "van" && (!models || models.length === 0)) {
+    models = DEFAULT_PRICING.van.models || [];
+  }
+  // For lorry, ensure standard models
+  if (categoryKey === "lorry" && (!models || models.length === 0)) {
+    models = DEFAULT_PRICING.lorry.models || [];
+  }
+  // For bus, ensure standard models
+  if (categoryKey === "bus" && (!models || models.length === 0)) {
+    models = DEFAULT_PRICING.bus.models || [];
+  }
+
+  // If models/variations exist, map all of them!
+  if (Array.isArray(models) && models.length > 0) {
+    return models.map((m) => ({
+      id: m.id,
+      name: `${m.name}${m.description ? ` (${m.description})` : ""}`,
+      price: calculateModelFare(distanceKm, m, config, isRoundTrip),
+    }));
+  }
+
+  // If no variations configured in Settings (e.g. Bike and Three-wheeler have no sub-variations), return ONLY 1 clean standard variation!
+  const d = Math.max(distanceKm, 0.5);
+  const base = config.base_price;
+  const rate = config.per_km_rate;
+
+  const displayName =
+    categoryKey === "bike"
+      ? "Motorbike"
+      : categoryKey === "threewheeler"
+      ? "Three-wheeler"
+      : config.label || categoryKey;
+
+  return [
+    {
+      id: `${categoryKey}_std`,
+      name: displayName,
+      price: calculateModelFare(d, { base_price: base, per_km_rate: rate }, config, isRoundTrip),
+    },
+  ];
+}
+
+interface OrderDetailDispatchCardProps {
+  order: CabOrder;
+  driverGroups: DriverGroup[];
+  serviceCategoryName?: string;
+  onOrderUpdated: () => void;
+  onClose?: () => void;
+}
+
+interface VehicleVariation {
+  id: string;
+  name: string;
+  price: number;
+}
+
+export default function OrderDetailDispatchCard({
+  order,
+  driverGroups,
+  serviceCategoryName,
+  onOrderUpdated,
+  onClose,
+}: OrderDetailDispatchCardProps) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+
+  const isCancelled = order.status === "cancelled";
+  const isBroadcasted = Array.isArray(order.broadcasted_groups) && order.broadcasted_groups.length > 0;
+  const cancelBroadcasted = Boolean(order.custom_fields?.cancel_broadcasted);
+
+  // Auto-detect the order vehicle category (Bike, Three-wheeler, Car, Van, Lorry, Bus)
+  const detectedCategory = useMemo(() => detectVehicleCategory(order.vehicle_type || ""), [order.vehicle_type]);
+  const [activeVehicleCategory, setActiveVehicleCategory] = useState<VehicleCategoryKey>(detectedCategory);
+
+  // Smart Date & Duration Parsing for single-day and multi-day bookings
+  const { initialFromDate, initialToDate, isMultiDayOrder } = useMemo(() => {
+    const rawTime = (order.scheduled_time || "").trim();
+    const rawDur = (
+      order.custom_fields?.raw_data?.driver_date_duration ||
+      order.custom_fields?.raw_data?.rent_duration ||
+      ""
+    ).trim();
+    const fullTimeStr = rawTime || rawDur;
+
+    const isDriverOrRent =
+      order.service_type === "driver_hire" ||
+      order.service_type === "rent_a_car" ||
+      Boolean(order.service_type?.includes("driver")) ||
+      Boolean(order.service_type?.includes("rent")) ||
+      order.order_code?.toLowerCase().startsWith("drv") ||
+      order.order_code?.toLowerCase().startsWith("rnt");
+
+    // Case 1: e.g. "Tomorrow for 3 days" or "2026/12/16 at 8:00 PM for 3 days" or "Tomorrow - 3 days"
+    const forMatch = fullTimeStr.match(/^(.*?)(?:\s+for\s+|\s*,\s*for\s+|\s+-\s+)(\d+\s*(?:days?|weeks?|months?))$/i);
+    if (forMatch && forMatch[1] && forMatch[2]) {
+      const fromPart = forMatch[1].trim();
+      const durPart = forMatch[2].trim();
+      const isMulti = !durPart.toLowerCase().startsWith("1 day");
+      return {
+        initialFromDate: fromPart || fullTimeStr,
+        initialToDate: durPart,
+        isMultiDayOrder: isMulti,
+      };
+    }
+
+    // Case 2: Contains "X days/weeks/months" e.g. "3 days"
+    const durOnlyMatch = fullTimeStr.match(/(\d+)\s*(days?|weeks?|months?)/i);
+    if (durOnlyMatch) {
+      const num = parseInt(durOnlyMatch[1], 10);
+      const isMulti = num > 1;
+      if (fullTimeStr.toLowerCase() === durOnlyMatch[0].toLowerCase()) {
+        return {
+          initialFromDate: order.created_at ? new Date(order.created_at).toLocaleString() : "Immediate",
+          initialToDate: durOnlyMatch[0],
+          isMultiDayOrder: isMulti,
+        };
+      }
+      return {
+        initialFromDate: fullTimeStr.replace(durOnlyMatch[0], "").trim() || fullTimeStr,
+        initialToDate: durOnlyMatch[0],
+        isMultiDayOrder: isMulti,
+      };
+    }
+
+    if (isDriverOrRent) {
+      return {
+        initialFromDate: fullTimeStr || (order.created_at ? new Date(order.created_at).toLocaleString() : ""),
+        initialToDate: "1 Day",
+        isMultiDayOrder: false,
+      };
+    }
+
+    return {
+      initialFromDate: fullTimeStr || (order.created_at ? new Date(order.created_at).toLocaleString() : ""),
+      initialToDate: order.trip_type === "round_trip" ? "Return Same/Next Day" : "Same Day",
+      isMultiDayOrder: false,
+    };
+  }, [
+    order.scheduled_time,
+    order.service_type,
+    order.order_code,
+    order.trip_type,
+    order.created_at,
+    order.custom_fields,
+  ]);
+
+  // Route & Date & Distance State
+  const [fromLoc, setFromLoc] = useState(order.pickup_address || "");
+  const [toLoc, setToLoc] = useState(order.dropoff_address || "");
+  const [fromDate, setFromDate] = useState(initialFromDate);
+  const [toDate, setToDate] = useState(initialToDate);
+  const [distanceKm, setDistanceKm] = useState<number>(order.distance_km || 0);
+
+  // Checkbox Attributes State
+  const [isAc, setIsAc] = useState(false);
+  const [isNonAc, setIsNonAc] = useState(false);
+  const [isHighroof, setIsHighroof] = useState(false);
+  const [isFlatroof, setIsFlatroof] = useState(false);
+  const [isSingleDay, setIsSingleDay] = useState(!isMultiDayOrder);
+  const [isMoreDay, setIsMoreDay] = useState(isMultiDayOrder);
+  const [isMountainArea, setIsMountainArea] = useState(false);
+  const [isCountryArea, setIsCountryArea] = useState(false);
+  const [isDAccommodation, setIsDAccommodation] = useState(false);
+  const [isDMeals, setIsDMeals] = useState(false);
+
+  // Driver Assignment & 3-Way Confirmation Modal State
+  const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
+
+  // Load Dynamic Pricing Settings from database
+  const [pricingConfig, setPricingConfig] = useState<PricingConfigMap>(DEFAULT_PRICING);
+
+  useEffect(() => {
+    async function loadPricing() {
+      try {
+        let query = supabase
+          .schema("central_cab")
+          .from("settings")
+          .select("value")
+          .eq("key", "cab_pricing");
+
+        if (user?.id) {
+          query = query.eq("user_id", user.id);
+        }
+
+        const { data } = await query
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        let loaded = data?.value;
+        if (!loaded) {
+          const { data: fallbackData } = await supabase
+            .schema("central_cab")
+            .from("settings")
+            .select("value")
+            .eq("key", "cab_pricing")
+            .order("updated_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          loaded = fallbackData?.value;
+        }
+
+        if (loaded && typeof loaded === "object") {
+          const merged: PricingConfigMap = { ...DEFAULT_PRICING };
+          for (const k of Object.keys(loaded)) {
+            let models =
+              Array.isArray(loaded[k]?.models) && loaded[k].models.length > 0
+                ? loaded[k].models
+                : (DEFAULT_PRICING[k]?.models || []);
+
+            // Auto-migrate legacy car models to modern variations
+            if (k === "car") {
+              const hasLegacyModels = models.some((m: any) =>
+                /alto|wagon\s*r|shuttle/i.test(m?.name || "")
+              );
+              const hasStandardModels =
+                models.some((m: any) => /sedan/i.test(m?.name || "")) ||
+                models.some((m: any) => /suv/i.test(m?.name || "")) ||
+                models.some((m: any) => /hatchback/i.test(m?.name || ""));
+              if (hasLegacyModels || !hasStandardModels) {
+                models = DEFAULT_PRICING.car.models || [];
+              }
+            }
+
+            merged[k] = {
+              ...(DEFAULT_PRICING[k] || {}),
+              ...loaded[k],
+              models,
+            };
+          }
+          setPricingConfig(merged);
+        }
+      } catch (err) {
+        console.warn("Failed to load cab_pricing in OrderDetailDispatchCard:", err);
+      }
+    }
+    loadPricing();
+  }, [user]);
+
+  // Compute all available vehicle categories (Base + Custom from Settings)
+  const allCategories = useMemo<CategoryMeta[]>(() => {
+    const list: CategoryMeta[] = [...BASE_CATEGORIES];
+    const baseSettingsKeys = new Set(BASE_CATEGORIES.map((c) => c.settingsKey));
+    
+    for (const key of Object.keys(pricingConfig)) {
+      if (
+        !baseSettingsKeys.has(key) &&
+        !key.startsWith("delivery_") &&
+        key !== "rent_a_car" &&
+        key !== "driver_hire"
+      ) {
+        const conf = pricingConfig[key];
+        list.push({
+          key,
+          label: conf?.label || key.replace(/_/g, " ").toUpperCase(),
+          icon: conf?.icon || "🚗",
+          settingsKey: key,
+        });
+      }
+    }
+    return list;
+  }, [pricingConfig]);
+
+  const activeCategoryMeta = useMemo(() => {
+    return allCategories.find((c) => c.key === activeVehicleCategory) || allCategories[0];
+  }, [allCategories, activeVehicleCategory]);
+
+  const isRoundTrip = useMemo(() => {
+    const t = (toDate || "").toLowerCase();
+    return t.includes("return") || t.includes("round") || order.trip_type === "round_trip";
+  }, [toDate, order.trip_type]);
+
+  // Dynamic variations per category based on distance and settings
+  const [categoryVariations, setCategoryVariations] = useState<Record<string, VehicleVariation[]>>({});
+  const [selectedVarIds, setSelectedVarIds] = useState<Record<string, string>>({});
+  const [categoryPrices, setCategoryPrices] = useState<Record<string, number>>({});
+
+  // Recalculate variations for distance or pricing changes
+  const updateVariationsForDistance = (km: number) => {
+    const dist = Math.max(km, 0.5);
+    const newVars: Record<string, VehicleVariation[]> = {};
+    for (const cat of allCategories) {
+      newVars[cat.key] = buildVariationsForCategory(
+        cat.key,
+        cat.settingsKey,
+        pricingConfig,
+        dist,
+        isRoundTrip
+      );
+    }
+    setCategoryVariations(newVars);
+
+    // Update active prices based on selected variations
+    setCategoryPrices((prev) => {
+      const next = { ...prev };
+      for (const cat of allCategories) {
+        const list = newVars[cat.key] || [];
+        const selId = selectedVarIds[cat.key] || list[0]?.id;
+        const currentVar = list.find((v) => v.id === selId) || list[0];
+        if (currentVar) {
+          next[cat.key] = currentVar.price;
+        }
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    updateVariationsForDistance(distanceKm);
+  }, [pricingConfig, distanceKm, isRoundTrip, allCategories]);
+
+  // Auto-select variation matching order request on initial load
+  useEffect(() => {
+    const list = categoryVariations[detectedCategory] || [];
+    if (list.length > 0 && !selectedVarIds[detectedCategory]) {
+      const targetName = (order.vehicle_type || "").toLowerCase();
+      const match = list.find((v) => targetName.includes(v.name.toLowerCase()));
+      const selected = match || list[0];
+      setSelectedVarIds((prev) => ({ ...prev, [detectedCategory]: selected.id }));
+      if (order.total_fare && order.total_fare > 0) {
+        setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: order.total_fare }));
+      } else {
+        setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: selected.price }));
+      }
+    }
+  }, [categoryVariations, detectedCategory]);
+
+  // Detected & Resolved Coordinates
+  const fromCoords = useMemo(() => parseCoordinates(fromLoc), [fromLoc]);
+  const toCoords = useMemo(() => parseCoordinates(toLoc), [toLoc]);
+
+  const [fromResolved, setFromResolved] = useState<{
+    coords?: { lat: number; lng: number };
+    canonicalName?: string;
+    district?: string;
+    source?: string;
+  } | null>(null);
+
+  const [toResolved, setToResolved] = useState<{
+    coords?: { lat: number; lng: number };
+    canonicalName?: string;
+    district?: string;
+    source?: string;
+  } | null>(null);
+
+  const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
+  const [calculationSource, setCalculationSource] = useState<string | null>(null);
+
+  // Robust Auto-Calculate Distance using Gemini AI Location Normalizer + OSRM Pipeline
+  const calculateDistance = async (fromText: string, toText: string) => {
+    if (!fromText?.trim() || !toText?.trim()) return;
+    try {
+      setIsCalculatingDistance(true);
+      setCalculationSource(null);
+
+      // 1. Invoke the Gemini AI Location Normalizer + OSRM Route Edge Function
+      const { data, error } = await supabase.functions.invoke("resolve-location-central_cab", {
+        body: { from: fromText.trim(), to: toText.trim() },
+      });
+
+      if (!error && data?.ok && data.distance_km) {
+        const km = Number(data.distance_km);
+        setDistanceKm(km);
+        updateVariationsForDistance(km);
+        setCalculationSource(`${data.source || "OSRM Live Road Route"} (${km} KM)`);
+
+        if (data.from) {
+          setFromResolved({
+            coords: { lat: data.from.lat, lng: data.from.lng },
+            canonicalName: data.from.canonical_name,
+            district: data.from.district,
+            source: data.from.source,
+          });
+        }
+        if (data.to) {
+          setToResolved({
+            coords: { lat: data.to.lat, lng: data.to.lng },
+            canonicalName: data.to.canonical_name,
+            district: data.to.district,
+            source: data.to.source,
+          });
+        }
+        return;
+      }
+
+      // 2. Client-side fallback if edge function is unreachable
+      let c1 = parseCoordinates(fromText);
+      let c2 = parseCoordinates(toText);
+      if (!c1) c1 = await geocodeAddress(fromText);
+      if (!c2) c2 = await geocodeAddress(toText);
+
+      if (c1 && c2) {
+        const osrmKm = await fetchOsrmDistance(c1, c2);
+        if (osrmKm && osrmKm > 0) {
+          setDistanceKm(osrmKm);
+          updateVariationsForDistance(osrmKm);
+          setCalculationSource(`OSRM Live Road Route (${osrmKm} KM)`);
+          setFromResolved({ coords: c1 });
+          setToResolved({ coords: c2 });
+          return;
+        }
+
+        const havKm = calculateRoadDistanceKm(c1, c2);
+        setDistanceKm(havKm);
+        updateVariationsForDistance(havKm);
+        setCalculationSource(`Coordinates with 1.3x road factor (${havKm} KM)`);
+        setFromResolved({ coords: c1 });
+        setToResolved({ coords: c2 });
+      }
+    } catch (err) {
+      console.warn("Auto distance error:", err);
+    } finally {
+      setIsCalculatingDistance(false);
+    }
+  };
+
+  // Debounced auto-calculate when fromLoc or toLoc changes
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (fromLoc.trim() && toLoc.trim()) {
+        calculateDistance(fromLoc, toLoc);
+      }
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [fromLoc, toLoc]);
+
+  const handleFromChange = (val: string) => {
+    setFromLoc(val);
+  };
+
+  const handleToChange = (val: string) => {
+    setToLoc(val);
+  };
+
+  const handleDistanceChange = (km: number) => {
+    setDistanceKm(km);
+    updateVariationsForDistance(km);
+  };
+
+  // Sending state per vehicle category
+  const [sendingCategory, setSendingCategory] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isBroadcastingCancel, setIsBroadcastingCancel] = useState(false);
+
+  // Selected driver groups for dispatch (strictly isolated to this service's configured groups)
+  const [selectedGroupIds, setSelectedGroupIds] = useState<Set<string>>(
+    new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean))
+  );
+
+  useEffect(() => {
+    setSelectedGroupIds(new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean)));
+  }, [driverGroups]);
+
+  // Build trip conditions label
+  const tripAttributesLabel = useMemo(() => {
+    const list: string[] = [];
+    if (isAc) list.push("AC");
+    if (isNonAc) list.push("Non-AC");
+    if (isHighroof) list.push("High Roof");
+    if (isFlatroof) list.push("Flat Roof");
+    if (isSingleDay) list.push("Single-Day");
+    if (isMoreDay) list.push("Multi-Day");
+    if (isMountainArea) list.push("Mountain Area");
+    if (isCountryArea) list.push("Country Area");
+    if (isDAccommodation) list.push("Driver Accomm.");
+    if (isDMeals) list.push("Driver Meals");
+    return list.join(" • ") || "Standard Trip";
+  }, [
+    isAc,
+    isNonAc,
+    isHighroof,
+    isFlatroof,
+    isSingleDay,
+    isMoreDay,
+    isMountainArea,
+    isCountryArea,
+    isDAccommodation,
+    isDMeals,
+  ]);
+
+  // Generate Hire Information Message
+  const generateHireMessage = (vehicleCategory: string, variationName: string, fare: number) => {
+    const dateStr = fromDate || "Today / Immediate";
+    const dateLine =
+      toDate && toDate !== "Same Day" && toDate !== "1 Day"
+        ? fromDate.toLowerCase().includes(toDate.toLowerCase())
+          ? fromDate
+          : `${dateStr} (${toDate})`
+        : dateStr;
+
+    const vLower = vehicleCategory.toLowerCase();
+    let vIcon = "🚗";
+    if (vLower.includes("bike") || vLower.includes("motor")) vIcon = "🏍️";
+    else if (vLower.includes("three") || vLower.includes("tuk")) vIcon = "🛺";
+    else if (vLower.includes("van")) vIcon = "🚐";
+    else if (vLower.includes("lorry") || vLower.includes("truck") || vLower.includes("dimo")) vIcon = "🚚";
+    else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
+
+    return `🚖 *CENTRAL CAB - HIRE ASSIGNMENT*
+━━━━━━━━━━━━━━━━━━━━
+📌 *Order Code:* #${order.order_code}
+📍 *From:* ${fromLoc || "N/A"}
+🏁 *To:* ${toLoc || "N/A"}
+📅 *Date / Time:* ${dateLine}
+🛣️ *Distance:* ${distanceKm} KM
+${vIcon} *Vehicle Required:* ${vehicleCategory} (${variationName})
+💰 *Fare:* Rs ${Number(fare || 0).toLocaleString("en-US")}
+📋 *Trip Conditions:* ${tripAttributesLabel}
+👤 *Customer:* ${order.customer_name}
+📞 *Contact Hotline:* 0775996191
+━━━━━━━━━━━━━━━━━━━━
+Reply to this message with your Driver Name & Vehicle Number to confirm assignment! ${vIcon}💨`;
+  };
+
+  // Save changes to database and notify customer of the update
+  const handleSaveDetails = async () => {
+    try {
+      setIsSaving(true);
+      const activeFare =
+        categoryPrices[activeVehicleCategory] ||
+        categoryVariations[activeVehicleCategory]?.find(
+          (v) => v.id === selectedVarIds[activeVehicleCategory]
+        )?.price ||
+        order.total_fare ||
+        0;
+
+      const combinedScheduledTime =
+        toDate && toDate !== "Same Day" && toDate !== "1 Day"
+          ? fromDate.toLowerCase().includes(toDate.toLowerCase())
+            ? fromDate
+            : `${fromDate} (${toDate})`
+          : fromDate;
+
+      const { error } = await supabase
+        .schema("central_cab")
+        .from("orders")
+        .update({
+          pickup_address: fromLoc,
+          dropoff_address: toLoc,
+          distance_km: Number(distanceKm) || 0,
+          scheduled_time: combinedScheduledTime,
+          total_fare: activeFare,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id);
+
+      if (error) throw error;
+
+      // Automatically notify customer of updated route & booking details
+      const cleanCustomerPhone = (order.whatsapp_phone || order.customer_phone || "").trim();
+      if (cleanCustomerPhone) {
+        const updateMessage = `📝 *Central Cab - Booking Details Updated / முன்பதிவு மாற்றப்பட்டது*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n📍 *Pickup Location (ஆரம்ப இடம்):*\n${fromLoc}\n🏁 *Drop-off Location (செல்லும் இடம்):*\n${toLoc}\n📅 *Date / Time:* ${combinedScheduledTime || "Immediate (Now)"}\n🛣️ *Distance:* ${distanceKm} KM\n${order.custom_fields?.assigned_driver_name ? `👨‍✈️ *Assigned Driver:* ${order.custom_fields.assigned_driver_name} (${order.custom_fields.assigned_driver_phone || ""})\n` : ""}💰 *Estimated Fare:* LKR ${Number(activeFare).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}\n━━━━━━━━━━━━━━━━━━━━\nYour booking details have been updated by Central Cab dispatch team.\nHave a safe journey!`;
+
+        supabase.functions
+          .invoke("send-whatsapp-central_cab", {
+            body: {
+              to: cleanCustomerPhone,
+              message: updateMessage,
+            },
+          })
+          .catch((err) => console.warn("Customer update WhatsApp notification error:", err));
+      }
+
+      toast({
+        title: "Order Saved & Customer Notified!",
+        description: `Order #${order.order_code} updated and notification sent to customer.`,
+      });
+      onOrderUpdated();
+    } catch (err: any) {
+      toast({
+        title: "Save Failed",
+        description: err.message,
+        variant: "destructive",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Dispatch / Send Hire Information to Driver Groups
+  const handleSendToGroups = async (
+    vehicleCategory: string,
+    variationName: string,
+    fare: number
+  ) => {
+    if (isCancelled) {
+      toast({
+        title: "Order Cancelled",
+        description: "Cannot dispatch a cancelled booking.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      setSendingCategory(vehicleCategory);
+
+      const messageText = generateHireMessage(vehicleCategory, variationName, fare);
+      const targetChatIds = Array.from(selectedGroupIds);
+
+      if (targetChatIds.length === 0) {
+        toast({
+          title: "No Groups Selected",
+          description: "Please configure or select at least one WhatsApp driver group in System Settings.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      // 1. Enqueue each target driver group into central_cab.order_broadcast_queue
+      const queueRows = targetChatIds.map((chatId) => {
+        const grp = driverGroups.find((g) => g.chat_id === chatId || g.id === chatId);
+        return {
+          order_code: order.order_code,
+          user_id: user?.id || order.id,
+          group_chat_id: chatId,
+          group_name: grp?.name || `${vehicleCategory} Group`,
+          message_text: messageText,
+          status: "pending",
+        };
+      });
+
+      const { error: insertErr } = await supabase
+        .schema("central_cab")
+        .from("order_broadcast_queue")
+        .insert(queueRows);
+
+      if (insertErr) throw insertErr;
+
+      // 2. Trigger the send-broadcast edge function in background
+      supabase.functions
+        .invoke("send-broadcast-central_cab", {
+          body: { trigger: "admin_manual_send", orderCode: order.order_code },
+        })
+        .catch((e) => console.warn("Trigger send-broadcast notice:", e));
+
+      // 3. Update order status to assigned & record broadcast
+      await supabase
+        .schema("central_cab")
+        .from("orders")
+        .update({
+          status: "assigned",
+          total_fare: fare,
+          vehicle_type: `${vehicleCategory} (${variationName})`,
+          pickup_address: fromLoc,
+          dropoff_address: toLoc,
+          distance_km: Number(distanceKm) || 0,
+          broadcasted_groups: queueRows.map((q) => ({
+            group_name: q.group_name,
+            sent_at: new Date().toISOString(),
+          })),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id);
+
+      toast({
+        title: "🚀 Dispatched to Groups!",
+        description: `Order #${order.order_code} for ${vehicleCategory} broadcasted to ${queueRows.length} driver group(s).`,
+      });
+
+      onOrderUpdated();
+    } catch (err: any) {
+      toast({
+        title: "Dispatch Failed",
+        description: err.message || "Failed to dispatch order to driver groups.",
+        variant: "destructive",
+      });
+    } finally {
+      setSendingCategory(null);
+    }
+  };
+
+  // Broadcast cancellation alert to groups if previously dispatched
+  const handleSendCancelToGroups = async () => {
+    try {
+      setIsBroadcastingCancel(true);
+      const groups = order.broadcasted_groups || [];
+      if (groups.length === 0) {
+        toast({
+          title: "No Driver Groups",
+          description: "This order has no record of dispatched driver groups.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      const cancelText = `🚫 *ඇණවුම අවලංගු කරන ලදී (Order Cancelled)*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n📁 *සේවාව:* ${order.service_type || "Transport"}\n━━━━━━━━━━━━━━━━━━━━\nමෙම වෙන්කිරීම පාරිභෝගිකයා විසින් අවලංගු කර ඇති බැවින් තවදුරටත් වලංගු නොවේ.`;
+
+      const queueRows = groups.map((g: any) => {
+        const chatId = g.chat_id || g.group_chat_id || (driverGroups.find((dg) => dg.name === g.group_name)?.chat_id) || g.group_name;
+        return {
+          order_code: order.order_code,
+          user_id: user?.id || order.id,
+          group_chat_id: chatId,
+          group_name: g.group_name || "Driver Group",
+          message_text: cancelText,
+          status: "pending",
+        };
+      });
+
+      const { error: insErr } = await supabase
+        .schema("central_cab")
+        .from("order_broadcast_queue")
+        .insert(queueRows);
+
+      if (insErr) throw insErr;
+
+      supabase.functions
+        .invoke("send-broadcast-central_cab", {
+          body: { trigger: "admin_manual_cancel_send", orderCode: order.order_code },
+        })
+        .catch((err) => console.warn("Trigger cancel broadcast error:", err));
+
+      // Also alert assigned driver privately if driver was assigned
+      const assignedDriverPhone = order.custom_fields?.assigned_driver_phone;
+      if (assignedDriverPhone) {
+        supabase.functions
+          .invoke("send-whatsapp-central_cab", {
+            body: {
+              to: assignedDriverPhone,
+              message: `🚫 *CENTRAL CAB - HIRE CANCELLED / අවලංගු කරන ලදී*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n👤 *Customer:* ${order.customer_name}\n━━━━━━━━━━━━━━━━━━━━\n⚠️ This assigned hire has been cancelled by customer/admin. Please do NOT proceed to pickup.`,
+            },
+          })
+          .catch((err) => console.warn("Driver cancel private WhatsApp error:", err));
+      }
+
+      const updatedCustom = {
+        ...(order.custom_fields || {}),
+        cancel_broadcasted: true,
+        cancel_broadcasted_at: new Date().toISOString(),
+      };
+
+      await supabase
+        .schema("central_cab")
+        .from("orders")
+        .update({
+          custom_fields: updatedCustom,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id);
+
+      toast({
+        title: "🚫 Cancellation Broadcasted!",
+        description: `Order #${order.order_code} cancellation alert sent to ${groups.length} driver group(s).`,
+      });
+
+      onOrderUpdated();
+    } catch (err: any) {
+      toast({
+        title: "Cancel Broadcast Failed",
+        description: err.message || "Failed to broadcast cancellation.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsBroadcastingCancel(false);
+    }
+  };
+
+  return (
+    <Card className="border-2 border-primary/20 shadow-md bg-slate-50/70 dark:bg-slate-900/60 overflow-hidden">
+      <CardHeader className="bg-white dark:bg-slate-900 border-b pb-4">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <div className="flex items-center gap-3">
+            <Badge className="bg-primary hover:bg-primary/90 text-sm font-mono px-3 py-1">
+              #{order.order_code}
+            </Badge>
+            <div>
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <span>{order.customer_name}</span>
+                <span className="text-xs text-muted-foreground font-normal">
+                  ({order.customer_phone})
+                </span>
+              </CardTitle>
+              <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
+                <a
+                  href={`https://wa.me/${order.customer_phone.replace(/\D/g, "")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-1 text-emerald-600 hover:underline font-medium"
+                >
+                  <Phone className="h-3 w-3" />
+                  WhatsApp Call / Chat
+                </a>
+                <span>•</span>
+                <span>Type: <strong className="capitalize">{order.service_type || "Transport"}</strong></span>
+                <span>•</span>
+                <span>Vehicle: <strong>{order.vehicle_type}</strong></span>
+                <span>•</span>
+                <span>Target: <strong className="text-foreground">{serviceCategoryName || "Hire Drivers"}</strong> ({driverGroups.length} Groups)</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={() => setIsAssignModalOpen(true)}
+              size="sm"
+              disabled={isCancelled}
+              className="gap-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+            >
+              <UserCheck className="h-3.5 w-3.5" />
+              {order.status === "confirmed" ? "Edit Driver" : "Assign Driver & Confirm"}
+            </Button>
+            <Button
+              onClick={handleSaveDetails}
+              size="sm"
+              variant="outline"
+              disabled={isSaving}
+              className="gap-1.5 text-xs font-semibold"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {isSaving ? "Saving..." : "Save Route"}
+            </Button>
+            {onClose && (
+              <Button onClick={onClose} size="sm" variant="ghost" className="text-xs">
+                Close
+              </Button>
+            )}
+          </div>
+        </div>
+      </CardHeader>
+
+      <CardContent className="p-4 sm:p-6 space-y-6">
+        {/* Cancelled Order Alert Banner */}
+        {isCancelled && isBroadcasted && (
+          <div className="p-4 rounded-xl border-2 border-red-400 bg-red-50 dark:bg-red-950/40 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-sm text-red-900 dark:text-red-200 flex items-center gap-2">
+                  <span>Customer Cancelled This Booking!</span>
+                  <Badge variant="destructive" className="text-[10px] uppercase font-black">
+                    Dispatched
+                  </Badge>
+                </div>
+                <p className="text-xs text-red-700 dark:text-red-300 mt-0.5">
+                  This hire was previously broadcasted to {order.broadcasted_groups?.length} driver group(s). Dispatching vehicles is now disabled.
+                </p>
+              </div>
+            </div>
+
+            {cancelBroadcasted ? (
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-100 text-red-800 border border-red-300 text-xs font-bold shrink-0">
+                <CheckCircle2 className="h-4 w-4 text-red-600" />
+                <span>Cancel Sent to Driver Groups ✓</span>
+              </div>
+            ) : (
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={handleSendCancelToGroups}
+                disabled={isBroadcastingCancel}
+                className="gap-1.5 text-xs font-bold bg-red-600 hover:bg-red-700 shadow-md shrink-0"
+              >
+                {isBroadcastingCancel ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Sending to Groups...
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Send Cancellation to Driver Groups
+                  </>
+                )}
+              </Button>
+            )}
+          </div>
+        )}
+
+        {isCancelled && !isBroadcasted && (
+          <div className="p-3.5 rounded-xl border border-red-200 bg-red-50/70 dark:bg-red-950/20 text-xs text-red-900 dark:text-red-300 flex items-center gap-2.5">
+            <XCircle className="h-4 w-4 text-red-600 shrink-0" />
+            <div>
+              <span className="font-bold">Order Cancelled:</span> This booking was cancelled by the customer before dispatch. Drivers were not notified. Vehicle dispatch buttons are disabled.
+            </div>
+          </div>
+        )}
+
+        {/* Warning if no driver groups configured for this service */}
+        {driverGroups.length === 0 && !isCancelled && (
+          <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2.5">
+            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+            <div>
+              <span className="font-bold">No Driver Groups Configured for {serviceCategoryName || "this service"}:</span> Please add driver WhatsApp groups in <strong>Settings &gt; Driver Groups & Admin</strong> under the <strong>{serviceCategoryName || "matching"}</strong> tab before dispatching.
+            </div>
+          </div>
+        )}
+
+        {/* Assigned Driver / Vehicle Owner Banner */}
+        {order.custom_fields?.assigned_driver_name && (
+          <div className="p-3.5 rounded-xl border-2 border-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-900 dark:text-emerald-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+              <div>
+                <span className="font-bold text-sm">
+                  {order.service_type?.includes("rent") ? "Vehicle Owner Assigned:" : "Driver Assigned & Confirmed:"}
+                </span>{" "}
+                <span className="font-semibold underline">
+                  {order.custom_fields.assigned_driver_name}
+                </span>{" "}
+                ({order.custom_fields.assigned_driver_phone})
+                {order.custom_fields.assigned_vehicle_number && (
+                  <span className="ml-1 text-emerald-700 dark:text-emerald-300">
+                    • Vehicle: <strong>{order.custom_fields.assigned_vehicle_number}</strong>
+                  </span>
+                )}
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-xs h-7 border-emerald-400 text-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900 shrink-0"
+              onClick={() => setIsAssignModalOpen(true)}
+            >
+              Update Driver Info
+            </Button>
+          </div>
+        )}
+
+        {/* =========================================================================
+            TOP SECTION: ROUTE, DATES, DISTANCE KM, CHECKBOXES (EXACT PDF LAYOUT)
+           ========================================================================= */}
+        <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-xl border shadow-xs space-y-4">
+          {/* Location Row */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <div className="text-xs font-black uppercase text-red-600 dark:text-red-400 tracking-wider flex items-center gap-1.5">
+                <MapPin className="h-3.5 w-3.5" />
+                Location & Route
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => calculateDistance(fromLoc, toLoc)}
+                disabled={isCalculatingDistance || !fromLoc.trim() || !toLoc.trim()}
+                className="h-6 px-2 text-[11px] gap-1 font-semibold text-emerald-700 dark:text-emerald-300 border-emerald-300 bg-emerald-50/50 hover:bg-emerald-100"
+              >
+                {isCalculatingDistance ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Calculating...
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="h-3 w-3" />
+                    Auto Calculate Distance
+                  </>
+                )}
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs font-bold text-muted-foreground shrink-0 w-12">From</Label>
+                  <Input
+                    value={fromLoc}
+                    onChange={(e) => handleFromChange(e.target.value)}
+                    placeholder="Pickup location name or Google/Apple Maps link"
+                    className="h-8 text-xs font-medium"
+                  />
+                </div>
+                {fromResolved?.coords ? (
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono ml-14 flex items-center gap-1">
+                    <span>📍</span>
+                    <span className="font-semibold">{fromResolved.canonicalName || "Resolved Place"}</span>
+                    {fromResolved.district && <span className="opacity-80">({fromResolved.district})</span>}
+                    <span className="opacity-75">
+                      [{fromResolved.coords.lat.toFixed(4)}, {fromResolved.coords.lng.toFixed(4)}]
+                    </span>
+                  </span>
+                ) : fromCoords ? (
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono ml-14">
+                    📍 Coordinates: {fromCoords.lat.toFixed(4)}, {fromCoords.lng.toFixed(4)}
+                  </span>
+                ) : (
+                  fromLoc.trim() && (
+                    <span className="text-[10px] text-muted-foreground font-mono ml-14">
+                      {fromLoc.includes("maps.app.goo.gl") || fromLoc.includes("goo.gl/maps") ? (
+                        <>🔗 Google Maps Short Link</>
+                      ) : (
+                        <>🗺️ Place: {fromLoc.slice(0, 35)}</>
+                      )}
+                    </span>
+                  )
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs font-bold text-muted-foreground shrink-0 w-8">To</Label>
+                  <Input
+                    value={toLoc}
+                    onChange={(e) => handleToChange(e.target.value)}
+                    placeholder="Dropoff destination name or Google/Apple Maps link"
+                    className="h-8 text-xs font-medium"
+                  />
+                </div>
+                {toResolved?.coords ? (
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono ml-10 flex items-center gap-1">
+                    <span>🏁</span>
+                    <span className="font-semibold">{toResolved.canonicalName || "Resolved Place"}</span>
+                    {toResolved.district && <span className="opacity-80">({toResolved.district})</span>}
+                    <span className="opacity-75">
+                      [{toResolved.coords.lat.toFixed(4)}, {toResolved.coords.lng.toFixed(4)}]
+                    </span>
+                  </span>
+                ) : toCoords ? (
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono ml-10">
+                    🏁 Coordinates: {toCoords.lat.toFixed(4)}, {toCoords.lng.toFixed(4)}
+                  </span>
+                ) : (
+                  toLoc.trim() && (
+                    <span className="text-[10px] text-muted-foreground font-mono ml-10">
+                      {toLoc.includes("maps.app.goo.gl") || toLoc.includes("goo.gl/maps") ? (
+                        <>🔗 Google Maps Short Link</>
+                      ) : (
+                        <>🗺️ Place: {toLoc.slice(0, 35)}</>
+                      )}
+                    </span>
+                  )
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Date Row */}
+          <div>
+            <div className="text-xs font-black uppercase text-red-600 dark:text-red-400 tracking-wider mb-1.5 flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5" />
+              Date
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="flex items-center gap-2">
+                <Label className="text-xs font-bold text-muted-foreground shrink-0 w-12">From</Label>
+                <Input
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  placeholder="e.g. Tomorrow 09:00 AM"
+                  className="h-8 text-xs font-medium"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <Label className="text-xs font-bold text-muted-foreground shrink-0 w-8">To</Label>
+                <Input
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  placeholder="e.g. Same Day / Return Date"
+                  className="h-8 text-xs font-medium"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Large Km Display */}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2 pb-1 border-t border-dashed">
+            <div className="flex items-center gap-2">
+              <Input
+                type="number"
+                value={distanceKm || ""}
+                onChange={(e) => handleDistanceChange(Number(e.target.value) || 0)}
+                className="w-28 sm:w-36 h-10 text-center font-black text-xl bg-slate-50 dark:bg-slate-800 border-2"
+                placeholder="0"
+              />
+              <span className="text-2xl sm:text-3xl font-black tracking-tight text-slate-800 dark:text-slate-100">
+                Km
+              </span>
+            </div>
+
+            {isCalculatingDistance ? (
+              <div className="flex items-center gap-1 text-xs text-primary font-medium animate-pulse ml-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Calculating road distance...</span>
+              </div>
+            ) : calculationSource ? (
+              <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-300 ml-2">
+                ✨ {calculationSource}
+              </Badge>
+            ) : fromCoords && toCoords ? (
+              <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-200 ml-2">
+                ✨ Auto-calculated from Map Links
+              </Badge>
+            ) : null}
+          </div>
+
+          {/* Two-Row Checkbox Grid Matching PDF */}
+          <div className="pt-2 border-t">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 text-xs">
+              {/* Row 1 items */}
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox
+                  checked={isAc}
+                  onCheckedChange={(v) => {
+                    setIsAc(!!v);
+                    if (v) setIsNonAc(false);
+                  }}
+                />
+                <span>Ac</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox
+                  checked={isHighroof}
+                  onCheckedChange={(v) => {
+                    setIsHighroof(!!v);
+                    if (v) setIsFlatroof(false);
+                  }}
+                />
+                <span>Highroof</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox
+                  checked={isSingleDay}
+                  onCheckedChange={(v) => {
+                    setIsSingleDay(!!v);
+                    if (v) setIsMoreDay(false);
+                  }}
+                />
+                <span>Single-day</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox checked={isMountainArea} onCheckedChange={(v) => setIsMountainArea(!!v)} />
+                <span>Mountain Area</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox checked={isDAccommodation} onCheckedChange={(v) => setIsDAccommodation(!!v)} />
+                <span>D-Accomodation</span>
+              </label>
+
+              {/* Row 2 items */}
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox
+                  checked={isNonAc}
+                  onCheckedChange={(v) => {
+                    setIsNonAc(!!v);
+                    if (v) setIsAc(false);
+                  }}
+                />
+                <span>Non Ac</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox
+                  checked={isFlatroof}
+                  onCheckedChange={(v) => {
+                    setIsFlatroof(!!v);
+                    if (v) setIsHighroof(false);
+                  }}
+                />
+                <span>Flatroof</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox
+                  checked={isMoreDay}
+                  onCheckedChange={(v) => {
+                    setIsMoreDay(!!v);
+                    if (v) setIsSingleDay(false);
+                  }}
+                />
+                <span>More-day</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox checked={isCountryArea} onCheckedChange={(v) => setIsCountryArea(!!v)} />
+                <span>Country Area</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <Checkbox checked={isDMeals} onCheckedChange={(v) => setIsDMeals(!!v)} />
+                <span>D-Meals</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        {/* =========================================================================
+            SELECTED VEHICLE CATEGORY & DISPATCH (ONLY SELECTED VEHICLE RENDERED)
+           ========================================================================= */}
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pb-2 border-b">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                Vehicle:
+              </span>
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/90 rounded-lg border flex-wrap">
+                {allCategories.map((cat) => {
+                  const isActive = activeVehicleCategory === cat.key;
+                  return (
+                    <button
+                      key={cat.key}
+                      type="button"
+                      onClick={() => setActiveVehicleCategory(cat.key)}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
+                        isActive
+                          ? "bg-white dark:bg-slate-900 text-primary shadow-xs border border-slate-200 dark:border-slate-700"
+                          : "text-muted-foreground hover:text-foreground hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
+                      }`}
+                    >
+                      <span>{cat.icon}</span>
+                      <span>{cat.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {order.vehicle_type && (
+              <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800">
+                Order Request: {order.vehicle_type}
+              </Badge>
+            )}
+          </div>
+
+          {/* Render ONLY the active vehicle category section */}
+          {(() => {
+            const activeMeta =
+              allCategories.find((c) => c.key === activeVehicleCategory) ||
+              allCategories[0];
+            const currentVariations =
+              categoryVariations[activeVehicleCategory] || [];
+            const currentSelectedId =
+              selectedVarIds[activeVehicleCategory] || currentVariations[0]?.id || "";
+            const currentSelectedVar =
+              currentVariations.find((v) => v.id === currentSelectedId) || currentVariations[0];
+            const currentPrice =
+              categoryPrices[activeVehicleCategory] ?? currentSelectedVar?.price ?? 0;
+            const currentVariationName = currentSelectedVar?.name || activeMeta.label;
+
+            return (
+              <VehicleDispatchSection
+                key={activeMeta.key}
+                title={activeMeta.label}
+                icon={activeMeta.icon}
+                variations={currentVariations}
+                setVariations={(updater) => {
+                  setCategoryVariations((prev) => {
+                    const current = prev[activeVehicleCategory] || currentVariations;
+                    const updated = typeof updater === "function" ? updater(current) : updater;
+                    return { ...prev, [activeVehicleCategory]: updated };
+                  });
+                }}
+                selectedVariationId={currentSelectedId}
+                onSelectVariation={(id) => {
+                  setSelectedVarIds((prev) => ({ ...prev, [activeVehicleCategory]: id }));
+                  const v = currentVariations.find((item) => item.id === id);
+                  if (v) {
+                    setCategoryPrices((prev) => ({ ...prev, [activeVehicleCategory]: v.price }));
+                  }
+                }}
+                currentPrice={currentPrice}
+                onChangePrice={(price) => {
+                  setCategoryPrices((prev) => ({ ...prev, [activeVehicleCategory]: price }));
+                }}
+                hireMessage={generateHireMessage(
+                  activeMeta.label,
+                  currentVariationName,
+                  currentPrice
+                )}
+                onSend={() =>
+                  handleSendToGroups(
+                    activeMeta.label,
+                    currentVariationName,
+                    currentPrice
+                  )
+                }
+                onOpenAssignModal={() => setIsAssignModalOpen(true)}
+                isSending={sendingCategory === activeMeta.label}
+                isCancelled={isCancelled}
+              />
+            );
+          })()}
+        </div>
+
+        {/* 3-Way Driver & Owner Assignment Modal */}
+        <DriverAssignConfirmModal
+          order={order}
+          isOpen={isAssignModalOpen}
+          onClose={() => setIsAssignModalOpen(false)}
+          onConfirmed={() => {
+            setIsAssignModalOpen(false);
+            onOrderUpdated();
+          }}
+          driverGroups={driverGroups}
+          editedPickup={fromLoc}
+          editedDropoff={toLoc}
+          editedFare={
+            categoryPrices[activeVehicleCategory] ||
+            categoryVariations[activeVehicleCategory]?.find(
+              (v) => v.id === selectedVarIds[activeVehicleCategory]
+            )?.price ||
+            order.total_fare
+          }
+          editedVehicleType={`${activeCategoryMeta.label} (${
+            categoryVariations[activeVehicleCategory]?.find(
+              (v) => v.id === selectedVarIds[activeVehicleCategory]
+            )?.name || "Standard"
+          })`}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+// Subcomponent for each vehicle category matching the PDF layout
+interface VehicleDispatchSectionProps {
+  title: string;
+  icon: string;
+  variations: VehicleVariation[];
+  setVariations: React.Dispatch<React.SetStateAction<VehicleVariation[]>>;
+  selectedVariationId: string;
+  onSelectVariation: (id: string) => void;
+  currentPrice: number;
+  onChangePrice: (val: number) => void;
+  hireMessage: string;
+  onSend: () => void;
+  onOpenAssignModal?: () => void;
+  isSending: boolean;
+  isCancelled?: boolean;
+}
+
+function VehicleDispatchSection({
+  title,
+  icon,
+  variations,
+  setVariations,
+  selectedVariationId,
+  onSelectVariation,
+  currentPrice,
+  onChangePrice,
+  hireMessage,
+  onSend,
+  onOpenAssignModal,
+  isSending,
+  isCancelled,
+}: VehicleDispatchSectionProps) {
+  const handleVariationPriceChange = (id: string, price: number) => {
+    setVariations((prev) =>
+      prev.map((v) => (v.id === id ? { ...v, price } : v))
+    );
+    if (selectedVariationId === id) {
+      onChangePrice(price);
+    }
+  };
+
+  return (
+    <div className="bg-slate-100/90 dark:bg-slate-900/80 p-4 rounded-xl border shadow-xs space-y-3">
+      <h3 className="text-base font-black tracking-tight text-slate-800 dark:text-slate-100 flex items-center gap-2">
+        <span>{icon}</span>
+        <span>{title}</span>
+      </h3>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Left Side: 4 Variations (lg:col-span-7) */}
+        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {variations.map((v, idx) => {
+            const isSelected = selectedVariationId === v.id;
+            return (
+              <div
+                key={v.id}
+                onClick={() => onSelectVariation(v.id)}
+                className={`p-3 rounded-lg border-2 cursor-pointer transition-all flex flex-col justify-between gap-2 shadow-2xs ${
+                  isSelected
+                    ? "bg-white dark:bg-slate-800 border-primary ring-2 ring-primary/20"
+                    : "bg-white/70 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 hover:border-slate-300"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Variation {idx + 1}: {v.name}
+                  </span>
+                  <div
+                    className={`h-4 w-4 rounded-full border flex items-center justify-center transition-colors ${
+                      isSelected
+                        ? "bg-primary border-primary text-white"
+                        : "border-slate-300 dark:border-slate-600"
+                    }`}
+                  >
+                    {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 pt-1">
+                  <span className="text-xs font-bold text-muted-foreground">Rs</span>
+                  <Input
+                    type="number"
+                    value={v.price || ""}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) =>
+                      handleVariationPriceChange(v.id, Number(e.target.value) || 0)
+                    }
+                    className="h-7 text-xs font-mono font-bold bg-background"
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Right Side: Hire Information Card (lg:col-span-5) */}
+        <div className="lg:col-span-5 flex flex-col justify-between p-3.5 rounded-xl border-2 border-red-300 dark:border-red-900/60 bg-blue-100/70 dark:bg-blue-950/40 shadow-xs space-y-3">
+          <div>
+            <div className="text-xs font-black uppercase text-blue-900 dark:text-blue-300 tracking-wider mb-2 flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" />
+              Hire Information
+            </div>
+
+            <div className="rounded-lg bg-white/90 dark:bg-slate-900/90 p-2.5 border text-[11px] font-mono leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap select-text">
+              {hireMessage}
+            </div>
+          </div>
+
+          {/* Price & Send Button Footer Matching PDF */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-blue-200 dark:border-blue-900">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Rs</span>
+              <Input
+                type="number"
+                value={currentPrice || ""}
+                onChange={(e) => onChangePrice(Number(e.target.value) || 0)}
+                className="w-24 sm:w-28 h-8 text-xs font-mono font-black bg-white dark:bg-slate-900"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              {onOpenAssignModal && (
+                <Button
+                  onClick={onOpenAssignModal}
+                  disabled={isCancelled}
+                  type="button"
+                  variant="outline"
+                  className="gap-1.5 text-xs font-bold border-emerald-500 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 shadow-2xs h-8"
+                  size="sm"
+                  title="Assign driver/owner and dispatch 3-way confirmation"
+                >
+                  <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
+                  Assign Driver
+                </Button>
+              )}
+
+              <Button
+                onClick={onSend}
+                disabled={isSending || isCancelled}
+                className={`gap-1.5 text-xs font-bold shadow-sm h-8 ${
+                  isCancelled
+                    ? "bg-slate-200 dark:bg-slate-800 text-slate-500 cursor-not-allowed border"
+                    : "bg-primary hover:bg-primary/90 text-white"
+                }`}
+                size="sm"
+              >
+                {isSending ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Sending...
+                  </>
+                ) : isCancelled ? (
+                  <>
+                    <XCircle className="h-3.5 w-3.5 text-red-500" />
+                    Cancelled
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-3.5 w-3.5" />
+                    Send
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

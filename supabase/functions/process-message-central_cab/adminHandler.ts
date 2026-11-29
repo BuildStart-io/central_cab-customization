@@ -30,11 +30,13 @@ export interface CabSystemSettings {
   admin_whatsapp_number?: string;
   hire_admin_number?: string;
   rent_admin_number?: string;
+  driver_hire_admin_number?: string;
   delivery_admin_number?: string;
   delivery_rider_admin_number?: string;
   broadcast_delay_seconds?: number;
   hire_driver_groups?: DriverGroup[];
   rent_a_car_groups?: DriverGroup[];
+  driver_hire_groups?: DriverGroup[];
   delivery_driver_groups?: DriverGroup[]; // Delivery Shop Groups
   delivery_rider_groups?: DriverGroup[];  // Delivery Riders Groups
   target_driver_groups?: DriverGroup[];
@@ -72,6 +74,7 @@ export function isAdminUser(phoneNumber: string, systemSettings: CabSystemSettin
     normalizePhone(systemSettings?.admin_whatsapp_number),
     normalizePhone(systemSettings?.hire_admin_number),
     normalizePhone(systemSettings?.rent_admin_number),
+    normalizePhone(systemSettings?.driver_hire_admin_number),
     normalizePhone(systemSettings?.delivery_admin_number),
     normalizePhone(systemSettings?.delivery_rider_admin_number),
   ].filter(Boolean);
@@ -583,21 +586,29 @@ export async function handleAdminMessage(
     console.log(`[AdminHandler] Found Order ${targetOrderCode} for customer ${order.customer_phone}. Dispatching voice note to driver groups...`);
 
     const sType = String(order.service_type || "").toLowerCase();
-    const isShortTrip = targetOrderCode.toUpperCase().startsWith("HIRS") || order.booking_type === "now";
-    const isDeliveryRider = targetOrderCode.toUpperCase().startsWith("DELR") || sType.includes("delivery");
     const isRent = sType.includes("rent") || targetOrderCode.toUpperCase().startsWith("RNT");
-    const isHire = !isShortTrip && !isDeliveryRider && !isRent;
+    const isDriverHire = sType.includes("driver") || targetOrderCode.toUpperCase().startsWith("DRV") || targetOrderCode.toUpperCase().startsWith("DH");
+    const isDelivery = targetOrderCode.toUpperCase().startsWith("DEL") || sType.includes("delivery");
+    const isDeliveryRider = targetOrderCode.toUpperCase().startsWith("DELR") || (order.order_code && order.order_code.toUpperCase().startsWith("DELR"));
+    const isShortTrip = targetOrderCode.toUpperCase().startsWith("HIRS") || (order.order_code && order.order_code.toUpperCase().startsWith("HIRS")) || order.booking_type === "now";
+    // Both short trips (Bike, Tuk, HIRS, ride_now) and long distance trips (Car, Van, HIR, SCH, ride_schedule) belong to Hire!
+    const isHire = !isRent && !isDriverHire && !isDelivery;
 
     let targetGroups: DriverGroup[] = [];
-    if (isDeliveryRider || isShortTrip) {
-      targetGroups = (systemSettings.delivery_rider_groups && systemSettings.delivery_rider_groups.length > 0)
-        ? systemSettings.delivery_rider_groups
-        : (systemSettings.delivery_driver_groups || systemSettings.target_driver_groups || []);
-    } else if (isRent) {
+    if (isRent) {
       targetGroups = (systemSettings.rent_a_car_groups && systemSettings.rent_a_car_groups.length > 0)
         ? systemSettings.rent_a_car_groups
-        : (systemSettings.target_driver_groups || []);
+        : [];
+    } else if (isDriverHire) {
+      targetGroups = (systemSettings.driver_hire_groups && systemSettings.driver_hire_groups.length > 0)
+        ? systemSettings.driver_hire_groups
+        : [];
+    } else if (isDelivery) {
+      targetGroups = (systemSettings.delivery_rider_groups && systemSettings.delivery_rider_groups.length > 0)
+        ? systemSettings.delivery_rider_groups
+        : (systemSettings.delivery_driver_groups || systemSettings.hire_driver_groups || []);
     } else {
+      // Both short trips and long distance trips go strictly to Hire Driver groups
       targetGroups = (systemSettings.hire_driver_groups && systemSettings.hire_driver_groups.length > 0)
         ? systemSettings.hire_driver_groups
         : (systemSettings.target_driver_groups || []);
@@ -607,28 +618,30 @@ export async function handleAdminMessage(
     const dropoffDisplay = formatLocationDisplay(order.dropoff_address, order.dropoff_coords);
 
     let serviceAdminPhone = (systemSettings?.admin_whatsapp_number || "").trim();
-    if (isShortTrip || isDeliveryRider) {
-      serviceAdminPhone = (systemSettings?.delivery_rider_admin_number || systemSettings?.delivery_admin_number || systemSettings?.admin_whatsapp_number || "").trim();
-    } else if (isRent && systemSettings?.rent_admin_number) {
+    if (isRent && systemSettings?.rent_admin_number) {
       serviceAdminPhone = systemSettings.rent_admin_number.trim();
+    } else if (isDriverHire && systemSettings?.driver_hire_admin_number) {
+      serviceAdminPhone = systemSettings.driver_hire_admin_number.trim();
     } else if (isHire && systemSettings?.hire_admin_number) {
       serviceAdminPhone = systemSettings.hire_admin_number.trim();
+    } else if (isDelivery && (systemSettings?.delivery_rider_admin_number || systemSettings?.delivery_admin_number)) {
+      serviceAdminPhone = (systemSettings?.delivery_rider_admin_number || systemSettings?.delivery_admin_number || "").trim();
     }
     const groupContact = serviceAdminPhone || "Admin Office";
 
     const districtText = order.district || order.custom_fields?.district_village || order.custom_fields?.raw_data?.district_village || "";
     const districtLine = districtText ? `🏘️ *දිස්ත්‍රික්කය සහ නගරය:* ${districtText}\n` : "";
 
-    // Clean group confirmation notice: Only confirmation status + voice note indicator (no customer name, no district, no pickup/dropoff links, no maps link, no office contact)
+    // Clean group confirmation notice
     let broadcastTag = "";
-    if (isDeliveryRider) {
-      broadcastTag = `✅ *Delivery සවාරිය තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 මෙම Delivery සවාරිය සඳහා රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි!`;
-    } else if (isShortTrip) {
-      broadcastTag = `✅ *කෙටි ගමන තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 මෙම කෙටි ගමන සඳහා රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි!`;
-    } else if (isHire) {
-      broadcastTag = `✅ *සවාරිය තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි.`;
-    } else if (isRent) {
+    if (isRent) {
       broadcastTag = `✅ *Rent a Car වෙන්කිරීම තහවුරුයි: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n📌 මෙම වාහනය වෙන්කර ඇති බැවින් තවදුරටත් ලබාගත නොහැක.`;
+    } else if (isDriverHire) {
+      broadcastTag = `✅ *Driver Hire වෙන්කිරීම තහවුරුයි: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි!`;
+    } else if (isDelivery) {
+      broadcastTag = `✅ *Delivery සවාරිය තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 මෙම Delivery සවාරිය සඳහා රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි!`;
+    } else {
+      broadcastTag = `✅ *සවාරිය තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි.`;
     }
 
     const delaySec = Math.max(1, Number(systemSettings.broadcast_delay_seconds || 3));

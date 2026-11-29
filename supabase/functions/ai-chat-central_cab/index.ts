@@ -172,52 +172,14 @@ async function handleSingleMessage(
 
   const isVoiceWithOrderCode = (messageType === "ptt" || messageType === "audio" || Boolean(rawPayload?.directMediaUrl || rawPayload?.payload?.media?.url || rawPayload?.media?.url)) && Boolean(extractOrderCode(messageText));
 
-  // 3. Route to Admin Handler or Customer State Machine
-  if (isAdminUser(phoneNumber, systemSettings) || isVoiceWithOrderCode) {
-    console.log(`[${corrId}] Detected message from Admin/Driver (${phoneNumber}), isVoiceWithOrderCode=${isVoiceWithOrderCode}`);
-    const adminResult = await handleAdminMessage(
-      supabase,
-      supabaseUrl,
-      supabaseServiceKey,
-      userId,
-      phoneNumber,
-      messageText,
-      messageType,
-      rawPayload,
-      systemSettings,
-      sessionApiKey,
-      pricingSettings
-    );
-    replyText = adminResult.replyText || "";
-
-    if (replyText) {
-      console.log(`[${corrId}] Outbound reply to Admin (${phoneNumber}): ${replyText.substring(0, 60)}`);
-      await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${supabaseServiceKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          to: phoneNumber,
-          message: replyText,
-          sessionApiKey,
-        }),
-      }).catch((err) => console.error("Admin reply send error:", err));
-
-      // Record Outbound in central_cab.conversations
-      await supabase
-        .schema("central_cab")
-        .from("conversations")
-        .insert({
-          user_id: userId,
-          phone_number: phoneNumber,
-          message: replyText,
-          direction: "outbound",
-          message_type: "text",
-          metadata: { correlationId: corrId, adminReply: true },
-        });
-    }
+  // 3. Admin Check: Automated admin bot handling is deactivated per user instructions.
+  // All order review, pricing variations, and driver confirmations are handled via Web Dashboard.
+  if (isAdminUser(phoneNumber, systemSettings)) {
+    console.log(`[${corrId}] Detected message from Admin (${phoneNumber}). Automated WhatsApp admin bot handling is deactivated; operations are managed via Web Dashboard.`);
+    return new Response(JSON.stringify({ success: true, message: "Admin message logged, automated bot handling deactivated" }), {
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+      status: 200,
+    });
   } else {
     // 2.1 Register customer contact in central_cab.contact_usage for billing cycle tracking
     await registerContact(supabase, userId, phoneNumber, corrId);

@@ -272,6 +272,13 @@ const SRI_LANKA_TOWNS: Record<string, { lat: number; lng: number }> = {
   eravur: { lat: 7.7833, lng: 81.6000 },
   chenkalady: { lat: 7.8000, lng: 81.5833 },
   valachchenai: { lat: 7.9167, lng: 81.5333 },
+  kaluwankerny: { lat: 7.8286, lng: 81.5970 },
+  kaluwenkeny: { lat: 7.8286, lng: 81.5970 },
+  kaluthavalai: { lat: 7.5503, lng: 81.7870 },
+  kaluthavalao: { lat: 7.5503, lng: 81.7870 },
+  kaluwanchikudy: { lat: 7.5175, lng: 81.7871 },
+  kalluvanchikudy: { lat: 7.5175, lng: 81.7871 },
+  arayampathy: { lat: 7.6533, lng: 81.7380 },
   maruthamunai: { lat: 7.4580, lng: 81.8230 },
   sainthamaruthu: { lat: 7.3950, lng: 81.8380 },
   kalmunai: { lat: 7.4167, lng: 81.8167 },
@@ -495,60 +502,158 @@ export async function expandShortUrl(url: string): Promise<{ finalUrl: string; r
 }
 
 /**
- * Geocode a Sri Lanka town or place name using local registry and OpenStreetMap Nominatim.
+ * Ask Gemini AI to dynamically normalize a Sri Lankan place name, district and coordinates.
+ * Zero hardcoded dictionaries - works dynamically across all 25 districts of Sri Lanka.
+ */
+export async function resolveViaGemini(inputQuery: string): Promise<{
+  lat: number;
+  lng: number;
+  canonical_name?: string;
+  district?: string;
+  province?: string;
+} | null> {
+  const aiGenerateUrl =
+    Deno.env.get("AI_GENERATE_URL") || "https://ykzefldgpynswokdijur.supabase.co/functions/v1/ai-generate";
+  const botApiKey = Deno.env.get("BOT_API_KEY") || "";
+
+  const prompt = `You are a Sri Lanka Geography & Location Normalizer.
+Given an input query representing a place, town, village, or landmark in Sri Lanka (which may be misspelled, colloquial, or in Tamil/Sinhala Romanized transliteration):
+1. Identify the canonical English name of the place in Sri Lanka.
+2. Identify the correct administrative District (one of the 25 districts of Sri Lanka: Colombo, Gampaha, Kalutara, Kandy, Matale, Nuwara Eliya, Galle, Matara, Hambantota, Jaffna, Kilinochchi, Mannar, Vavuniya, Mullaitivu, Batticaloa, Ampara, Trincomalee, Kurunegala, Puttalam, Anuradhapura, Polonnaruwa, Badulla, Monaragala, Ratnapura, Kegalle).
+3. Identify the Province in Sri Lanka.
+4. Provide the approximate latitude and longitude coordinates in decimal degrees for that location in Sri Lanka. (Coordinates MUST be inside Sri Lanka: latitude between 5.8 and 9.9, longitude between 79.5 and 82.2).
+
+Input location query: "${inputQuery}"
+
+Return STRICTLY a raw JSON object with NO markdown formatting, NO backticks, and NO extra text:
+{
+  "canonical_name": "string",
+  "district": "string",
+  "province": "string",
+  "lat": number,
+  "lng": number
+}`;
+
+  try {
+    const res = await fetch(aiGenerateUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${botApiKey}`,
+      },
+      body: JSON.stringify({
+        model: "google/gemini-2.5-flash",
+        messages: [
+          {
+            role: "user",
+            content: prompt,
+          },
+        ],
+        maxTokens: 1000,
+      }),
+    });
+
+    if (!res.ok) {
+      console.warn("[resolveViaGemini] HTTP error:", res.status, await res.text());
+      return null;
+    }
+
+    const data = await res.json();
+    const rawText = data?.text || data?.choices?.[0]?.message?.content || "";
+    if (!rawText) return null;
+
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return null;
+
+    const parsed = JSON.parse(jsonMatch[0]);
+    if (parsed && typeof parsed.lat === "number" && typeof parsed.lng === "number") {
+      const lat = parseFloat(parsed.lat);
+      const lng = parseFloat(parsed.lng);
+      if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
+        return {
+          lat,
+          lng,
+          canonical_name: parsed.canonical_name || inputQuery,
+          district: parsed.district || "",
+          province: parsed.province || "",
+        };
+      }
+    }
+  } catch (err) {
+    console.warn("[resolveViaGemini] Error:", err);
+  }
+
+  return null;
+}
+
+/**
+ * Geocode a Sri Lanka town or place name using OpenStreetMap Nominatim and Gemini AI Normalizer.
+ * 100% Dynamic - Zero hardcoded town lists.
  */
 export async function geocodeSriLankaPlace(name: string): Promise<{ lat: number; lng: number } | null> {
   if (!name || name.includes("http://") || name.includes("https://")) return null;
   const clean = name.replace(/\+/g, " ").replace(/loc:/i, "").trim();
   if (!clean || clean.length < 2) return null;
 
-  const textLower = clean.toLowerCase();
-  for (const [town, coords] of Object.entries(SRI_LANKA_TOWNS)) {
-    if (textLower.includes(town)) {
-      return coords;
-    }
-  }
-
-  // Generate candidate tokens: full name first, then individual segments (e.g. "Arawwala - Bokundara Rd, Pannipitiya" -> "Pannipitiya", "Arawwala", "Bokundara")
-  const rawSegments = clean
-    .split(/,|\n|-|\/|;|\|/)
-    .map((s) => s.replace(/\b(rd|road|street|lane|junction|mawatha|place|st)\b/gi, "").trim())
-    .filter((s) => s.length >= 3);
-
-  // Check candidate tokens against local SRI_LANKA_TOWNS dictionary first
-  for (const seg of rawSegments) {
-    const segLower = seg.toLowerCase();
-    for (const [town, coords] of Object.entries(SRI_LANKA_TOWNS)) {
-      if (segLower.includes(town) || town.includes(segLower)) {
-        console.log(`[geocodeSriLankaPlace] Matched token '${seg}' to '${town}'`);
-        return coords;
+  // 1. Direct OpenStreetMap Nominatim search
+  try {
+    const q = clean.toLowerCase().includes("sri lanka") ? clean : `${clean}, Sri Lanka`;
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&countrycodes=lk&format=json&limit=1`,
+      {
+        headers: { "User-Agent": "CentralCabService/1.0" },
+        signal: AbortSignal.timeout(4000),
+      }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0 && data[0].lat && data[0].lon) {
+        const lat = parseFloat(data[0].lat);
+        const lng = parseFloat(data[0].lon);
+        if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
+          console.log(`[geocodeSriLankaPlace] Nominatim direct matched '${clean}': ${lat}, ${lng}`);
+          return { lat, lng };
+        }
       }
     }
+  } catch (err) {
+    console.warn("[geocodeSriLankaPlace] Nominatim notice:", (err as Error).message);
   }
 
-  // OpenStreetMap Nominatim with candidates: full name, then segments in reverse order (city/town usually at the end)
-  const candidates = [clean, ...[...rawSegments].reverse()];
-  for (const query of candidates) {
+  // 2. Gemini AI Location Normalizer (resolves misspelled names, colloquial terms & districts across all 25 districts)
+  const geminiResolved = await resolveViaGemini(clean);
+  if (geminiResolved) {
+    console.log(
+      `[geocodeSriLankaPlace] Gemini normalized '${clean}' -> '${geminiResolved.canonical_name}' in ${geminiResolved.district}`
+    );
+
+    // 3. Attempt refined Nominatim lookup using canonical name and district
     try {
-      const q = query.toLowerCase().includes("sri lanka") ? query : `${query}, Sri Lanka`;
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1`, {
-        headers: { "User-Agent": "CentralCabService/1.0" },
-        signal: AbortSignal.timeout(5000),
-      });
+      const refinedQuery = `${geminiResolved.canonical_name}, ${geminiResolved.district}, Sri Lanka`;
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(refinedQuery)}&countrycodes=lk&format=json&limit=1`,
+        {
+          headers: { "User-Agent": "CentralCabService/1.0" },
+          signal: AbortSignal.timeout(4000),
+        }
+      );
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0 && data[0].lat && data[0].lon) {
           const lat = parseFloat(data[0].lat);
           const lng = parseFloat(data[0].lon);
           if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
-            console.log(`[geocodeSriLankaPlace] Nominatim matched '${query}': ${lat}, ${lng}`);
+            console.log(`[geocodeSriLankaPlace] Refined Nominatim matched: ${lat}, ${lng}`);
             return { lat, lng };
           }
         }
       }
-    } catch (err) {
-      console.warn("Nominatim lookup notice:", (err as Error).message);
+    } catch {
+      // ignore refined lookup notice
     }
+
+    // 4. Return Gemini's coordinates if Nominatim lacks micro-village data
+    return { lat: geminiResolved.lat, lng: geminiResolved.lng };
   }
 
   return null;

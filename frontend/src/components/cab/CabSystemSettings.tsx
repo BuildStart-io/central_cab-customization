@@ -29,15 +29,13 @@ import {
   Sparkles,
   Check,
   Car,
-  Package,
   Clock,
   Radio,
-  Store,
-  Bike,
   X,
   Search,
-  CheckSquare,
-  Square,
+  UserCheck,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 
 export interface DriverGroup {
@@ -46,19 +44,17 @@ export interface DriverGroup {
   chat_id: string;
 }
 
-export type ServiceGroupType = "hire" | "rent_a_car" | "delivery_shop" | "delivery_riders";
+export type ServiceGroupType = "hire" | "rent_a_car" | "driver_hire";
 
 export interface SystemSettingsConfig {
   admin_whatsapp_number: string;
   hire_admin_number?: string;
   rent_admin_number?: string;
-  delivery_admin_number?: string;
-  delivery_rider_admin_number?: string;
+  driver_hire_admin_number?: string;
   broadcast_delay_seconds: number;
   hire_driver_groups: DriverGroup[];
   rent_a_car_groups: DriverGroup[];
-  delivery_driver_groups: DriverGroup[]; // Delivery Shop Groups
-  delivery_rider_groups: DriverGroup[];  // Delivery Riders Groups
+  driver_hire_groups?: DriverGroup[];
   target_driver_groups?: DriverGroup[];
 }
 
@@ -71,16 +67,14 @@ export default function CabSystemSettings() {
   const [adminPhone, setAdminPhone] = useState("");
   const [hireAdminPhone, setHireAdminPhone] = useState("");
   const [rentAdminPhone, setRentAdminPhone] = useState("");
-  const [deliveryAdminPhone, setDeliveryAdminPhone] = useState("");
-  const [deliveryRiderAdminPhone, setDeliveryRiderAdminPhone] = useState("");
+  const [driverHireAdminPhone, setDriverHireAdminPhone] = useState("");
   const [broadcastDelay, setBroadcastDelay] = useState<number>(3);
   const [activeGroupTab, setActiveGroupTab] = useState<ServiceGroupType>("hire");
 
-  // Separate group states for the 4 service tabs
+  // Group states for the 3 service tabs
   const [hireGroups, setHireGroups] = useState<DriverGroup[]>([]);
   const [rentCarGroups, setRentCarGroups] = useState<DriverGroup[]>([]);
-  const [deliveryShopGroups, setDeliveryShopGroups] = useState<DriverGroup[]>([]);
-  const [deliveryRiderGroups, setDeliveryRiderGroups] = useState<DriverGroup[]>([]);
+  const [driverHireGroups, setDriverHireGroups] = useState<DriverGroup[]>([]);
 
   const [whatsappGroups, setWhatsappGroups] = useState<WahaGroup[]>([]);
   const [fetchingGroups, setFetchingGroups] = useState(false);
@@ -236,20 +230,17 @@ export default function CabSystemSettings() {
         setAdminPhone(typeof val.admin_whatsapp_number === "string" ? val.admin_whatsapp_number : "");
         setHireAdminPhone(typeof val.hire_admin_number === "string" ? val.hire_admin_number : "");
         setRentAdminPhone(typeof val.rent_admin_number === "string" ? val.rent_admin_number : "");
-        setDeliveryAdminPhone(typeof val.delivery_admin_number === "string" ? val.delivery_admin_number : "");
-        setDeliveryRiderAdminPhone(typeof val.delivery_rider_admin_number === "string" ? val.delivery_rider_admin_number : "");
+        setDriverHireAdminPhone(typeof val.driver_hire_admin_number === "string" ? val.driver_hire_admin_number : "");
         setBroadcastDelay(Number(val.broadcast_delay_seconds) > 0 ? Number(val.broadcast_delay_seconds) : 3);
 
         const legacyGroups = parseDriverGroups(val.target_driver_groups);
         const parsedHire = parseDriverGroups(val.hire_driver_groups);
         const parsedRent = parseDriverGroups(val.rent_a_car_groups);
-        const parsedDeliveryShop = parseDriverGroups(val.delivery_driver_groups);
-        const parsedDeliveryRider = parseDriverGroups(val.delivery_rider_groups);
+        const parsedDriverHire = parseDriverGroups(val.driver_hire_groups);
 
         setHireGroups(parsedHire.length > 0 ? parsedHire : legacyGroups);
         setRentCarGroups(parsedRent);
-        setDeliveryShopGroups(parsedDeliveryShop);
-        setDeliveryRiderGroups(parsedDeliveryRider);
+        setDriverHireGroups(parsedDriverHire);
       }
     } catch (err) {
       console.error("Load system settings error:", err);
@@ -273,15 +264,21 @@ export default function CabSystemSettings() {
   const getCurrentGroups = (): DriverGroup[] => {
     if (activeGroupTab === "hire") return hireGroups;
     if (activeGroupTab === "rent_a_car") return rentCarGroups;
-    if (activeGroupTab === "delivery_shop") return deliveryShopGroups;
-    return deliveryRiderGroups;
+    return driverHireGroups;
   };
 
   const setCurrentGroups = (updater: (prev: DriverGroup[]) => DriverGroup[]) => {
     if (activeGroupTab === "hire") setHireGroups(updater);
     else if (activeGroupTab === "rent_a_car") setRentCarGroups(updater);
-    else if (activeGroupTab === "delivery_shop") setDeliveryShopGroups(updater);
-    else setDeliveryRiderGroups(updater);
+    else setDriverHireGroups(updater);
+  };
+
+  const getTabLabel = (tab: ServiceGroupType) => {
+    switch (tab) {
+      case "hire": return "Hire Drivers (Short & Long Distance)";
+      case "rent_a_car": return "Rent a Car";
+      case "driver_hire": return "Driver Hire";
+    }
   };
 
   const handleAddGroup = () => {
@@ -289,10 +286,8 @@ export default function CabSystemSettings() {
       activeGroupTab === "hire"
         ? "Hire Driver"
         : activeGroupTab === "rent_a_car"
-          ? "Rent a Car"
-          : activeGroupTab === "delivery_shop"
-            ? "Delivery Shop"
-            : "Delivery Rider";
+        ? "Rent a Car"
+        : "Driver Hire";
     const current = getCurrentGroups();
     const newGroup: DriverGroup = {
       id: safeGenerateId(),
@@ -318,7 +313,7 @@ export default function CabSystemSettings() {
     if (alreadyExists) {
       toast({
         title: "Already Added",
-        description: `"${wg.name || wg.id}" is already added to this tab.`,
+        description: `"${wg.name || wg.id}" is already added to ${getTabLabel(activeGroupTab)}.`,
       });
       return;
     }
@@ -452,9 +447,10 @@ export default function CabSystemSettings() {
 
       const cleanHire = cleanFilter(hireGroups);
       const cleanRent = cleanFilter(rentCarGroups);
-      const cleanDeliveryShop = cleanFilter(deliveryShopGroups);
-      const cleanDeliveryRider = cleanFilter(deliveryRiderGroups);
+      const cleanDriverHire = cleanFilter(driverHireGroups);
       const delay = Math.max(1, Number(broadcastDelay) || 3);
+
+      const defaultAdmin = hireAdminPhone.trim() || rentAdminPhone.trim() || driverHireAdminPhone.trim() || adminPhone.trim();
 
       const { error } = await supabase
         .schema("central_cab")
@@ -464,16 +460,14 @@ export default function CabSystemSettings() {
             user_id: user.id,
             key: "cab_system_settings",
             value: {
-              admin_whatsapp_number: (hireAdminPhone.trim() || deliveryRiderAdminPhone.trim() || deliveryAdminPhone.trim() || adminPhone.trim()),
+              admin_whatsapp_number: defaultAdmin,
               hire_admin_number: hireAdminPhone.trim(),
               rent_admin_number: rentAdminPhone.trim(),
-              delivery_admin_number: deliveryAdminPhone.trim(),
-              delivery_rider_admin_number: deliveryRiderAdminPhone.trim(),
+              driver_hire_admin_number: driverHireAdminPhone.trim(),
               broadcast_delay_seconds: delay,
               hire_driver_groups: cleanHire,
               rent_a_car_groups: cleanRent,
-              delivery_driver_groups: cleanDeliveryShop, // Delivery Shop Groups
-              delivery_rider_groups: cleanDeliveryRider, // Delivery Riders Groups
+              driver_hire_groups: cleanDriverHire,
               target_driver_groups: cleanHire, // Legacy fallback
             },
             updated_at: new Date().toISOString(),
@@ -484,8 +478,8 @@ export default function CabSystemSettings() {
       if (error) throw error;
 
       toast({
-        title: "System Settings Saved",
-        description: "Admin numbers, Shop groups, Rider groups, and anti-ban delay have been successfully updated.",
+        title: "Settings Saved Successfully",
+        description: "Admin numbers, Driver groups, and anti-ban delay have been updated.",
       });
     } catch (err: any) {
       toast({
@@ -498,84 +492,76 @@ export default function CabSystemSettings() {
     }
   };
 
-  const getTabLabel = (tab: ServiceGroupType) => {
-    switch (tab) {
-      case "hire": return "Hire Driver Groups";
-      case "rent_a_car": return "Rent a Car Groups";
-      case "delivery_shop": return "Delivery Shop Groups";
-      case "delivery_riders": return "Delivery Riders Groups";
-    }
-  };
-
   const currentGroups = getCurrentGroups();
 
   if (loading) {
     return (
       <div className="flex items-center justify-center p-12">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <Loader2 className="h-7 w-7 animate-spin text-muted-foreground" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 max-w-7xl mx-auto">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b pb-4">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">System & Broadcast Settings</h2>
-          <p className="text-sm text-muted-foreground">
-            Configure Admin voice dispatch credentials, anti-ban forwarding delays, and service-specific WhatsApp Driver Groups.
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">Driver Groups & Service Admins</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Configure service-specific driver groups, dedicated admin numbers, and broadcast forwarding delays.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button
             type="button"
             variant="outline"
+            size="sm"
             onClick={() => {
               const url = new URL(window.location.href);
               url.searchParams.set("tab", "broadcast");
               window.location.href = url.pathname + url.search;
             }}
-            className="gap-2 border-purple-400 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/50 font-bold"
+            className="gap-1.5 text-xs h-8 text-muted-foreground hover:text-foreground"
           >
-            <Radio className="h-4 w-4 text-purple-600 animate-pulse" />
-            Group Broadcast Hub 📢
+            <Radio className="h-3.5 w-3.5 text-primary" />
+            Group Broadcast Hub
           </Button>
-          <Button onClick={handleSave} disabled={saving} className="gap-2 shadow-sm">
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            Save System Settings
+          <Button onClick={handleSave} disabled={saving} size="sm" className="gap-1.5 text-xs h-8">
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            Save Settings
           </Button>
         </div>
       </div>
 
-      {/* Grid: Admin WhatsApp Number & Anti-Ban Delay */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Admin WhatsApp Number Card */}
-        <Card className="border shadow-sm">
-          <CardHeader className="pb-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-lg bg-primary/10 text-primary border border-primary/20">
-                <Smartphone className="h-5 w-5" />
+      {/* Grid: 3 Service Admin Numbers & Anti-Ban Delay */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+        {/* Card 1: 3 Dedicated Service Admins */}
+        <Card className="lg:col-span-3 border bg-card shadow-xs">
+          <CardHeader className="pb-3 pt-4 px-4">
+            <div className="flex items-center gap-2.5">
+              <div className="p-1.5 rounded-md bg-muted text-muted-foreground">
+                <Smartphone className="h-4 w-4" />
               </div>
               <div>
-                <CardTitle className="text-base font-semibold">Service Admin WhatsApp Numbers</CardTitle>
+                <CardTitle className="text-sm font-semibold">Service Admin WhatsApp Numbers</CardTitle>
                 <CardDescription className="text-xs">
-                  Dedicated service admin numbers for Hire Cabs, Car Rentals, Delivery Shops, and Riders.
+                  New orders and confirmation requests are routed directly to these dedicated service numbers.
                 </CardDescription>
               </div>
             </div>
           </CardHeader>
-          <CardContent className="space-y-3 pt-1">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <CardContent className="px-4 pb-4 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {/* 1. Hire Admin */}
-              <div className="p-2.5 rounded-xl border bg-amber-500/5 border-amber-200 dark:border-amber-900/40 space-y-1.5">
+              <div className="p-3 rounded-lg border bg-muted/20 space-y-2">
                 <div className="flex items-center justify-between">
-                  <Label className="text-xs font-bold text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
-                    <Car className="h-3.5 w-3.5 text-amber-600" />
+                  <Label className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
+                    <Car className="h-3.5 w-3.5 text-muted-foreground" />
                     Hire Admin
                   </Label>
-                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-300 text-amber-800 dark:text-amber-300">
-                    🚕 Cabs
+                  <Badge variant="secondary" className="text-[10px] font-medium px-1.5 py-0">
+                    Short & Long
                   </Badge>
                 </div>
                 <Input
@@ -583,22 +569,22 @@ export default function CabSystemSettings() {
                   value={hireAdminPhone}
                   onChange={(e) => setHireAdminPhone(e.target.value)}
                   placeholder="94771234567"
-                  className="font-mono text-xs h-8 bg-white dark:bg-slate-900 font-semibold"
+                  className="font-mono text-xs h-8 bg-background"
                 />
-                <p className="text-[10px] text-muted-foreground">
-                  Short trips & scheduled cab bookings.
+                <p className="text-[10px] text-muted-foreground leading-tight">
+                  Tuk, Bike, Car, Van short trips and scheduled cabs.
                 </p>
               </div>
 
               {/* 2. Rent a Car Admin */}
-              <div className="p-2.5 rounded-xl border bg-blue-500/5 border-blue-200 dark:border-blue-900/40 space-y-1.5">
+              <div className="p-3 rounded-lg border bg-muted/20 space-y-2">
                 <div className="flex items-center justify-between">
-                  <Label className="text-xs font-bold text-blue-900 dark:text-blue-300 flex items-center gap-1.5">
-                    <Car className="h-3.5 w-3.5 text-blue-600" />
+                  <Label className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
+                    <Car className="h-3.5 w-3.5 text-muted-foreground" />
                     Rent a Car Admin
                   </Label>
-                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-blue-300 text-blue-800 dark:text-blue-300">
-                    🚗 Rental
+                  <Badge variant="secondary" className="text-[10px] font-medium px-1.5 py-0">
+                    Self-Drive
                   </Badge>
                 </div>
                 <Input
@@ -606,178 +592,123 @@ export default function CabSystemSettings() {
                   value={rentAdminPhone}
                   onChange={(e) => setRentAdminPhone(e.target.value)}
                   placeholder="94771234567"
-                  className="font-mono text-xs h-8 bg-white dark:bg-slate-900 font-semibold"
+                  className="font-mono text-xs h-8 bg-background"
                 />
-                <p className="text-[10px] text-muted-foreground">
+                <p className="text-[10px] text-muted-foreground leading-tight">
                   Self-drive and rental car inquiries.
                 </p>
               </div>
 
-              {/* 3. Delivery Admin (Shop) */}
-              <div className="p-2.5 rounded-xl border bg-emerald-500/5 border-emerald-200 dark:border-emerald-900/40 space-y-1.5">
+              {/* 3. Driver Hire Admin */}
+              <div className="p-3 rounded-lg border bg-muted/20 space-y-2">
                 <div className="flex items-center justify-between">
-                  <Label className="text-xs font-bold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
-                    <Store className="h-3.5 w-3.5 text-emerald-600" />
-                    Delivery Admin (Shop)
+                  <Label className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
+                    <UserCheck className="h-3.5 w-3.5 text-muted-foreground" />
+                    Driver Hire Admin
                   </Label>
-                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-emerald-300 text-emerald-800 dark:text-emerald-300">
-                    🏪 Shop
+                  <Badge variant="secondary" className="text-[10px] font-medium px-1.5 py-0">
+                    Chauffeur
                   </Badge>
                 </div>
                 <Input
                   type="text"
-                  value={deliveryAdminPhone}
-                  onChange={(e) => setDeliveryAdminPhone(e.target.value)}
+                  value={driverHireAdminPhone}
+                  onChange={(e) => setDriverHireAdminPhone(e.target.value)}
                   placeholder="94771234567"
-                  className="font-mono text-xs h-8 bg-white dark:bg-slate-900 font-semibold"
+                  className="font-mono text-xs h-8 bg-background"
                 />
-                <p className="text-[10px] text-muted-foreground">
-                  Receives orders & assigns shop pickup pin.
+                <p className="text-[10px] text-muted-foreground leading-tight">
+                  Hire driver only / chauffeur assignments.
                 </p>
               </div>
-
-              {/* 4. Delivery Rider Admin */}
-              <div className="p-2.5 rounded-xl border bg-teal-500/5 border-teal-200 dark:border-teal-900/40 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs font-bold text-teal-900 dark:text-teal-300 flex items-center gap-1.5">
-                    <Bike className="h-3.5 w-3.5 text-teal-600" />
-                    Delivery Rider Admin
-                  </Label>
-                  <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-teal-300 text-teal-800 dark:text-teal-300">
-                    🛵 Rider
-                  </Badge>
-                </div>
-                <Input
-                  type="text"
-                  value={deliveryRiderAdminPhone}
-                  onChange={(e) => setDeliveryRiderAdminPhone(e.target.value)}
-                  placeholder="94771234567"
-                  className="font-mono text-xs h-8 bg-white dark:bg-slate-900 font-semibold"
-                />
-                <p className="text-[10px] text-muted-foreground">
-                  Confirms rider jobs with driver voice note.
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-lg bg-muted/40 p-2 text-[10px] text-muted-foreground leading-normal">
-              💡 Orders and authorization requests are directly sent to their dedicated service admin numbers above.
             </div>
           </CardContent>
         </Card>
 
-        {/* Anti-Ban Group Forwarding Delay */}
-        <Card className="border shadow-sm">
-          <CardHeader className="pb-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-lg bg-amber-500/10 text-amber-600 border border-amber-500/20">
-                <Clock className="h-5 w-5" />
+        {/* Card 2: Anti-Ban Forwarding Delay */}
+        <Card className="border bg-card shadow-xs">
+          <CardHeader className="pb-3 pt-4 px-4">
+            <div className="flex items-center gap-2.5">
+              <div className="p-1.5 rounded-md bg-muted text-muted-foreground">
+                <Clock className="h-4 w-4" />
               </div>
               <div>
-                <CardTitle className="text-base font-semibold">Anti-Ban Broadcast Delays</CardTitle>
+                <CardTitle className="text-sm font-semibold">Anti-Ban Delay</CardTitle>
                 <CardDescription className="text-xs">
-                  Prevents WhatsApp number bans by spacing out consecutive group broadcast messages.
+                  Interval between group broadcasts.
                 </CardDescription>
               </div>
             </div>
           </CardHeader>
-          <CardContent className="space-y-3 pt-1">
-            <div>
-              <Label className="text-xs font-medium text-muted-foreground mb-1 flex items-center justify-between">
-                <span>Delay Between Groups (Seconds)</span>
-                <span className="font-semibold text-foreground text-xs">{broadcastDelay}s + jitter</span>
-              </Label>
-              <div className="flex items-center gap-3">
-                <Input
-                  type="number"
-                  min="1"
-                  max="30"
-                  step="1"
-                  value={broadcastDelay}
-                  onChange={(e) => setBroadcastDelay(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                  className="w-28 font-mono font-bold"
-                />
-                <span className="text-xs text-muted-foreground">seconds gap per group</span>
-              </div>
+          <CardContent className="px-4 pb-4 pt-1 space-y-2">
+            <div className="flex items-center gap-2">
+              <Input
+                type="number"
+                min="1"
+                max="30"
+                step="1"
+                value={broadcastDelay}
+                onChange={(e) => setBroadcastDelay(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                className="w-20 font-mono text-xs h-8"
+              />
+              <span className="text-xs text-muted-foreground">seconds + jitter</span>
             </div>
-
-            <div className="rounded-lg bg-amber-500/5 border border-amber-200 p-2.5 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
-              <Clock className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-              <p className="text-[11px] leading-tight">
-                <strong>Recommended: 3 to 5 seconds.</strong> Staggers outbound messages with random micro-jitter so WhatsApp won't detect automated rapid bulk firing.
-              </p>
-            </div>
+            <p className="text-[10px] text-muted-foreground leading-normal">
+              Recommended: <strong>3-5s</strong> to prevent automated spam detection on WhatsApp.
+            </p>
           </CardContent>
         </Card>
       </div>
 
       {/* Target Driver WhatsApp Groups by Service */}
-      <Card className="border shadow-sm">
-        <CardHeader className="pb-3">
+      <Card className="border bg-card shadow-xs">
+        <CardHeader className="pb-3 pt-4 px-4 border-b">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
-                <Users className="h-5 w-5" />
+            <div className="flex items-center gap-2.5">
+              <div className="p-1.5 rounded-md bg-muted text-muted-foreground">
+                <Users className="h-4 w-4" />
               </div>
               <div>
-                <CardTitle className="text-base font-semibold">Service-Specific WhatsApp Groups</CardTitle>
+                <CardTitle className="text-sm font-semibold">Service-Specific WhatsApp Groups</CardTitle>
                 <CardDescription className="text-xs">
-                  Configure WhatsApp groups for Hire Drivers, Rent a Car providers, Delivery Shops, and Delivery Riders.
+                  Orders are isolated: each service broadcasts only to its assigned WhatsApp driver groups.
                 </CardDescription>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  const url = new URL(window.location.href);
-                  url.searchParams.set("tab", "broadcast");
-                  window.location.href = url.pathname + url.search;
-                }}
-                className="gap-1.5 text-xs border-purple-400 text-purple-700 dark:text-purple-300 hover:bg-purple-50 font-semibold"
-              >
-                <Radio className="h-3.5 w-3.5 text-purple-600" />
-                Broadcast to Groups
-              </Button>
-              <Button
                 onClick={() => fetchWhatsAppGroups(true)}
                 variant="outline"
                 size="sm"
                 disabled={fetchingGroups}
-                className="gap-1.5 text-xs text-primary border-primary/30 hover:bg-primary/5"
+                className="gap-1.5 text-xs h-8 text-foreground"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${fetchingGroups ? "animate-spin" : ""}`} />
-                {fetchingGroups ? "Loading..." : "Scan Phone Groups"}
+                <RefreshCw className={`h-3 w-3 ${fetchingGroups ? "animate-spin" : ""}`} />
+                {fetchingGroups ? "Scanning..." : "Scan Phone Groups"}
               </Button>
-              <Button onClick={handleAddGroup} variant="outline" size="sm" className="gap-1.5 text-xs">
-                <Plus className="h-3.5 w-3.5" />
-                Add Group
+              <Button onClick={handleAddGroup} variant="outline" size="sm" className="gap-1.5 text-xs h-8">
+                <Plus className="h-3 w-3" />
+                Add Custom Group
               </Button>
             </div>
           </div>
 
-          {/* Service Group Sub-Tabs (4 Tabs) */}
+          {/* Minimal Clean Tabs */}
           <div className="pt-3">
-            <Tabs value={activeGroupTab} onValueChange={(val) => setActiveGroupTab(val as ServiceGroupType)} className="w-full">
-              <TabsList className="grid grid-cols-2 lg:grid-cols-4 h-auto p-1.5 sm:p-2 bg-slate-100 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 gap-2 sm:gap-2.5 shadow-inner">
-                {/* 1. Hire Cab Tab */}
+            <Tabs
+              value={activeGroupTab}
+              onValueChange={(val) => setActiveGroupTab(val as ServiceGroupType)}
+              className="w-full"
+            >
+              <TabsList className="grid grid-cols-3 h-9 p-1 bg-muted/60 rounded-lg max-w-2xl">
+                {/* 1. Hire Drivers Tab (Covers Short & Long Distance) */}
                 <TabsTrigger
                   value="hire"
-                  className={`py-2.5 sm:py-3 px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 flex items-center justify-center gap-1.5 sm:gap-2 border cursor-pointer ${activeGroupTab === "hire"
-                      ? "!bg-gradient-to-r !from-amber-400 !via-amber-500 !to-yellow-500 !text-slate-950 !border-amber-400 !shadow-lg shadow-amber-500/30 ring-2 ring-amber-400/60 scale-[1.01]"
-                      : "bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-amber-500/15 hover:text-amber-900 dark:hover:text-amber-300 hover:border-amber-300/60"
-                    }`}
+                  className="text-xs font-medium px-2 py-1 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs flex items-center justify-center gap-1.5"
                 >
-                  <span className="text-base sm:text-lg">🚖</span>
-                  <span className="truncate">Hire Drivers</span>
-                  <Badge
-                    className={`ml-1 h-5 px-1.5 text-[10px] font-black rounded-full transition-colors border ${activeGroupTab === "hire"
-                        ? "bg-slate-950 text-amber-300 border-slate-950 shadow-xs"
-                        : "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800"
-                      }`}
-                  >
+                  <Car className="h-3.5 w-3.5 text-primary" />
+                  <span className="truncate">Hire Drivers (Short & Long)</span>
+                  <Badge variant="secondary" className="text-[10px] h-4 px-1 rounded-sm ml-0.5">
                     {hireGroups.length}
                   </Badge>
                 </TabsTrigger>
@@ -785,60 +716,24 @@ export default function CabSystemSettings() {
                 {/* 2. Rent a Car Tab */}
                 <TabsTrigger
                   value="rent_a_car"
-                  className={`py-2.5 sm:py-3 px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 flex items-center justify-center gap-1.5 sm:gap-2 border cursor-pointer ${activeGroupTab === "rent_a_car"
-                      ? "!bg-gradient-to-r !from-blue-600 !via-indigo-600 !to-blue-700 !text-white !border-blue-400 !shadow-lg shadow-blue-500/30 ring-2 ring-blue-400/60 scale-[1.01]"
-                      : "bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-blue-500/15 hover:text-blue-900 dark:hover:text-blue-300 hover:border-blue-300/60"
-                    }`}
+                  className="text-xs font-medium px-2 py-1 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs flex items-center justify-center gap-1.5"
                 >
-                  <span className="text-base sm:text-lg">🚗</span>
+                  <Car className="h-3.5 w-3.5 text-indigo-500" />
                   <span className="truncate">Rent a Car</span>
-                  <Badge
-                    className={`ml-1 h-5 px-1.5 text-[10px] font-black rounded-full transition-colors border ${activeGroupTab === "rent_a_car"
-                        ? "bg-white text-blue-700 border-white shadow-xs"
-                        : "bg-blue-100 text-blue-800 border-blue-300 dark:bg-blue-950 dark:text-blue-300 dark:border-blue-800"
-                      }`}
-                  >
+                  <Badge variant="secondary" className="text-[10px] h-4 px-1 rounded-sm ml-0.5">
                     {rentCarGroups.length}
                   </Badge>
                 </TabsTrigger>
 
-                {/* 3. Delivery Shop Tab (Previously Delivery) */}
+                {/* 3. Driver Hire Tab */}
                 <TabsTrigger
-                  value="delivery_shop"
-                  className={`py-2.5 sm:py-3 px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 flex items-center justify-center gap-1.5 sm:gap-2 border cursor-pointer ${activeGroupTab === "delivery_shop"
-                      ? "!bg-gradient-to-r !from-emerald-600 !via-teal-600 !to-emerald-700 !text-white !border-emerald-400 !shadow-lg shadow-emerald-500/30 ring-2 ring-emerald-400/60 scale-[1.01]"
-                      : "bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-emerald-500/15 hover:text-emerald-900 dark:hover:text-emerald-300 hover:border-emerald-300/60"
-                    }`}
+                  value="driver_hire"
+                  className="text-xs font-medium px-2 py-1 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs flex items-center justify-center gap-1.5"
                 >
-                  <span className="text-base sm:text-lg">🏪</span>
-                  <span className="truncate">Delivery Shops</span>
-                  <Badge
-                    className={`ml-1 h-5 px-1.5 text-[10px] font-black rounded-full transition-colors border ${activeGroupTab === "delivery_shop"
-                        ? "bg-white text-emerald-700 border-white shadow-xs"
-                        : "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800"
-                      }`}
-                  >
-                    {deliveryShopGroups.length}
-                  </Badge>
-                </TabsTrigger>
-
-                {/* 4. Delivery Riders Tab (NEW) */}
-                <TabsTrigger
-                  value="delivery_riders"
-                  className={`py-2.5 sm:py-3 px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 flex items-center justify-center gap-1.5 sm:gap-2 border cursor-pointer ${activeGroupTab === "delivery_riders"
-                      ? "!bg-gradient-to-r !from-purple-600 !via-violet-600 !to-fuchsia-700 !text-white !border-purple-400 !shadow-lg shadow-purple-500/30 ring-2 ring-purple-400/60 scale-[1.01]"
-                      : "bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-purple-500/15 hover:text-purple-900 dark:hover:text-purple-300 hover:border-purple-300/60"
-                    }`}
-                >
-                  <span className="text-base sm:text-lg">🛵</span>
-                  <span className="truncate">Delivery Riders</span>
-                  <Badge
-                    className={`ml-1 h-5 px-1.5 text-[10px] font-black rounded-full transition-colors border ${activeGroupTab === "delivery_riders"
-                        ? "bg-white text-purple-700 border-white shadow-xs"
-                        : "bg-purple-100 text-purple-800 border-purple-300 dark:bg-purple-950 dark:text-purple-300 dark:border-purple-800"
-                      }`}
-                  >
-                    {deliveryRiderGroups.length}
+                  <UserCheck className="h-3.5 w-3.5 text-emerald-500" />
+                  <span className="truncate">Driver Hire</span>
+                  <Badge variant="secondary" className="text-[10px] h-4 px-1 rounded-sm ml-0.5">
+                    {driverHireGroups.length}
                   </Badge>
                 </TabsTrigger>
               </TabsList>
@@ -846,113 +741,65 @@ export default function CabSystemSettings() {
           </div>
         </CardHeader>
 
-        <CardContent className="space-y-4 pt-1">
+        <CardContent className="p-4 space-y-4">
           {/* Tab Description Guide */}
-          <div
-            className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 transition-all ${activeGroupTab === "hire"
-                ? "bg-amber-500/5 border-amber-300/60 text-amber-950 dark:text-amber-200"
-                : activeGroupTab === "rent_a_car"
-                  ? "bg-blue-500/5 border-blue-300/60 text-blue-950 dark:text-blue-200"
-                  : activeGroupTab === "delivery_shop"
-                    ? "bg-emerald-500/5 border-emerald-300/60 text-emerald-950 dark:text-emerald-200"
-                    : "bg-purple-500/5 border-purple-300/60 text-purple-950 dark:text-purple-200"
-              }`}
-          >
-            {activeGroupTab === "hire" && <Car className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />}
-            {activeGroupTab === "rent_a_car" && <Car className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />}
-            {activeGroupTab === "delivery_shop" && <Store className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />}
-            {activeGroupTab === "delivery_riders" && <Bike className="h-4 w-4 text-purple-600 shrink-0 mt-0.5" />}
-            <div>
-              <p className="font-semibold">
-                {activeGroupTab === "hire" && "🚖 Hire Driver Groups (Cab / Tuk / Bike):"}
-                {activeGroupTab === "rent_a_car" && "🚗 Rent a Car Groups (Self-Drive / Vehicle Rentals):"}
-                {activeGroupTab === "delivery_shop" && "🏪 Delivery Shop Groups (Merchants & Outlets):"}
-                {activeGroupTab === "delivery_riders" && "🛵 Delivery Riders Groups (Dispatch & Courier Riders):"}
-              </p>
-              <p className="text-[11px] opacity-90 mt-0.5">
-                {activeGroupTab === "hire" && "Transport bookings (Ride Now & Schedule) are broadcast here for cab/tuk/bike drivers."}
-                {activeGroupTab === "rent_a_car" && "Rental inquiries are broadcast here (customer phone numbers hidden for privacy)."}
-                {activeGroupTab === "delivery_shop" && "Customer product orders and drop-off locations are sent here. Shops confirm the order and specify pickup location."}
-                {activeGroupTab === "delivery_riders" && "When a shop confirms an order, ride jobs with shop pickup and customer delivery drop-off are automatically dispatched here."}
-              </p>
+          <div className="p-2.5 rounded-md border bg-muted/30 text-xs flex items-center justify-between text-muted-foreground">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span>
+                {activeGroupTab === "hire" && (
+                  <>
+                    <strong>Hire Drivers (Short & Long Distance):</strong> ⚡ Short Distance Trips (HIRS) and 🚗 Long Distance Trips (HIR) both broadcast strictly to this group.
+                  </>
+                )}
+                {activeGroupTab === "rent_a_car" && (
+                  <>
+                    <strong>Rent a Car Groups:</strong> 🔑 Self-drive vehicle rental inquiries (RNT) broadcast strictly to these groups.
+                  </>
+                )}
+                {activeGroupTab === "driver_hire" && (
+                  <>
+                    <strong>Driver Hire Groups:</strong> 👨‍✈️ Driver/Rider only requests (DRV) broadcast strictly to these groups.
+                  </>
+                )}
+              </span>
             </div>
+            <span className="text-[11px] font-mono text-foreground font-semibold">
+              {currentGroups.length} group(s) assigned
+            </span>
           </div>
 
           {/* Discovered WhatsApp Groups Box */}
           {whatsappGroups.length > 0 && (
-            <div
-              className={`p-4 rounded-xl border-2 transition-all duration-200 space-y-3 ${activeGroupTab === "hire"
-                  ? "border-amber-400/80 bg-amber-50/70 dark:bg-amber-950/20 shadow-xs"
-                  : activeGroupTab === "rent_a_car"
-                    ? "border-blue-400/80 bg-blue-50/70 dark:bg-blue-950/20 shadow-xs"
-                    : activeGroupTab === "delivery_shop"
-                      ? "border-emerald-400/80 bg-emerald-50/70 dark:bg-emerald-950/20 shadow-xs"
-                      : "border-purple-400/80 bg-purple-50/70 dark:bg-purple-950/20 shadow-xs"
-                }`}
-            >
+            <div className="p-3.5 rounded-lg border bg-muted/20 space-y-2.5">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                 <div className="flex items-center gap-2">
-                  <div
-                    className={`p-1.5 rounded-lg ${activeGroupTab === "hire"
-                        ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                        : activeGroupTab === "rent_a_car"
-                          ? "bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                          : activeGroupTab === "delivery_shop"
-                            ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
-                            : "bg-purple-500/20 text-purple-700 dark:text-purple-300"
-                      }`}
-                  >
-                    <Sparkles className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-foreground">
-                      Discovered WhatsApp Groups ({whatsappGroups.length} Found on Phone)
-                    </h4>
-                    <p className="text-[11px] text-muted-foreground">
-                      Add to active tab:{" "}
-                      <strong
-                        className={`font-bold ${activeGroupTab === "hire"
-                            ? "text-amber-700 dark:text-amber-400"
-                            : activeGroupTab === "rent_a_car"
-                              ? "text-blue-700 dark:text-blue-400"
-                              : activeGroupTab === "delivery_shop"
-                                ? "text-emerald-700 dark:text-emerald-400"
-                                : "text-purple-700 dark:text-purple-400"
-                          }`}
-                      >
-                        {getTabLabel(activeGroupTab)}
-                      </strong>
-                    </p>
-                  </div>
+                  <Sparkles className="h-3.5 w-3.5 text-primary" />
+                  <h4 className="text-xs font-semibold text-foreground">
+                    Discovered Groups from Connected Phone ({whatsappGroups.length})
+                  </h4>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     type="button"
                     onClick={handleAddAllDiscoveredGroups}
                     size="sm"
-                    className={`text-xs h-7 gap-1.5 font-bold transition-all shadow-xs ${activeGroupTab === "hire"
-                        ? "!bg-amber-500 hover:!bg-amber-600 !text-slate-950 border border-amber-600/30"
-                        : activeGroupTab === "rent_a_car"
-                          ? "!bg-blue-600 hover:!bg-blue-700 !text-white border border-blue-700/30"
-                          : activeGroupTab === "delivery_shop"
-                            ? "!bg-emerald-600 hover:!bg-emerald-700 !text-white border border-emerald-700/30"
-                            : "!bg-purple-600 hover:!bg-purple-700 !text-white border border-purple-700/30"
-                      }`}
+                    variant="secondary"
+                    className="text-xs h-7 gap-1 font-medium"
                   >
-                    <Plus className="h-3.5 w-3.5" />
+                    <Plus className="h-3 w-3" />
                     Add All to {getTabLabel(activeGroupTab)}
                   </Button>
 
                   <Button
                     type="button"
                     onClick={requestDeselectAllGroups}
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     disabled={currentGroups.length === 0}
-                    className="text-xs h-7 gap-1.5 font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-300 dark:text-rose-400 dark:border-rose-800 dark:hover:bg-rose-950/40"
-                    title={`Unselect all groups from ${getTabLabel(activeGroupTab)}`}
+                    className="text-xs h-7 gap-1 text-muted-foreground hover:text-destructive"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-3 w-3" />
                     Deselect All ({currentGroups.length})
                   </Button>
                 </div>
@@ -966,7 +813,7 @@ export default function CabSystemSettings() {
                   value={groupSearchQuery}
                   onChange={(e) => setGroupSearchQuery(e.target.value)}
                   placeholder="Search detected WhatsApp groups by name or chat ID..."
-                  className="h-8 pl-8 pr-8 text-xs bg-background/90"
+                  className="h-8 pl-8 pr-8 text-xs bg-background"
                 />
                 {groupSearchQuery && (
                   <button
@@ -980,7 +827,7 @@ export default function CabSystemSettings() {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-1">
                 {whatsappGroups
                   .filter((wg) => {
                     if (!groupSearchQuery.trim()) return true;
@@ -994,46 +841,56 @@ export default function CabSystemSettings() {
                     const isAddedToCurrent = currentGroups.some((dg) => dg.chat_id === wg.id);
                     const isAddedToHire = hireGroups.some((dg) => dg.chat_id === wg.id);
                     const isAddedToRent = rentCarGroups.some((dg) => dg.chat_id === wg.id);
-                    const isAddedToShop = deliveryShopGroups.some((dg) => dg.chat_id === wg.id);
-                    const isAddedToRider = deliveryRiderGroups.some((dg) => dg.chat_id === wg.id);
+                    const isAddedToDriverHire = driverHireGroups.some((dg) => dg.chat_id === wg.id);
 
                     return (
                       <div
                         key={wg.id}
-                        className={`flex items-center justify-between p-2.5 rounded-lg border text-xs shadow-2xs transition-all gap-2 ${
+                        className={`flex items-center justify-between p-2 rounded-md border text-xs transition-colors gap-2 ${
                           isAddedToCurrent
-                            ? "bg-primary/[0.04] border-primary/40 ring-1 ring-primary/20"
-                            : "bg-background hover:border-primary/50"
+                            ? "bg-background border-primary/40 shadow-2xs"
+                            : "bg-background/80 hover:border-border"
                         }`}
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="font-semibold text-foreground truncate text-xs">
-                            {String(wg.name || "Unnamed WhatsApp Group")}
+                          <p className="font-medium text-foreground truncate text-xs">
+                            {String(wg.name || "WhatsApp Group")}
                           </p>
                           <p className="font-mono text-[10px] text-muted-foreground truncate">
                             {String(wg.id || "")}
                           </p>
-                          <div className="flex flex-wrap gap-1 mt-1">
-                            {isAddedToHire && <Badge variant="outline" className="text-[9px] px-1 py-0 bg-amber-50 text-amber-700 border-amber-300">🚖 Hire</Badge>}
-                            {isAddedToRent && <Badge variant="outline" className="text-[9px] px-1 py-0 bg-blue-50 text-blue-700 border-blue-300">🚗 Rent</Badge>}
-                            {isAddedToShop && <Badge variant="outline" className="text-[9px] px-1 py-0 bg-emerald-50 text-emerald-700 border-emerald-300">🏪 Shop</Badge>}
-                            {isAddedToRider && <Badge variant="outline" className="text-[9px] px-1 py-0 bg-purple-50 text-purple-700 border-purple-300">🛵 Rider</Badge>}
+                          <div className="flex flex-wrap gap-1 mt-0.5">
+                            {isAddedToHire && (
+                              <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
+                                Hire
+                              </Badge>
+                            )}
+                            {isAddedToRent && (
+                              <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
+                                Rent
+                              </Badge>
+                            )}
+                            {isAddedToDriverHire && (
+                              <Badge variant="outline" className="text-[9px] px-1 py-0 h-4">
+                                Driver
+                              </Badge>
+                            )}
                           </div>
                         </div>
                         {isAddedToCurrent ? (
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                              <Check className="h-3 w-3" /> Added
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="text-[10px] font-medium text-primary px-1.5 py-0.5 bg-primary/10 rounded flex items-center gap-0.5">
+                              <Check className="h-3 w-3" />
                             </span>
                             <Button
                               type="button"
                               onClick={() => handleRemoveDiscoveredGroup(wg)}
                               size="sm"
-                              variant="outline"
-                              className="text-xs h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-300 dark:text-rose-400 dark:border-rose-800 dark:hover:bg-rose-950/40 gap-1 font-medium"
-                              title="Unselect this group from this tab"
+                              variant="ghost"
+                              className="text-xs h-6 px-1.5 text-muted-foreground hover:text-destructive"
+                              title="Unselect from this service"
                             >
-                              <X className="h-3 w-3" /> Unselect
+                              <X className="h-3 w-3" />
                             </Button>
                           </div>
                         ) : (
@@ -1041,7 +898,8 @@ export default function CabSystemSettings() {
                             type="button"
                             onClick={() => handleAddDiscoveredGroup(wg)}
                             size="sm"
-                            className="text-xs h-7 px-2.5 gap-1 shrink-0"
+                            variant="outline"
+                            className="text-xs h-6 px-2 gap-1 shrink-0"
                           >
                             <Plus className="h-3 w-3" /> Add
                           </Button>
@@ -1055,31 +913,18 @@ export default function CabSystemSettings() {
 
           {/* Configured Service Driver Groups List */}
           <div className="space-y-3">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider border shadow-2xs ${activeGroupTab === "hire"
-                      ? "bg-amber-100 text-amber-950 border-amber-300 dark:bg-amber-950 dark:text-amber-200 dark:border-amber-800"
-                      : activeGroupTab === "rent_a_car"
-                        ? "bg-blue-100 text-blue-950 border-blue-300 dark:bg-blue-950 dark:text-blue-200 dark:border-blue-800"
-                        : activeGroupTab === "delivery_shop"
-                          ? "bg-emerald-100 text-emerald-950 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-200 dark:border-emerald-800"
-                          : "bg-purple-100 text-purple-950 border-purple-300 dark:bg-purple-950 dark:text-purple-200 dark:border-purple-800"
-                    }`}
-                >
-                  {activeGroupTab === "hire" && "🚖 Hire Driver"}
-                  {activeGroupTab === "rent_a_car" && "🚗 Rent a Car"}
-                  {activeGroupTab === "delivery_shop" && "🏪 Delivery Shop"}
-                  {activeGroupTab === "delivery_riders" && "🛵 Delivery Rider"} Broadcast Groups ({currentGroups.length})
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-foreground">
+                  Configured Groups ({currentGroups.length})
                 </span>
-
                 {currentGroups.length > 0 && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
                     onClick={() => handleSelectAllConfigured(currentGroups)}
-                    className="text-xs h-7 px-2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    className="text-xs h-6 px-2 text-muted-foreground hover:text-foreground"
                   >
                     {currentGroups.length > 0 &&
                     currentGroups.every((g) => selectedConfiguredIds.has(g.id))
@@ -1089,16 +934,16 @@ export default function CabSystemSettings() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {selectedConfiguredIds.size > 0 && (
                   <Button
                     type="button"
                     onClick={requestRemoveSelectedConfigured}
                     variant="destructive"
                     size="sm"
-                    className="gap-1.5 text-xs h-7 font-bold shadow-xs"
+                    className="gap-1 text-xs h-7"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3 w-3" />
                     Remove Selected ({selectedConfiguredIds.size})
                   </Button>
                 )}
@@ -1107,17 +952,16 @@ export default function CabSystemSettings() {
                   <Button
                     type="button"
                     onClick={requestDeselectAllGroups}
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
-                    className="gap-1 text-xs h-7 font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-300 dark:text-rose-400 dark:border-rose-800 dark:hover:bg-rose-950/40"
-                    title={`Remove all groups from ${getTabLabel(activeGroupTab)}`}
+                    className="text-xs h-7 text-muted-foreground hover:text-destructive"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-3 w-3" />
                     Clear All
                   </Button>
                 )}
 
-                <Button onClick={handleAddGroup} variant="outline" size="sm" className="gap-1.5 text-xs h-7 font-medium">
+                <Button onClick={handleAddGroup} variant="outline" size="sm" className="gap-1 text-xs h-7">
                   <Plus className="h-3 w-3" />
                   Add Custom Group
                 </Button>
@@ -1125,98 +969,73 @@ export default function CabSystemSettings() {
             </div>
 
             {currentGroups.length === 0 ? (
-              <div className="text-center py-8 border border-dashed rounded-lg bg-muted/20 space-y-3">
-                <Users className="h-8 w-8 mx-auto text-muted-foreground/50" />
-                <div>
-                  <p className="text-sm font-medium">No Groups Configured for {getTabLabel(activeGroupTab)}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5 max-w-sm mx-auto">
-                    {whatsappGroups.length > 0
-                      ? `Click "Add" or "Add All" next to any detected group above to add it to ${getTabLabel(activeGroupTab)}.`
-                      : "Click \"Scan Phone Groups\" above or add group credentials manually below."}
-                  </p>
-                </div>
-                <div className="flex items-center justify-center gap-2 pt-1">
-                  {whatsappGroups.length === 0 && (
-                    <Button onClick={() => fetchWhatsAppGroups(true)} variant="outline" size="sm" className="gap-1.5 text-xs">
-                      <RefreshCw className={`h-3.5 w-3.5 ${fetchingGroups ? "animate-spin" : ""}`} />
-                      Scan Phone Groups
-                    </Button>
-                  )}
-                  <Button onClick={handleAddGroup} variant="secondary" size="sm" className="gap-1.5 text-xs">
-                    <Plus className="h-3.5 w-3.5" />
+              <div className="text-center py-8 border border-dashed rounded-lg bg-muted/10 space-y-2">
+                <Users className="h-6 w-6 mx-auto text-muted-foreground/60" />
+                <p className="text-xs font-medium text-foreground">
+                  No groups configured for {getTabLabel(activeGroupTab)}
+                </p>
+                <p className="text-[11px] text-muted-foreground max-w-sm mx-auto">
+                  Scan WhatsApp groups to add detected groups, or add custom group credentials manually.
+                </p>
+                <div className="pt-2 flex justify-center gap-2">
+                  <Button onClick={() => fetchWhatsAppGroups(true)} variant="outline" size="sm" className="text-xs h-7 gap-1">
+                    <RefreshCw className={`h-3 w-3 ${fetchingGroups ? "animate-spin" : ""}`} />
+                    Scan Phone Groups
+                  </Button>
+                  <Button onClick={handleAddGroup} variant="secondary" size="sm" className="text-xs h-7 gap-1">
+                    <Plus className="h-3 w-3" />
                     Add Custom Group
                   </Button>
                 </div>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-2">
                 {currentGroups.map((group, idx) => (
                   <div
                     key={group.id}
-                    className={`p-3.5 rounded-xl border-l-4 border bg-card/80 space-y-3 shadow-xs transition-all ${activeGroupTab === "hire"
-                        ? "border-l-amber-500 border-amber-200/70 dark:border-amber-800/50 bg-amber-500/[0.02]"
-                        : activeGroupTab === "rent_a_car"
-                          ? "border-l-blue-500 border-blue-200/70 dark:border-blue-800/50 bg-blue-500/[0.02]"
-                          : activeGroupTab === "delivery_shop"
-                            ? "border-l-emerald-500 border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-500/[0.02]"
-                            : "border-l-purple-500 border-purple-200/70 dark:border-purple-800/50 bg-purple-500/[0.02]"
-                      }`}
+                    className="p-3 rounded-lg border bg-card/60 space-y-2 text-xs transition-colors hover:border-border"
                   >
-                    <div className="flex items-center justify-between pb-1">
-                      <div className="flex items-center gap-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
                         <input
                           type="checkbox"
                           checked={selectedConfiguredIds.has(group.id)}
                           onChange={() => handleToggleConfiguredGroupSelection(group.id)}
-                          className="h-4 w-4 rounded border-slate-300 dark:border-slate-700 text-primary focus:ring-primary cursor-pointer"
-                          title="Select for bulk action"
+                          className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-700 text-primary focus:ring-primary cursor-pointer"
                         />
-                        <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                          Group #{idx + 1}
+                        <span className="text-[11px] font-semibold text-muted-foreground">
+                          #{idx + 1}
+                        </span>
+                        <span className="font-medium text-foreground">
+                          {group.name || "Untitled Group"}
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge
-                          variant="outline"
-                          className={`text-[10px] font-bold px-2 py-0.5 border ${activeGroupTab === "hire"
-                              ? "bg-amber-50 text-amber-900 border-amber-300 dark:bg-amber-950/60 dark:text-amber-200"
-                              : activeGroupTab === "rent_a_car"
-                                ? "bg-blue-50 text-blue-900 border-blue-300 dark:bg-blue-950/60 dark:text-blue-200"
-                                : activeGroupTab === "delivery_shop"
-                                  ? "bg-emerald-50 text-emerald-900 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-200"
-                                  : "bg-purple-50 text-purple-900 border-purple-300 dark:bg-purple-950/60 dark:text-purple-200"
-                            }`}
-                        >
-                          {activeGroupTab === "hire" && "🚖 Hire Driver Group"}
-                          {activeGroupTab === "rent_a_car" && "🚗 Rent a Car Group"}
-                          {activeGroupTab === "delivery_shop" && "🏪 Delivery Shop Group"}
-                          {activeGroupTab === "delivery_riders" && "🛵 Delivery Rider Group"}
+                        <Badge variant="outline" className="text-[10px] h-4 px-1.5 font-normal">
+                          {activeGroupTab === "hire"
+                            ? "Hire Driver"
+                            : activeGroupTab === "rent_a_car"
+                            ? "Rent a Car"
+                            : "Driver Hire"}
                         </Badge>
                         <Button
                           type="button"
                           onClick={() => handleRemoveGroup(group.id)}
                           variant="ghost"
                           size="sm"
-                          className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40 text-xs gap-1 h-7 px-2 font-medium"
+                          className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
                           title="Remove Group"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span className="hidden sm:inline">Remove</span>
+                          <Trash2 className="h-3 w-3" />
                         </Button>
                       </div>
                     </div>
 
                     {/* WhatsApp Groups dropdown if fetched from connected phone */}
                     {whatsappGroups.length > 0 && (
-                      <div className="space-y-1 pb-2 border-b border-border/40">
-                        <Label className="text-[11px] font-semibold text-primary flex items-center justify-between">
-                          <span className="flex items-center gap-1.5">
-                            <Sparkles className="h-3.5 w-3.5 text-primary" />
-                            Select from Connected WhatsApp:
-                          </span>
-                          <span className="text-[10px] text-muted-foreground font-normal">
-                            Auto-syncs Name & Chat ID
-                          </span>
+                      <div className="flex items-center gap-2 pt-1 pb-1">
+                        <Label className="text-[10px] text-muted-foreground shrink-0">
+                          Auto-Fill from WhatsApp:
                         </Label>
                         <select
                           aria-label="Select WhatsApp Group"
@@ -1233,15 +1052,15 @@ export default function CabSystemSettings() {
                               handleGroupChange(group.id, "chat_id", found.id);
                               toast({
                                 title: "Group Linked",
-                                description: `Linked to "${found.name}" (${found.id})`,
+                                description: `Linked to "${found.name}"`,
                               });
                             } else {
                               handleGroupChange(group.id, "chat_id", selectedChatId);
                             }
                           }}
-                          className="flex h-9 w-full rounded-md border border-input bg-background/80 px-3 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring text-foreground cursor-pointer"
+                          className="h-7 w-full rounded border border-input bg-background px-2 text-xs text-foreground"
                         >
-                          <option value="">-- Choose a WhatsApp Group from your phone --</option>
+                          <option value="">-- Select from detected phone groups --</option>
                           {whatsappGroups
                             .filter((wg) => wg && wg.id)
                             .map((wg) => (
@@ -1253,43 +1072,30 @@ export default function CabSystemSettings() {
                       </div>
                     )}
 
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-                      <div className="w-full sm:w-1/3">
-                        <Label className="text-[11px] text-muted-foreground block mb-1">
-                          Group Name {idx + 1}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <Label className="text-[10px] text-muted-foreground block mb-0.5">
+                          Display Name
                         </Label>
                         <Input
                           type="text"
                           value={group.name}
                           onChange={(e) => handleGroupChange(group.id, "name", e.target.value)}
-                          placeholder="e.g. Kandy Central Drivers"
-                          className="text-sm font-medium"
+                          placeholder="e.g. Kandy Drivers"
+                          className="text-xs h-7 bg-background"
                         />
                       </div>
-
-                      <div className="w-full sm:w-1/2">
-                        <Label className="text-[11px] text-muted-foreground block mb-1">
-                          WhatsApp Group Chat ID (@g.us)
+                      <div>
+                        <Label className="text-[10px] text-muted-foreground block mb-0.5">
+                          WhatsApp Chat ID (@g.us)
                         </Label>
                         <Input
                           type="text"
                           value={group.chat_id}
                           onChange={(e) => handleGroupChange(group.id, "chat_id", e.target.value)}
-                          placeholder="e.g. 120363012345678901@g.us"
-                          className="text-sm font-mono"
+                          placeholder="120363012345678901@g.us"
+                          className="text-xs h-7 font-mono bg-background"
                         />
-                      </div>
-
-                      <div className="flex items-center gap-2 self-end sm:self-center mt-2 sm:mt-5">
-                        <Button
-                          onClick={() => handleRemoveGroup(group.id)}
-                          variant="ghost"
-                          size="icon"
-                          className="text-destructive hover:bg-destructive/10 h-9 w-9"
-                          title="Remove Group"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
                       </div>
                     </div>
                   </div>
@@ -1298,30 +1104,27 @@ export default function CabSystemSettings() {
             )}
           </div>
 
-          {/* Group Isolation & Anti-Ban Notice */}
-          <div className="rounded-lg bg-emerald-500/5 border border-emerald-200 p-3 text-xs text-emerald-800 dark:text-emerald-200 flex items-start gap-2">
-            <Radio className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-semibold">Strict Group Isolation:</span>
-              <p className="mt-0.5">
-                Delivery customer inquiries are sent to <strong>Delivery Shop groups</strong>. Once confirmed by the shop, pickup & delivery jobs are sent to <strong>Delivery Riders groups</strong>. Hire rides are sent to <strong>Hire driver groups</strong>. Rental requests are sent to <strong>Rent a car groups</strong>. All alerts also route to the respective Admin WhatsApp numbers.
-              </p>
-            </div>
+          {/* Group Isolation Notice */}
+          <div className="rounded-md bg-muted/40 border p-2.5 text-xs text-muted-foreground flex items-center gap-2">
+            <Radio className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span>
+              <strong>Strict Group Isolation:</strong> Taxi & cab orders (short trips & scheduled) go only to Hire Driver groups. Rent a car inquiries go only to Rent a Car groups. Driver hire requests go only to Driver Hire groups.
+            </span>
           </div>
         </CardContent>
       </Card>
 
-      {/* Confirmation Modal for destructive group actions */}
+      {/* Confirmation Modal */}
       <AlertDialog open={confirmDialog.open} onOpenChange={(open) => setConfirmDialog((prev) => ({ ...prev, open }))}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{confirmDialog.title}</AlertDialogTitle>
-            <AlertDialogDescription>{confirmDialog.description}</AlertDialogDescription>
+            <AlertDialogTitle className="text-base">{confirmDialog.title}</AlertDialogTitle>
+            <AlertDialogDescription className="text-xs">{confirmDialog.description}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel className="text-xs h-8">Cancel</AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90 text-xs h-8"
               onClick={() => {
                 confirmDialog.onConfirm();
               }}

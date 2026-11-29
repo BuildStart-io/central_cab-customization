@@ -178,7 +178,9 @@ serve(async (req) => {
     }
 
     const senderName = wp._data?.pushName || wp._data?.notifyName || wp.notifyName || "Customer";
-    const wahaMessageId = wp.id || voteObj.id || wp._data?.key?.id || `${phoneNumber}-${Date.now()}`;
+    const wahaMessageId = isPollVote
+      ? (body.id || `${phoneNumber}-${Date.now()}`)
+      : (wp.id || voteObj.id || wp._data?.key?.id || `${phoneNumber}-${Date.now()}`);
 
     // Extract direct media URL if available
     const directMediaUrl = wp.media?.url || body?.payload?.media?.url || body?.media?.url || null;

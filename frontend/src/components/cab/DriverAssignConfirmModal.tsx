@@ -1,0 +1,485 @@
+import React, { useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
+import { useToast } from "@/hooks/use-toast";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import {
+  UserCheck,
+  Phone,
+  Car,
+  MapPin,
+  Clock,
+  Send,
+  Loader2,
+  Users,
+  CheckCircle2,
+  AlertCircle,
+} from "lucide-react";
+import { CabOrder } from "./CabOrdersList";
+import { DriverGroup } from "./CabSystemSettings";
+
+interface DriverAssignConfirmModalProps {
+  order: CabOrder | null;
+  isOpen: boolean;
+  onClose: () => void;
+  onConfirmed: () => void;
+  driverGroups?: DriverGroup[];
+  editedPickup?: string;
+  editedDropoff?: string;
+  editedFare?: number;
+  editedVehicleType?: string;
+}
+
+// Format and render location cleanly without truncation or raw long URLs
+function renderCleanLocation(loc: string) {
+  if (!loc) return <span className="text-muted-foreground">N/A</span>;
+  const urlMatch = loc.match(/https?:\/\/[^\s]+/i);
+  const cleanText = loc
+    .replace(/\*?Google Maps:\*?\s*https?:\/\/[^\s]+/gi, "")
+    .replace(/https?:\/\/[^\s]+/gi, "")
+    .replace(/["*]/g, "")
+    .trim();
+  const mapsUrl = urlMatch ? urlMatch[0].replace(/["*]/g, "") : null;
+
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="font-semibold text-slate-800 dark:text-slate-100 break-words leading-relaxed">
+        {cleanText || loc}
+      </span>
+      {mapsUrl && (
+        <a
+          href={mapsUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 font-medium w-fit mt-0.5"
+        >
+          <MapPin className="h-3 w-3" />
+          <span>Open in Google Maps ↗</span>
+        </a>
+      )}
+    </div>
+  );
+}
+
+export default function DriverAssignConfirmModal({
+  order,
+  isOpen,
+  onClose,
+  onConfirmed,
+  driverGroups = [],
+  editedPickup,
+  editedDropoff,
+  editedFare,
+  editedVehicleType,
+}: DriverAssignConfirmModalProps) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+
+  const isRent = Boolean(
+    order?.service_type?.includes("rent") ||
+      order?.order_code?.toUpperCase().startsWith("RNT")
+  );
+
+  // Form states
+  const [assigneeName, setAssigneeName] = useState(
+    order?.custom_fields?.assigned_driver_name || ""
+  );
+  const [assigneePhone, setAssigneePhone] = useState(
+    order?.custom_fields?.assigned_driver_phone || ""
+  );
+  const [vehicleIdentifier, setVehicleIdentifier] = useState(
+    order?.custom_fields?.assigned_vehicle_number || ""
+  );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Update defaults when order changes
+  React.useEffect(() => {
+    if (order) {
+      setAssigneeName(order.custom_fields?.assigned_driver_name || "");
+      setAssigneePhone(order.custom_fields?.assigned_driver_phone || "");
+      setVehicleIdentifier(order.custom_fields?.assigned_vehicle_number || "");
+    }
+  }, [order]);
+
+  if (!order) return null;
+
+  // Crucial: Use the latest edited addresses and fare if provided, else fall back to order row
+  const activePickup = (editedPickup || order.pickup_address || "").trim();
+  const activeDropoff = (editedDropoff || order.dropoff_address || "").trim();
+  const activeFare = typeof editedFare === "number" ? editedFare : order.total_fare;
+  const activeVehicle = editedVehicleType || order.vehicle_type || (isRent ? "Car" : "Standard Vehicle");
+
+  const formatLKR = (amount: number) => {
+    return `LKR ${Number(amount || 0).toLocaleString("en-US", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    })}`;
+  };
+
+  const handleConfirmAndDispatch = async () => {
+    if (!assigneeName.trim()) {
+      toast({
+        title: isRent ? "Owner Name Required" : "Driver Name Required",
+        description: `Please enter the ${isRent ? "vehicle owner's" : "driver's"} name.`,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (!assigneePhone.trim() || assigneePhone.replace(/\D/g, "").length < 9) {
+      toast({
+        title: "Valid Phone Required",
+        description: `Please enter a valid WhatsApp contact number for the ${
+          isRent ? "vehicle owner" : "driver"
+        }.`,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      setIsSubmitting(true);
+
+      const cleanAssigneePhone = assigneePhone.trim();
+      const cleanCustomerPhone = (order.whatsapp_phone || order.customer_phone || "").trim();
+      const scheduledText =
+        order.booking_type === "schedule" && order.scheduled_time
+          ? order.scheduled_time
+          : "Immediate (Now)";
+
+      // ====================================================================
+      // 1. DISPATCH TO DRIVER / OWNER PRIVATE WHATSAPP
+      // Must include EDITED pickup and dropoff locations
+      // ====================================================================
+      let driverMessage = "";
+      if (isRent) {
+        driverMessage = `🚗 *CENTRAL CAB - RENT A CAR BOOKING CONFIRMED*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n👤 *Customer:* ${order.customer_name}\n📱 *Customer Contact:* ${cleanCustomerPhone}\n📍 *Handover Location:*\n${activePickup}\n🚗 *Vehicle Assigned:* ${vehicleIdentifier || activeVehicle}\n⏱️ *Rental Period:* ${order.custom_fields?.raw_data?.rent_duration || "1 Day"}\n💰 *Agreed Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\n📌 Please contact the customer directly to confirm vehicle handover details.`;
+      } else {
+        driverMessage = `🚖 *CENTRAL CAB - HIRE ASSIGNED TO YOU*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n👤 *Customer:* ${order.customer_name}\n📱 *Customer Phone:* ${cleanCustomerPhone}\n📍 *Pickup Location (ஆරම්භක ස්ථානය):*\n${activePickup}\n🏁 *Drop-off Location (ගමනාන්තය):*\n${activeDropoff}\n📅 *Trip Time:* ${scheduledText}\n🛣️ *Distance:* ${order.distance_km} KM\n💰 *Total Trip Fare:* ${formatLKR(activeFare)}\n🚗 *Vehicle:* ${vehicleIdentifier || activeVehicle}\n━━━━━━━━━━━━━━━━━━━━\n📌 Please contact the customer immediately and proceed for pickup. Have a safe journey!`;
+      }
+
+      await supabase.functions
+        .invoke("send-whatsapp-central_cab", {
+          body: {
+            to: cleanAssigneePhone,
+            message: driverMessage,
+          },
+        })
+        .catch((err) => console.warn("Driver private WhatsApp dispatch error:", err));
+
+      // ====================================================================
+      // 2. DISPATCH TO DRIVER GROUP(S) - "HIRE ASSIGNED & CLOSED"
+      // Informs all other drivers that the order is booked so they don't wait
+      // ====================================================================
+      const groupNoticeText = `🔒 *HIRE ASSIGNED & CLOSED! / සවාරිය භාරදෙන ලදී*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👨‍✈️ *Assigned ${isRent ? "Owner" : "Driver"}:* ${assigneeName.trim()} ${vehicleIdentifier ? `(${vehicleIdentifier.trim()})` : ""}\n━━━━━━━━━━━━━━━━━━━━\n✅ මෙම සවාරිය රියදුරු මහතාට පවරා ඇති බැවින් අවසන් කර ඇත. සියලු රියදුරන්ට ස්තූතියි!\n(This booking is now confirmed & closed. Thank you drivers!)`;
+
+      // Find all groups the order was broadcasted to or fallback to relevant driverGroups
+      const broadcasted = Array.isArray(order.broadcasted_groups) ? order.broadcasted_groups : [];
+      const targetGroupChatIds = new Set<string>();
+
+      broadcasted.forEach((g: any) => {
+        const cId = g.chat_id || g.group_chat_id || driverGroups.find((dg) => dg.name === g.group_name)?.chat_id;
+        if (cId) targetGroupChatIds.add(cId);
+      });
+
+      // If no broadcasted groups recorded yet, pick the driverGroups that match this order
+      if (targetGroupChatIds.size === 0 && driverGroups.length > 0) {
+        driverGroups.forEach((dg) => {
+          if (dg.chat_id) targetGroupChatIds.add(dg.chat_id);
+        });
+      }
+
+      if (targetGroupChatIds.size > 0) {
+        const queueRows = Array.from(targetGroupChatIds).map((chatId) => ({
+          order_code: order.order_code,
+          user_id: user?.id || order.id,
+          group_chat_id: chatId,
+          group_name: driverGroups.find((dg) => dg.chat_id === chatId)?.name || "Driver Group",
+          message_text: groupNoticeText,
+          status: "pending",
+        }));
+
+        try {
+          await supabase
+            .schema("central_cab")
+            .from("order_broadcast_queue")
+            .insert(queueRows);
+        } catch (queueErr) {
+          console.warn("Driver group closed notice queue error:", queueErr);
+        }
+
+        supabase.functions
+          .invoke("send-broadcast-central_cab", {
+            body: { trigger: "admin_manual_assigned_close", orderCode: order.order_code },
+          })
+          .catch((err) => console.warn("Trigger send-broadcast error:", err));
+      }
+
+      // ====================================================================
+      // 3. DISPATCH TO CUSTOMER PRIVATE WHATSAPP
+      // Notifies customer that vehicle/driver is booked with driver contact
+      // ====================================================================
+      let customerMessage = "";
+      if (isRent) {
+        customerMessage = `✅ *Central Cab - Rent a Car Confirmed! / වාහනය වෙන්කිරීම තහවුරු කරන ලදී*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👤 *Owner / Agent:* ${assigneeName.trim()}\n📞 *Contact Number:* ${cleanAssigneePhone}\n🔢 *Vehicle Details:* ${vehicleIdentifier.trim() || activeVehicle}\n📍 *Handover Location:*\n${activePickup}\n💰 *Total Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\nVehicle owner has been assigned and will contact you shortly.\nThank you for choosing Central Cabs!`;
+      } else {
+        customerMessage = `✅ *Central Cab - Ride Confirmed! / சவாரி உறுதிப்படுத்தப்பட்டது*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👨‍✈️ *Driver Name:* ${assigneeName.trim()}\n📞 *Driver Contact:* ${cleanAssigneePhone}\n🔢 *Vehicle Number:* ${vehicleIdentifier.trim() || "Assigned"}\n📍 *Pickup:* ${activePickup}\n🏁 *Drop-off:* ${activeDropoff}\n📅 *Trip Time:* ${scheduledText}\n💰 *Trip Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\nDriver has been assigned and will arrive promptly.\nThank you for choosing Central Cabs!`;
+      }
+
+      await supabase.functions
+        .invoke("send-whatsapp-central_cab", {
+          body: {
+            to: cleanCustomerPhone,
+            message: customerMessage,
+          },
+        })
+        .catch((err) => console.warn("Customer WhatsApp confirmation error:", err));
+
+      // ====================================================================
+      // 4. PERSIST UPDATED ORDER TO DATABASE
+      // ====================================================================
+      const updatedCustom = {
+        ...(order.custom_fields || {}),
+        assigned_driver_name: assigneeName.trim(),
+        assigned_driver_phone: cleanAssigneePhone,
+        assigned_vehicle_number: vehicleIdentifier.trim(),
+        driver_assigned_at: new Date().toISOString(),
+        confirmation_3way_dispatched: true,
+      };
+
+      const { error: updateErr } = await supabase
+        .schema("central_cab")
+        .from("orders")
+        .update({
+          status: "confirmed",
+          pickup_address: activePickup,
+          dropoff_address: activeDropoff,
+          total_fare: activeFare,
+          vehicle_type: activeVehicle,
+          custom_fields: updatedCustom,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id);
+
+      if (updateErr) throw updateErr;
+
+      toast({
+        title: "🎉 3-Way Confirmation Dispatched!",
+        description: `Order #${order.order_code} confirmed: Driver, Customer, and Driver Groups notified successfully.`,
+      });
+
+      onConfirmed();
+      onClose();
+    } catch (err: any) {
+      console.error("Confirmation dispatch failed:", err);
+      toast({
+        title: "Confirmation Failed",
+        description: err.message || "Failed to complete driver assignment.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-2xl sm:max-w-3xl w-[95vw] max-h-[92vh] flex flex-col p-0 overflow-hidden shadow-2xl">
+        <div className="p-5 pb-4 border-b bg-background shrink-0">
+          <DialogHeader>
+            <div className="flex items-center gap-2">
+              <Badge className="bg-primary text-primary-foreground font-mono font-bold text-xs">
+                #{order.order_code}
+              </Badge>
+              <DialogTitle className="text-lg font-bold flex items-center gap-1.5">
+                <UserCheck className="h-5 w-5 text-emerald-600" />
+                {isRent ? "Assign Vehicle Owner & Confirm" : "Assign Driver & Confirm Hire"}
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-xs mt-1">
+              Confirm this booking and trigger instant 3-way notification to{" "}
+              <strong>{isRent ? "Owner" : "Driver"}</strong>, <strong>Customer</strong>, and{" "}
+              <strong>Driver Groups</strong>.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
+
+        {/* Scrollable Modal Body */}
+        <div className="overflow-y-auto p-5 sm:p-6 space-y-4 flex-1">
+          {/* Order Summary Snapshot with Full Non-Truncated Locations */}
+          <div className="bg-slate-50 dark:bg-slate-900/60 p-4 rounded-xl border text-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground font-medium">Customer:</span>
+                <strong className="text-foreground text-sm">{order.customer_name}</strong>
+                <a
+                  href={`https://wa.me/${(order.customer_phone || "").replace(/\D/g, "")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1 font-semibold ml-1"
+                >
+                  <Phone className="h-3 w-3" />
+                  {order.customer_phone}
+                </a>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge className="bg-primary/10 text-primary border-primary/20 font-bold text-xs px-2.5 py-0.5">
+                  {formatLKR(activeFare)}
+                </Badge>
+                <Badge variant="outline" className="text-xs">
+                  {order.distance_km} KM
+                </Badge>
+              </div>
+            </div>
+
+            {/* Full Non-truncated Locations Grid */}
+            <div className={`grid grid-cols-1 ${!isRent ? "sm:grid-cols-2" : ""} gap-3 pt-1`}>
+              <div className="p-3 rounded-lg bg-white dark:bg-slate-800/90 border space-y-1.5 shadow-2xs">
+                <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                  <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  <span>PICKUP LOCATION (ஆரம்ப இடம்):</span>
+                </div>
+                <div className="text-xs text-foreground font-medium break-words leading-relaxed pl-4.5">
+                  {renderCleanLocation(activePickup)}
+                </div>
+              </div>
+
+              {!isRent && (
+                <div className="p-3 rounded-lg bg-white dark:bg-slate-800/90 border space-y-1.5 shadow-2xs">
+                  <div className="text-[11px] font-bold text-red-700 dark:text-red-400 flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 text-red-500 shrink-0" />
+                    <span>DROP-OFF LOCATION (செல்லும் இடம்):</span>
+                  </div>
+                  <div className="text-xs text-foreground font-medium break-words leading-relaxed pl-4.5">
+                    {renderCleanLocation(activeDropoff)}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground pt-1.5 border-t">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+                <Car className="h-3.5 w-3.5 text-blue-600" /> {activeVehicle}
+              </span>
+              <span className="flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-400">
+                <Clock className="h-3.5 w-3.5 text-amber-600" />
+                {order.booking_type === "schedule" && order.scheduled_time
+                  ? `Scheduled: ${order.scheduled_time}`
+                  : "Immediate (Now)"}
+              </span>
+            </div>
+          </div>
+
+          <Separator />
+
+          {/* Form Inputs */}
+          <div className="space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">
+                  {isRent ? "Vehicle Owner Name" : "Driver Name"} *
+                </Label>
+                <Input
+                  placeholder={isRent ? "e.g. Nimal Perera" : "e.g. Kamal Silva"}
+                  value={assigneeName}
+                  onChange={(e) => setAssigneeName(e.target.value)}
+                  className="text-xs h-9"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">
+                  {isRent ? "Owner WhatsApp Number" : "Driver WhatsApp Number"} *
+                </Label>
+                <div className="relative">
+                  <Phone className="h-3.5 w-3.5 absolute left-3 top-3 text-muted-foreground" />
+                  <Input
+                    placeholder="e.g. 0771234567"
+                    value={assigneePhone}
+                    onChange={(e) => setAssigneePhone(e.target.value)}
+                    className="text-xs h-9 pl-9"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">
+                {isRent ? "Vehicle Model & Plate Number" : "Vehicle Number (Plate / Model)"}
+              </Label>
+              <Input
+                placeholder={isRent ? "e.g. Toyota Prius (WP CAA-1234)" : "e.g. WP CAD-4567"}
+                value={vehicleIdentifier}
+                onChange={(e) => setVehicleIdentifier(e.target.value)}
+                className="text-xs h-9"
+              />
+            </div>
+          </div>
+
+          {/* 3-Way Notification Preview Info Card */}
+          <div className="bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 rounded-xl p-3.5 text-xs space-y-1.5">
+            <p className="font-semibold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+              Automatic 3-Way Dispatch Action:
+            </p>
+            <ul className="space-y-1 text-emerald-800 dark:text-emerald-400 pl-4 list-disc text-[11px] leading-relaxed">
+              <li>
+                <strong>{isRent ? "Owner" : "Driver"} WhatsApp:</strong> Full customer contact,
+                fare, and <u>sanitized edited pickup/dropoff</u> details.
+              </li>
+              <li>
+                <strong>Driver Group(s):</strong> "🔒 Hire Assigned & Closed" announcement with driver
+                name so others stop waiting.
+              </li>
+              <li>
+                <strong>Customer WhatsApp:</strong> "✅ Ride Confirmed" alert with driver name,
+                contact phone, and vehicle number.
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        {/* Pinned Sticky Footer - Always 100% visible and never cut off */}
+        <div className="p-4 border-t bg-slate-50 dark:bg-slate-900/90 flex flex-col-reverse sm:flex-row justify-end items-center gap-2.5 shrink-0 z-10">
+          <Button
+            variant="outline"
+            onClick={onClose}
+            disabled={isSubmitting}
+            className="text-xs h-9 w-full sm:w-auto px-4"
+          >
+            Cancel
+          </Button>
+          <Button
+            onClick={handleConfirmAndDispatch}
+            disabled={isSubmitting}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs h-9 px-5 gap-1.5 shadow-sm w-full sm:w-auto"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Dispatching 3-Way Confirmation...
+              </>
+            ) : (
+              <>
+                <Send className="h-3.5 w-3.5" />
+                Confirm & 3-Way Dispatch
+              </>
+            )}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -16,6 +16,7 @@ import {
   getRentVehiclePoll,
   getDeliveryCategoryPoll,
   getDeliveryVehiclePoll,
+  getDriverVehicleTypePoll,
   getStepPromptText,
   isResumeBookingChoice,
   PollDefinition,
@@ -72,6 +73,15 @@ export function getStepPollForCurrentStep(
       return getDeliveryVehiclePoll(lang);
     }
     if (step === "DELIVERY_CONFIRM") {
+      return getBookingConfirmPoll(lang);
+    }
+  }
+
+  if (flow === "DRIVER_HIRE_FLOW") {
+    if (step === "DRIVER_VEHICLE_TYPE") {
+      return getDriverVehicleTypePoll(lang);
+    }
+    if (step === "DRIVER_CONFIRM") {
       return getBookingConfirmPoll(lang);
     }
   }
