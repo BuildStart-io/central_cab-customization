@@ -151,50 +151,97 @@ serve(async (req) => {
         }
       }
     } else if (url) {
-      const fileName = filenameFromUrl(url);
       let file: any = null;
+      let targetFetchUrl = url.trim();
 
-      // If media is hosted locally inside WAHA (/api/files/) or localhost:3000
-      if (url.includes("/api/files/") || url.includes("localhost:3000") || url.includes("waha:3000")) {
-        const fetchUrl = url.replace("http://localhost:3000", WAHA_BASE || "http://waha:3000");
+      // Check for Data URI (e.g. data:image/png;base64,iVBORw0KGgo...)
+      if (targetFetchUrl.startsWith("data:")) {
+        const commaIdx = targetFetchUrl.indexOf(",");
+        if (commaIdx !== -1) {
+          const meta = targetFetchUrl.slice(5, commaIdx);
+          const b64Data = targetFetchUrl.slice(commaIdx + 1);
+          const mime = meta.split(";")[0] || "image/jpeg";
+          const ext = mime.split("/")[1] || "jpg";
+          file = {
+            data: b64Data,
+            filename: `media_${Date.now()}.${ext}`,
+            mimetype: mime,
+          };
+          console.log(`[send-whatsapp-central_cab] Parsed data URI with MIME: ${mime}`);
+        }
+      } else {
+        // Normalize protocol: Ensure http:// or https://
+        if (!targetFetchUrl.startsWith("http://") && !targetFetchUrl.startsWith("https://")) {
+          if (targetFetchUrl.startsWith("//")) {
+            targetFetchUrl = `https:${targetFetchUrl}`;
+          } else {
+            targetFetchUrl = `https://${targetFetchUrl}`;
+          }
+        }
+
+        const fileName = filenameFromUrl(targetFetchUrl) || (detectedType === "image" ? "image.jpg" : "file");
+        const isInternal =
+          targetFetchUrl.includes("/api/files/") ||
+          targetFetchUrl.includes("localhost:3000") ||
+          targetFetchUrl.includes("waha:3000");
+
+        const normalizedFetchUrl = isInternal
+          ? targetFetchUrl.replace("http://localhost:3000", WAHA_BASE || "http://waha:3000")
+          : targetFetchUrl;
+
+        // Fetch media buffer directly in Edge function and convert to base64 for WAHA
         try {
-          console.log(`[send-whatsapp-central_cab] Fetching internal media buffer from ${fetchUrl}...`);
-          const fileRes = await fetch(fetchUrl, {
-            headers: { "X-Api-Key": WAHA_KEY },
-          });
+          console.log(`[send-whatsapp-central_cab] Fetching media buffer from ${normalizedFetchUrl}...`);
+          const fetchHeaders: Record<string, string> = {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          };
+          if (isInternal) {
+            fetchHeaders["X-Api-Key"] = WAHA_KEY;
+          }
+
+          const fileRes = await fetch(normalizedFetchUrl, { headers: fetchHeaders });
           if (fileRes.ok) {
             const buf = await fileRes.arrayBuffer();
             const b64 = uint8ToBase64(new Uint8Array(buf));
             const rawContentType = fileRes.headers.get("content-type");
-            const contentType = detectedType === "audio"
-              ? "audio/ogg; codecs=opus"
-              : (rawContentType || "application/octet-stream");
+            let contentType = rawContentType ? rawContentType.split(";")[0].trim() : "";
+            if (!contentType || contentType === "application/octet-stream") {
+              if (detectedType === "image") contentType = "image/jpeg";
+              else if (detectedType === "video") contentType = "video/mp4";
+              else if (detectedType === "audio") contentType = "audio/ogg; codecs=opus";
+              else contentType = "application/octet-stream";
+            }
             file = {
               data: b64,
-              filename: fileName || (detectedType === "audio" ? "voice.oga" : "file"),
+              filename: fileName,
               mimetype: contentType,
             };
-            console.log(`[send-whatsapp-central_cab] Successfully converted internal media (${buf.byteLength} bytes) to base64 payload`);
+            console.log(
+              `[send-whatsapp-central_cab] Successfully converted media (${buf.byteLength} bytes, ${contentType}) to base64 payload`
+            );
           } else {
-            console.warn(`[send-whatsapp-central_cab] Failed to fetch internal media (${fileRes.status})`);
+            console.warn(
+              `[send-whatsapp-central_cab] Failed to fetch media buffer (${fileRes.status}) from ${normalizedFetchUrl}`
+            );
           }
         } catch (fetchErr) {
-          console.warn(`[send-whatsapp-central_cab] Internal media fetch error:`, fetchErr);
+          console.warn(`[send-whatsapp-central_cab] Media buffer fetch exception for ${normalizedFetchUrl}:`, fetchErr);
         }
-      }
 
-      // If base64 conversion was not applicable or failed, fallback to url
-      if (!file) {
-        let inferredMime: string | undefined = undefined;
-        if (detectedType === "video") inferredMime = "video/mp4";
-        else if (detectedType === "audio") inferredMime = "audio/ogg; codecs=opus";
-        else if (detectedType === "image") inferredMime = "image/jpeg";
+        // If buffer fetch failed or returned non-200, fallback to direct url with guaranteed http/https protocol
+        if (!file) {
+          let inferredMime: string | undefined = undefined;
+          if (detectedType === "video") inferredMime = "video/mp4";
+          else if (detectedType === "audio") inferredMime = "audio/ogg; codecs=opus";
+          else if (detectedType === "image") inferredMime = "image/jpeg";
 
-        file = {
-          url: url.replace("http://localhost:3000", WAHA_BASE || "http://waha:3000"),
-          filename: fileName,
-          mimetype: inferredMime,
-        };
+          file = {
+            url: normalizedFetchUrl,
+            filename: fileName,
+            mimetype: inferredMime,
+          };
+        }
       }
 
       const caption = message || "";
@@ -208,7 +255,9 @@ serve(async (req) => {
               videoOk = true;
             } else {
               const errBody = await res.text();
-              console.warn(`[send-whatsapp-central_cab] /api/sendVideo failed [${res.status}]: ${errBody}. Retrying via /api/sendFile...`);
+              console.warn(
+                `[send-whatsapp-central_cab] /api/sendVideo failed [${res.status}]: ${errBody}. Retrying via /api/sendFile...`
+              );
             }
           } catch (vErr) {
             console.warn(`[send-whatsapp-central_cab] /api/sendVideo request error:`, vErr);
@@ -236,7 +285,9 @@ serve(async (req) => {
               voiceOk = true;
             } else {
               const errBody = await res.text();
-              console.warn(`[send-whatsapp-central_cab] /api/sendVoice failed [${res.status}]: ${errBody}. Retrying via /api/sendFile...`);
+              console.warn(
+                `[send-whatsapp-central_cab] /api/sendVoice failed [${res.status}]: ${errBody}. Retrying via /api/sendFile...`
+              );
             }
           } catch (vErr) {
             console.warn(`[send-whatsapp-central_cab] /api/sendVoice request error:`, vErr);
@@ -255,9 +306,15 @@ serve(async (req) => {
           res = await wahaFetch("/api/sendFile", { session: sessionName, chatId, file, caption });
           break;
         case "image":
-        default:
+        default: {
           res = await wahaFetch("/api/sendImage", { session: sessionName, chatId, file, caption });
+          if (!res.ok) {
+            const imgErr = await res.text();
+            console.warn(`[send-whatsapp-central_cab] /api/sendImage failed [${res.status}]: ${imgErr}. Retrying via /api/sendFile...`);
+            res = await wahaFetch("/api/sendFile", { session: sessionName, chatId, file, caption });
+          }
           break;
+        }
       }
     } else {
       res = await wahaFetch("/api/sendText", { session: sessionName, chatId, text: message });

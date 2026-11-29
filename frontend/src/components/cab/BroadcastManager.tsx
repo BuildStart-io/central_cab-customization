@@ -24,6 +24,7 @@ import {
   Radio,
   Image as ImageIcon,
   AlertTriangle,
+  Upload,
 } from "lucide-react";
 
 export interface SimpleGroup {
@@ -52,8 +53,35 @@ export default function BroadcastManager() {
   // Message State
   const [messageText, setMessageText] = useState("");
   const [mediaUrl, setMediaUrl] = useState("");
+  const [imageError, setImageError] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [delaySeconds, setDelaySeconds] = useState(3);
   const [sessionApiKey, setSessionApiKey] = useState("");
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      toast({
+        title: "File Too Large",
+        description: "Please choose an image or media under 15MB.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setMediaUrl(reader.result);
+        setImageError(false);
+        toast({
+          title: "Image Attached",
+          description: `Loaded ${file.name} successfully.`,
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   // Sending progress state
   const [isBroadcasting, setIsBroadcasting] = useState(false);
@@ -253,13 +281,27 @@ export default function BroadcastManager() {
       );
 
       try {
+        let finalMediaUrl = mediaUrl.trim();
+        if (
+          finalMediaUrl &&
+          !finalMediaUrl.startsWith("http://") &&
+          !finalMediaUrl.startsWith("https://") &&
+          !finalMediaUrl.startsWith("data:")
+        ) {
+          if (finalMediaUrl.startsWith("//")) {
+            finalMediaUrl = `https:${finalMediaUrl}`;
+          } else {
+            finalMediaUrl = `https://${finalMediaUrl}`;
+          }
+        }
+
         const payload: any = {
           to: grp.chat_id,
           message: messageText.trim(),
           sessionApiKey: sessionApiKey || undefined,
         };
-        if (mediaUrl.trim()) {
-          payload.mediaUrl = mediaUrl.trim();
+        if (finalMediaUrl) {
+          payload.mediaUrl = finalMediaUrl;
         }
 
         const res = await fetch(
@@ -487,18 +529,84 @@ export default function BroadcastManager() {
               </div>
 
               <div>
-                <Label className="text-xs font-bold mb-1.5 block flex items-center gap-1.5">
-                  <ImageIcon className="h-3.5 w-3.5" />
-                  Optional Media Image / Document URL
-                </Label>
-                <Input
-                  value={mediaUrl}
-                  onChange={(e) => setMediaUrl(e.target.value)}
-                  placeholder="https://example.com/banner.jpg"
-                  className="text-xs h-8 font-mono"
-                />
+                <div className="flex items-center justify-between mb-1.5">
+                  <Label className="text-xs font-bold flex items-center gap-1.5">
+                    <ImageIcon className="h-3.5 w-3.5" />
+                    Optional Media Image / Document
+                  </Label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-6 text-[11px] gap-1 px-2"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload className="h-3 w-3" />
+                    Upload from Device
+                  </Button>
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    className="hidden"
+                    accept="image/*,video/*,application/pdf"
+                    onChange={handleFileUpload}
+                  />
+                </div>
+                <div className="flex gap-2 items-center">
+                  <Input
+                    value={mediaUrl.startsWith("data:") ? "[Image uploaded from device]" : mediaUrl}
+                    onChange={(e) => {
+                      setMediaUrl(e.target.value);
+                      setImageError(false);
+                    }}
+                    placeholder="https://example.com/banner.jpg"
+                    className="text-xs h-8 font-mono flex-1"
+                  />
+                  {mediaUrl && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                      onClick={() => {
+                        setMediaUrl("");
+                        setImageError(false);
+                        if (fileInputRef.current) fileInputRef.current.value = "";
+                      }}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </div>
+
+                {/* Live Image Preview */}
+                {mediaUrl && (
+                  <div className="mt-2 p-2 rounded-lg border bg-slate-50 dark:bg-slate-900/60">
+                    {imageError ? (
+                      <div className="text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-1.5 py-1">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span>⚠️ Could not preview image. Make sure the link is a direct public image URL or use "Upload from Device".</span>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                          <span className="font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                            <CheckCircle2 className="h-3 w-3" /> Image Ready for Broadcast
+                          </span>
+                        </div>
+                        <img
+                          src={mediaUrl}
+                          alt="Broadcast Preview"
+                          className="max-h-40 rounded border object-contain bg-white dark:bg-slate-950"
+                          onError={() => setImageError(true)}
+                          onLoad={() => setImageError(false)}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
                 <p className="text-[10px] text-muted-foreground mt-1">
-                  Leave blank to send a text-only broadcast.
+                  Supports JPG, PNG, WEBP, PDF, or direct device uploads. Leave blank for text-only broadcast.
                 </p>
               </div>
 
