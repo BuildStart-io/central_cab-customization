@@ -76,7 +76,29 @@ export interface VehiclePricing {
   models?: VehicleModel[];
 }
 
-export type PricingConfigMap = Record<string, VehiclePricing>;
+export interface TripConditionSurcharges {
+  ac_extra_charge: number;
+  ac_rate_per_km: number;
+  highroof_extra_charge: number;
+  mountain_area_extra_charge: number;
+  country_area_extra_charge: number;
+  driver_accommodation_per_day: number;
+  driver_meals_per_day: number;
+  round_trip_multiplier: number;
+}
+
+export const DEFAULT_SURCHARGES: TripConditionSurcharges = {
+  ac_extra_charge: 1000,
+  ac_rate_per_km: 0,
+  highroof_extra_charge: 1500,
+  mountain_area_extra_charge: 2000,
+  country_area_extra_charge: 1000,
+  driver_accommodation_per_day: 2500,
+  driver_meals_per_day: 1500,
+  round_trip_multiplier: 2.0,
+};
+
+export type PricingConfigMap = Record<string, any>;
 
 export const DEFAULT_PRICING: PricingConfigMap = {
   motorbike: {
@@ -517,7 +539,7 @@ function SlabEditor({
 
 export default function VehiclePricingSettings() {
   const [pricing, setPricing] = useState<PricingConfigMap>(DEFAULT_PRICING);
-  const [activeTab, setActiveTab] = useState<"ride_now" | "ride_later">("ride_now");
+  const [activeTab, setActiveTab] = useState<"ride_now" | "ride_later" | "surcharges">("ride_now");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { user } = useAuth();
@@ -931,9 +953,9 @@ export default function VehiclePricingSettings() {
         </Button>
       </div>
 
-      {/* Tabs: Ride Now vs Ride Later */}
+      {/* Tabs: Ride Now vs Ride Later vs Surcharges */}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
-        <TabsList className="grid grid-cols-2 h-auto p-1 bg-muted rounded-lg gap-1 max-w-md">
+        <TabsList className="grid grid-cols-3 h-auto p-1 bg-muted rounded-lg gap-1 max-w-xl">
           <TabsTrigger
             value="ride_now"
             className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
@@ -946,6 +968,13 @@ export default function VehiclePricingSettings() {
             className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
           >
             Ride Later ({scheduleKeys.length})
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="surcharges"
+            className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
+          >
+            ✨ AC & Surcharges
           </TabsTrigger>
         </TabsList>
 
@@ -1417,6 +1446,262 @@ export default function VehiclePricingSettings() {
                 </Card>
               );
             })}
+          </div>
+        </TabsContent>
+
+        {/* ========================================================================= */}
+        {/* SUB-TAB 3: TRIP CONDITIONS & SURCHARGES (AC, HIGHROOF, MOUNTAIN, ETC) */}
+        {/* ========================================================================= */}
+        <TabsContent value="surcharges" className="space-y-6 pt-4">
+          <div className="p-3.5 rounded-xl border border-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/20 text-xs text-indigo-950 dark:text-indigo-200 flex items-start gap-2 shadow-2xs">
+            <Sparkles className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Trip Conditions & Surcharges:</span> Configure how much extra is charged when customer or admin toggles checkboxes (A/C, Highroof, Mountain Area, Accommodation, Meals). When dispatching orders, these charges dynamically adjust the calculated fare!
+            </div>
+          </div>
+
+          <Card className="border shadow-sm">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-bold flex items-center gap-2">
+                ❄️ Air Conditioning (A/C) Surcharge
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Additional cost added when A/C option is enabled for ride requests.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Fixed A/C Extra Surcharge (LKR)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="50"
+                    value={pricing._surcharges?.ac_extra_charge ?? DEFAULT_SURCHARGES.ac_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          ac_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="1000"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Fixed amount added to total fare when A/C is ticked.</p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Per KM A/C Extra (LKR / km)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="5"
+                    value={pricing._surcharges?.ac_rate_per_km ?? DEFAULT_SURCHARGES.ac_rate_per_km}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          ac_rate_per_km: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="0"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Optional additional per-km surcharge (e.g. Rs 10/km).</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Card className="border shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  🚐 Vehicle Feature Surcharges
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Surcharges for specialized body types & configurations.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Highroof Van Extra Charge (LKR)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.highroof_extra_charge ?? DEFAULT_SURCHARGES.highroof_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          highroof_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="1500"
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  ⛰️ Geography & Terrain Surcharges
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Charges for demanding hill-country & remote terrain.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Mountain Area Surcharge (LKR)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.mountain_area_extra_charge ?? DEFAULT_SURCHARGES.mountain_area_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          mountain_area_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="2000"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Country / Remote Area Surcharge (LKR)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.country_area_extra_charge ?? DEFAULT_SURCHARGES.country_area_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          country_area_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="1000"
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  🏨 Driver Daily Allowances
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Daily boarding and meal stipends for long tours & outstation hires.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Driver Accommodation (LKR / Day)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.driver_accommodation_per_day ?? DEFAULT_SURCHARGES.driver_accommodation_per_day}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          driver_accommodation_per_day: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="2500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Driver Meals (LKR / Day)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.driver_meals_per_day ?? DEFAULT_SURCHARGES.driver_meals_per_day}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          driver_meals_per_day: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="1500"
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  🔄 Round Trip (Up & Down) Multiplier
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Distance calculation multiplier for two-way bookings.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Distance Multiplier (Default 2.0)</Label>
+                  <Input
+                    type="number"
+                    min="1"
+                    max="5"
+                    step="0.1"
+                    value={pricing._surcharges?.round_trip_multiplier ?? DEFAULT_SURCHARGES.round_trip_multiplier}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          round_trip_multiplier: Math.max(1, Number(e.target.value) || 2),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="2.0"
+                  />
+                  <p className="text-[11px] text-muted-foreground">e.g. 2.0 doubles distance for return trips.</p>
+                </div>
+              </CardContent>
+            </Card>
           </div>
         </TabsContent>
       </Tabs>

@@ -244,8 +244,7 @@ export async function handleDeliveryFlowStep(
           console.warn(`[DELIVERY_CONFIRM] Order ${data.order_code} already created for this session, returning existing confirmation.`);
           return {
             replyText: getBookingSuccessMessage(data.order_code, lang, "delivery"),
-            poll: getPostBookingPoll(lang),
-            sendTextWithPoll: true,
+            sendTextWithPoll: false,
             nextFlow: "IDLE",
             nextStep: "BOOKING_COMPLETED",
             sessionData: { language: lang, last_order_code: data.order_code },
@@ -288,8 +287,7 @@ export async function handleDeliveryFlowStep(
 
         return {
           replyText: getBookingSuccessMessage(orderCode, lang, "delivery"),
-          poll: getPostBookingPoll(lang),
-          sendTextWithPoll: true,
+          sendTextWithPoll: false,
           nextFlow: "IDLE",
           nextStep: "BOOKING_COMPLETED",
           sessionData: { language: lang, last_order_code: orderCode },

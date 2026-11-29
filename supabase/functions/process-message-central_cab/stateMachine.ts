@@ -658,8 +658,7 @@ export async function processCustomerChatStep(
 
     return {
       replyText: `${reply}${followUpNote}`,
-      poll: getPostBookingPoll(lang),
-      sendTextWithPoll: true,
+      sendTextWithPoll: false,
       nextFlow: "IDLE",
       nextStep: "BOOKING_COMPLETED",
       sessionData: data,

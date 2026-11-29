@@ -192,11 +192,15 @@ export async function handleDriverHireFlowStep(
         driverType = "Van Driver (වෑන් ඩ්‍රයිවර්)";
         vehicleName = "Van Driver";
         vehicleKey = "van";
-      } else if (lower === "3" || lower.startsWith("3.") || lower.includes("bike") || lower.includes("rider") || lower.includes("බයික්") || lower.includes("රයිඩර්")) {
+      } else if (lower === "3" || lower.startsWith("3.") || lower.includes("three") || lower.includes("tuk") || lower.includes("ත්‍රී")) {
+        driverType = "Three-wheeler Rider (ත්‍රීවීල් රයිඩර්)";
+        vehicleName = "Three-wheeler Rider";
+        vehicleKey = "three_wheeler";
+      } else if (lower === "4" || lower.startsWith("4.") || lower.includes("bike") || lower.includes("rider") || lower.includes("බයික්") || lower.includes("රයිඩර්")) {
         driverType = "Bike Rider (බයික් රයිඩර්)";
         vehicleName = "Bike Rider";
         vehicleKey = "motorbike";
-      } else if (lower === "4" || lower.startsWith("4.") || lower.includes("lorry") || lower.includes("truck") || lower.includes("ලොරි")) {
+      } else if (lower === "5" || lower.startsWith("5.") || lower.includes("lorry") || lower.includes("truck") || lower.includes("ලොරි")) {
         driverType = "Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)";
         vehicleName = "Lorry / Heavy Driver";
         vehicleKey = "lorry";
@@ -367,8 +371,7 @@ export async function handleDriverHireFlowStep(
         if (data.order_code) {
           return {
             replyText: getBookingSuccessMessage(data.order_code, lang, "driver_hire"),
-            poll: getPostBookingPoll(lang),
-            sendTextWithPoll: true,
+            sendTextWithPoll: false,
             nextFlow: "IDLE",
             nextStep: "BOOKING_COMPLETED",
             sessionData: { language: lang, last_order_code: data.order_code },
@@ -415,8 +418,7 @@ export async function handleDriverHireFlowStep(
 
         return {
           replyText: getBookingSuccessMessage(orderCode, lang, "driver_hire"),
-          poll: getPostBookingPoll(lang),
-          sendTextWithPoll: true,
+          sendTextWithPoll: false,
           nextFlow: "IDLE",
           nextStep: "BOOKING_COMPLETED",
           sessionData: { language: lang, last_order_code: orderCode },

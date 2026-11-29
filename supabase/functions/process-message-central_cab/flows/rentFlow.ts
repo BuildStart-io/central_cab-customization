@@ -146,8 +146,7 @@ export async function handleRentFlowStep(
           console.warn(`[RENT_CONFIRM] Order ${data.order_code} already created for this session, returning existing confirmation.`);
           return {
             replyText: getBookingSuccessMessage(data.order_code, lang, "rent_a_car"),
-            poll: getPostBookingPoll(lang),
-            sendTextWithPoll: true,
+            sendTextWithPoll: false,
             nextFlow: "IDLE",
             nextStep: "BOOKING_COMPLETED",
             sessionData: { language: lang, last_order_code: data.order_code },
@@ -193,8 +192,7 @@ export async function handleRentFlowStep(
 
         return {
           replyText: getBookingSuccessMessage(orderCode, lang, "rent_a_car"),
-          poll: getPostBookingPoll(lang),
-          sendTextWithPoll: true,
+          sendTextWithPoll: false,
           nextFlow: "IDLE",
           nextStep: "BOOKING_COMPLETED",
           sessionData: { language: lang, last_order_code: orderCode },

@@ -270,15 +270,11 @@ export async function handleCabFlowStep(
 
       const isRideNowVehicle = vehicleKey === "motorbike" || vehicleKey === "three_wheeler" || Boolean(pricingSettings[vehicleKey]?.is_ride_now);
 
-      // 1. Short Trip (Ride Now): Only allow ride-now vehicles
+      // 1. Short Trip (Ride Now): If customer chooses Car, Van, etc., auto-upgrade to Schedule Long Trip
       if (isRideNow && !isRideNowVehicle) {
-        const rideNowErr = lang === "en"
-          ? "⚠️ For Short Distance Trip, only Motorbike or Three-wheeler can be selected. For Car or Van, please choose Long Distance Trip.\n\nPlease select your vehicle:"
-          : "⚠️ ලග ගමනක් සඳහා Motorbike හෝ Three-wheeler පමණක් තෝරාගත හැක. Car හෝ Van සඳහා දුර ගමනක් තෝරන්න.\n\nකරුණාකර වාහනය තෝරන්න:";
-        return await invalidFallback(
-          rideNowErr,
-          getVehiclePoll(lang, false, bookingType, pricingSettings)
-        );
+        console.log(`[CAB_VEHICLE] Auto-upgrading short trip to schedule ride for vehicleKey=${vehicleKey}`);
+        data.booking_type = "schedule";
+        data.scheduled_time = data.scheduled_time || "Immediate / Now (වහාම)";
       }
 
       // 2. Long Trip (Schedule Ride): Only allow schedule vehicles (Car, Van, Lorry, Bus, SUV, etc.)
@@ -642,8 +638,7 @@ export async function handleCabFlowStep(
           console.warn(`[CAB_CONFIRM] Order ${data.order_code} already created for this session, returning existing confirmation.`);
           return {
             replyText: getBookingSuccessMessage(data.order_code, lang),
-            poll: getPostBookingPoll(lang),
-            sendTextWithPoll: true,
+            sendTextWithPoll: false,
             nextFlow: "IDLE",
             nextStep: "BOOKING_COMPLETED",
             sessionData: { language: lang, last_order_code: data.order_code },
@@ -688,8 +683,7 @@ export async function handleCabFlowStep(
 
         return {
           replyText: getBookingSuccessMessage(orderCode, lang),
-          poll: getPostBookingPoll(lang),
-          sendTextWithPoll: true,
+          sendTextWithPoll: false,
           nextFlow: "IDLE",
           nextStep: "BOOKING_COMPLETED",
           sessionData: { language: lang, last_order_code: orderCode },

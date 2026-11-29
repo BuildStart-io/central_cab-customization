@@ -218,12 +218,23 @@ function detectVehicleCategory(rawVehicle: string): VehicleCategoryKey {
   return "car";
 }
 
-// Calculate dynamic model fare using base price, coverage km, per-km rate, and progressive slabs
+interface ConditionOptions {
+  isAc?: boolean;
+  isHighroof?: boolean;
+  isMountainArea?: boolean;
+  isCountryArea?: boolean;
+  isDAccommodation?: boolean;
+  isDMeals?: boolean;
+}
+
+// Calculate dynamic model fare using base price, coverage km, per-km rate, and progressive slabs + surcharges
 function calculateModelFare(
   distanceKm: number,
   model: Partial<VehicleModel>,
   categoryConfig: VehiclePricing,
-  isRoundTrip: boolean
+  isRoundTrip: boolean,
+  conditions?: ConditionOptions,
+  surchargesConfig?: any
 ): number {
   const basePrice = Number(model.base_price ?? categoryConfig.base_price) || 0;
   const perKmRate = Number(model.per_km_rate ?? categoryConfig.per_km_rate) || 0;
@@ -237,7 +248,8 @@ function calculateModelFare(
       ? categoryConfig.discount_slabs
       : [];
 
-  const effectiveDistance = isRoundTrip ? distanceKm * 2 : distanceKm;
+  const multiplier = Number(surchargesConfig?.round_trip_multiplier) || 2;
+  const effectiveDistance = isRoundTrip ? distanceKm * multiplier : distanceKm;
   const chargeableKm = Math.max(0, effectiveDistance - coverageKm);
   const grossFare = basePrice + chargeableKm * perKmRate;
 
@@ -277,6 +289,28 @@ function calculateModelFare(
     totalFare = Math.max(0, totalFare - roundTripDiscount);
   }
 
+  // Dynamic Surcharges from Settings:
+  if (conditions?.isAc) {
+    const fixedAc = Number(surchargesConfig?.ac_extra_charge ?? 1000);
+    const perKmAc = Number(surchargesConfig?.ac_rate_per_km ?? 0);
+    totalFare += fixedAc + (perKmAc * effectiveDistance);
+  }
+  if (conditions?.isHighroof) {
+    totalFare += Number(surchargesConfig?.highroof_extra_charge ?? 1500);
+  }
+  if (conditions?.isMountainArea) {
+    totalFare += Number(surchargesConfig?.mountain_area_extra_charge ?? 2000);
+  }
+  if (conditions?.isCountryArea) {
+    totalFare += Number(surchargesConfig?.country_area_extra_charge ?? 1000);
+  }
+  if (conditions?.isDAccommodation) {
+    totalFare += Number(surchargesConfig?.driver_accommodation_per_day ?? 2500);
+  }
+  if (conditions?.isDMeals) {
+    totalFare += Number(surchargesConfig?.driver_meals_per_day ?? 1500);
+  }
+
   return Math.max(basePrice, Math.round(totalFare));
 }
 
@@ -286,7 +320,8 @@ function buildVariationsForCategory(
   settingsKey: string,
   pricingConfig: PricingConfigMap,
   distanceKm: number,
-  isRoundTrip: boolean
+  isRoundTrip: boolean,
+  conditions?: ConditionOptions
 ): VehicleVariation[] {
   const config = pricingConfig[settingsKey] || DEFAULT_PRICING[settingsKey] || {
     label: categoryKey,
@@ -296,6 +331,7 @@ function buildVariationsForCategory(
     discount_percentage: 10,
     models: [],
   };
+  const surcharges = pricingConfig._surcharges;
 
   // 1. Get models from config, or fallback to DEFAULT_PRICING models
   let models: VehicleModel[] =
@@ -325,7 +361,7 @@ function buildVariationsForCategory(
     return models.map((m) => ({
       id: m.id,
       name: `${m.name}${m.description ? ` (${m.description})` : ""}`,
-      price: calculateModelFare(distanceKm, m, config, isRoundTrip),
+      price: calculateModelFare(distanceKm, m, config, isRoundTrip, conditions, surcharges),
     }));
   }
 
@@ -345,7 +381,7 @@ function buildVariationsForCategory(
     {
       id: `${categoryKey}_std`,
       name: displayName,
-      price: calculateModelFare(d, { base_price: base, per_km_rate: rate }, config, isRoundTrip),
+      price: calculateModelFare(d, { base_price: base, per_km_rate: rate }, config, isRoundTrip, conditions, surcharges),
     },
   ];
 }
@@ -575,17 +611,20 @@ export default function OrderDetailDispatchCard({
     return allCategories.find((c) => c.key === activeVehicleCategory) || allCategories[0];
   }, [allCategories, activeVehicleCategory]);
 
+  const [tripTypeOverride, setTripTypeOverride] = useState<"one_way" | "round_trip" | null>(null);
+
   const isRoundTrip = useMemo(() => {
+    if (tripTypeOverride) return tripTypeOverride === "round_trip";
     const t = (toDate || "").toLowerCase();
     return t.includes("return") || t.includes("round") || order.trip_type === "round_trip";
-  }, [toDate, order.trip_type]);
+  }, [tripTypeOverride, toDate, order.trip_type]);
 
   // Dynamic variations per category based on distance and settings
   const [categoryVariations, setCategoryVariations] = useState<Record<string, VehicleVariation[]>>({});
   const [selectedVarIds, setSelectedVarIds] = useState<Record<string, string>>({});
   const [categoryPrices, setCategoryPrices] = useState<Record<string, number>>({});
 
-  // Recalculate variations for distance or pricing changes
+  // Recalculate variations for distance, pricing, or trip condition changes
   const updateVariationsForDistance = (km: number) => {
     const dist = Math.max(km, 0.5);
     const newVars: Record<string, VehicleVariation[]> = {};
@@ -595,7 +634,15 @@ export default function OrderDetailDispatchCard({
         cat.settingsKey,
         pricingConfig,
         dist,
-        isRoundTrip
+        isRoundTrip,
+        {
+          isAc,
+          isHighroof,
+          isMountainArea,
+          isCountryArea,
+          isDAccommodation,
+          isDMeals,
+        }
       );
     }
     setCategoryVariations(newVars);
@@ -617,7 +664,20 @@ export default function OrderDetailDispatchCard({
 
   useEffect(() => {
     updateVariationsForDistance(distanceKm);
-  }, [pricingConfig, distanceKm, isRoundTrip, allCategories]);
+  }, [
+    pricingConfig,
+    distanceKm,
+    isRoundTrip,
+    isAc,
+    isNonAc,
+    isHighroof,
+    isFlatroof,
+    isMountainArea,
+    isCountryArea,
+    isDAccommodation,
+    isDMeals,
+    allCategories,
+  ]);
 
   // Auto-select variation matching order request on initial load
   useEffect(() => {
@@ -1365,8 +1425,8 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
             </div>
           </div>
 
-          {/* Large Km Display */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 pt-2 pb-1 border-t border-dashed">
+          {/* Large Km Display & Direction Toggle */}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 pb-1 border-t border-dashed">
             <div className="flex items-center gap-2">
               <Input
                 type="number"
@@ -1378,22 +1438,43 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
               <span className="text-2xl sm:text-3xl font-black tracking-tight text-slate-800 dark:text-slate-100">
                 Km
               </span>
+              {isCalculatingDistance ? (
+                <div className="flex items-center gap-1 text-xs text-primary font-medium animate-pulse ml-2">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Calculating...</span>
+                </div>
+              ) : calculationSource ? (
+                <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-300 ml-2">
+                  ✨ {calculationSource}
+                </Badge>
+              ) : fromCoords && toCoords ? (
+                <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-200 ml-2">
+                  ✨ Auto Map Link
+                </Badge>
+              ) : null}
             </div>
 
-            {isCalculatingDistance ? (
-              <div className="flex items-center gap-1 text-xs text-primary font-medium animate-pulse ml-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Calculating road distance...</span>
-              </div>
-            ) : calculationSource ? (
-              <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-300 ml-2">
-                ✨ {calculationSource}
-              </Badge>
-            ) : fromCoords && toCoords ? (
-              <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-200 ml-2">
-                ✨ Auto-calculated from Map Links
-              </Badge>
-            ) : null}
+            {/* Trip Direction: One-Way vs Up & Down (Round Trip) */}
+            <div className="flex items-center gap-1 bg-muted/80 p-1 rounded-lg border">
+              <Button
+                type="button"
+                variant={!isRoundTrip ? "default" : "ghost"}
+                size="sm"
+                onClick={() => setTripTypeOverride("one_way")}
+                className={`h-8 text-xs font-bold px-3 ${!isRoundTrip ? "shadow-xs" : "text-muted-foreground"}`}
+              >
+                ➡️ One-Way
+              </Button>
+              <Button
+                type="button"
+                variant={isRoundTrip ? "default" : "ghost"}
+                size="sm"
+                onClick={() => setTripTypeOverride("round_trip")}
+                className={`h-8 text-xs font-bold px-3 ${isRoundTrip ? "shadow-xs bg-amber-600 text-white hover:bg-amber-700" : "text-muted-foreground"}`}
+              >
+                🔄 Up & Down (Round Trip)
+              </Button>
+            </div>
           </div>
 
           {/* Two-Row Checkbox Grid Matching PDF */}

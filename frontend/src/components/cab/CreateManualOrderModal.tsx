@@ -188,7 +188,9 @@ export default function CreateManualOrderModal({
     const coverageKm = Number(activeModel?.coverage_km ?? currentCategoryConfig.coverage_km) || 0;
     const discountPercentage = Number(activeModel?.discount_percentage ?? currentCategoryConfig.discount_percentage) || 0;
 
-    const effectiveDistance = tripType === "round_trip" ? distanceKm * 2 : distanceKm;
+    const surcharges = pricingConfig._surcharges;
+    const multiplier = Number(surcharges?.round_trip_multiplier) || 2;
+    const effectiveDistance = tripType === "round_trip" ? distanceKm * multiplier : distanceKm;
     const chargeableKm = Math.max(0, effectiveDistance - coverageKm);
     let calculated = basePrice + chargeableKm * perKmRate;
 
@@ -197,8 +199,17 @@ export default function CreateManualOrderModal({
       calculated = Math.max(0, calculated - discount);
     }
 
+    if (isAc) {
+      const fixedAc = Number(surcharges?.ac_extra_charge ?? 1000);
+      const perKmAc = Number(surcharges?.ac_rate_per_km ?? 0);
+      calculated += fixedAc + (perKmAc * effectiveDistance);
+    }
+    if (isHighroof) {
+      calculated += Number(surcharges?.highroof_extra_charge ?? 1500);
+    }
+
     setTotalFare(Math.max(basePrice, Math.round(calculated)));
-  }, [distanceKm, activeModel, currentCategoryConfig, tripType, isFareOverridden]);
+  }, [distanceKm, activeModel, currentCategoryConfig, tripType, isFareOverridden, isAc, isHighroof, pricingConfig]);
 
   // Auto-calculate distance via resolve-location-central_cab
   const handleCalculateDistance = async () => {

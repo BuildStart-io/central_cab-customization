@@ -579,7 +579,7 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
       "1. ⚡ ලග ගමනක් යන්න",
       "2. 🚗 දුර ගමනක් යන්න",
       "3. 🔑 කුලියට ගන්න",
-      "4. 👨‍✈️ රයිඩර් කෙනෙක් හයර් කරන්න",
+      "4. 👨‍✈️ ඩ්‍රයිවර් / රයිඩර් කෙනෙක් හයර් කරන්න",
     ],
     multipleAnswers: false,
   };
@@ -1367,8 +1367,9 @@ export function getDriverVehicleTypePoll(lang?: SupportedLanguage): PollDefiniti
       options: [
         "1. 🚗 Car Driver (කාර් ඩ්‍රයිවර්)",
         "2. 🚐 Van Driver (වෑන් ඩ්‍රයිවර්)",
-        "3. 🏍️ Bike Rider (බයික් රයිඩර්)",
-        "4. 🚚 Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)",
+        "3. 🛺 Three-wheeler Rider (ත්‍රීවීල් රයිඩර්)",
+        "4. 🏍️ Bike Rider (බයික් රයිඩර්)",
+        "5. 🚚 Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)",
       ],
       multipleAnswers: false,
     };
@@ -1379,8 +1380,9 @@ export function getDriverVehicleTypePoll(lang?: SupportedLanguage): PollDefiniti
       options: [
         "1. 🚗 கார் சாரதி (Car Driver)",
         "2. 🚐 வேன் சாரதி (Van Driver)",
-        "3. 🏍️ பைக் ரைடர் (Bike Rider)",
-        "4. 🚚 லொறி சாரதி (Lorry Driver)",
+        "3. 🛺 முச்சக்கர வண்டி ரைடர் (Three-wheeler Rider)",
+        "4. 🏍️ பைக் ரைடர் (Bike Rider)",
+        "5. 🚚 லொறி சாரதி (Lorry Driver)",
       ],
       multipleAnswers: false,
     };
@@ -1390,8 +1392,9 @@ export function getDriverVehicleTypePoll(lang?: SupportedLanguage): PollDefiniti
     options: [
       "1. 🚗 Car Driver (කාර් ඩ්‍රයිවර්)",
       "2. 🚐 Van Driver (වෑන් ඩ්‍රයිවර්)",
-      "3. 🏍️ Bike Rider (බයික් රයිඩර්)",
-      "4. 🚚 Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)",
+      "3. 🛺 Three-wheeler Rider (ත්‍රීවීල් රයිඩර්)",
+      "4. 🏍️ Bike Rider (බයික් රයිඩර්)",
+      "5. 🚚 Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)",
     ],
     multipleAnswers: false,
   };
@@ -1503,15 +1506,22 @@ export function getBookingSummaryCard(data: any, lang: SupportedLanguage, isDeli
     ? `🏘️ *${lang === "en" ? "District & Village" : "දිස්ත්‍රික්කය සහ නගරය"}:* ${data.district_village || data.district}\n`
     : "";
 
+  const distKm = Number(data.distance_km || parseFloat(String(data.distance_text || "0")) || 0);
+  const totalFare = Number(data.total_fare || 0);
+  // Extra KM rate: Audio 2 formula (Total fare / distance km)
+  const extraKmRate = distKm > 0 ? Math.round(totalFare / distKm) : (Number(data.per_km_rate) || 120);
+
   if (lang === "en") {
     const timingHeader = isScheduled ? `📅 *Long Distance Trip (Schedule):* ${data.scheduled_time}\n` : `⚡ *Short Distance Trip (Short Trip)*\n`;
-    const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *Important Notice:*\n• The above fare is for the trip only.\n• Expressway toll ticket charges are not included and must be paid by the passenger.\n• If waiting exceeds 1 hour, additional waiting charges apply from the 2nd hour.\n_(By confirming, you agree to these terms)_`;
-    return `📋 *Booking Summary*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Name:* ${data.customer_name}\n📱 *Contact:* ${data.customer_phone}\n🚗 *Vehicle:* ${vehicleText}\n${districtLine}📍 *Pickup Location:*\n${pickup}\n🏁 *Drop-off Location:*\n${dropoff}\n${isDelivery ? `📦 *Items:* ${data.delivery_items}\n` : `🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n`}🛣️ *Distance:* ${data.distance_text}\n💰 *Total Fare:* LKR ${Number(data.total_fare || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
+    const extraKmLine = isDelivery ? "" : `➕ *Extra KM Rate:* 1 KM = LKR ${extraKmRate.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n`;
+    const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *Important Notice:*\n• The fare stated here is only for the vehicle according to the distance between the cities you provided. If the vehicle is driven beyond the package distance at the destination, Extra KM charges will be applied at the rate above.\n• Expressway toll ticket charges are not included and must be paid by the passenger.\n• If waiting exceeds 1 hour, additional waiting charges apply from the 2nd hour.\n\n👉 *If you agree, please type Yes to confirm.*`;
+    return `📋 *Booking Summary*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Name:* ${data.customer_name}\n📱 *Contact:* ${data.customer_phone}\n🚗 *Vehicle:* ${vehicleText}\n${districtLine}📍 *Pickup Location:*\n${pickup}\n🏁 *Drop-off Location:*\n${dropoff}\n${isDelivery ? `📦 *Items:* ${data.delivery_items}\n` : `🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n`}🛣️ *Distance:* ${data.distance_text}\n💰 *Total Fare:* LKR ${totalFare.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n${extraKmLine}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
   }
 
   const timingHeader = isScheduled ? `📅 *දුර ගමනක් (Schedule):* ${data.scheduled_time}\n` : `⚡ *ලග ගමනක් (Short Trip)*\n`;
-  const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *සැලකිය යුතුයි:*\n• ඉහත සඳහන් මිල ගමන් වාරය සඳහා පමණි.\n• අධිවේගී මාර්ග (Expressway) භාවිතා කරන්නේ නම්, ටිකට්පත් ගාස්තු මගියා විසින් දැරිය යුතුය.\n• පැය 1කට වඩා රැඳී සිටින්නේ නම්, දෙවන පැයේ සිට අමතර පොරොත්තු ගාස්තු (Waiting Charges) අය කෙරේ.\n_(Booking එක Confirm කිරීමෙන් ඔබ ඉහත කොන්දේසි වලට එකඟ වේ)_`;
-  return `📋 *වෙන්කිරීමේ විස්තරය (Booking Summary)*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *නම:* ${data.customer_name}\n📱 *දුරකථන:* ${data.customer_phone}\n🚗 *වාහනය:* ${vehicleText}\n${districtLine}📍 *ආරම්භක ස්ථානය (Pickup):*\n${pickup}\n🏁 *ගමනාන්තය (Drop-off):*\n${dropoff}\n${isDelivery ? `📦 *භාණ්ඩ:* ${data.delivery_items}\n` : `🔄 *ගමන් වර්ගය:* ${data.trip_type === "round_trip" ? "යාමට සහ ඒමට (Round Trip)" : "යාමට පමණක් (One-Way)"}\n`}🛣️ *දුර:* ${data.distance_text}\n💰 *ගාස්තුව:* LKR ${Number(data.total_fare || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
+  const extraKmLine = isDelivery ? "" : `➕ *අමතර කි.මී. (Extra KM) ගාස්තුව:* 1 KM = LKR ${extraKmRate.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n`;
+  const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *සැලකිය යුතුයි:*\n• මෙහි සදහන් වන්නේ ඔබ ලබාදුන් නගර අතර දුර සදහා වාහනයට අදාල මුදල පමනක් වන අතර පැකේජයේ දුරට වඩා දුරක් ගමනාන්තයේදී වාහනය දාවනයවී ඇත්නම් එම දුරට Extra KM ගාස්තු අයකෙරේ.\n• අධිවේගී මාර්ග (Expressway) භාවිතා කරන්නේ නම්, ටිකට්පත් ගාස්තු මගියා විසින් දැරිය යුතුය.\n• පැය 1කට වඩා රැඳී සිටින්නේ නම්, දෙවන පැයේ සිට අමතර පොරොත්තු ගාස්තු (Waiting Charges) අය කෙරේ.\n\n👉 *එකගනම් Yes ලෙස ටයිප් කර අනුමත කරන්න.*`;
+  return `📋 *වෙන්කිරීමේ විස්තරය (Booking Summary)*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *නම:* ${data.customer_name}\n📱 *දුරකථන:* ${data.customer_phone}\n🚗 *වාහනය:* ${vehicleText}\n${districtLine}📍 *ආරම්භක ස්ථානය (Pickup):*\n${pickup}\n🏁 *ගමනාන්තය (Drop-off):*\n${dropoff}\n${isDelivery ? `📦 *භාණ්ඩ:* ${data.delivery_items}\n` : `🔄 *ගමන් වර්ගය:* ${data.trip_type === "round_trip" ? "යාමට සහ ඒමට (Round Trip)" : "යාමට පමණක් (One-Way)"}\n`}🛣️ *දුර:* ${data.distance_text}\n💰 *ගාස්තුව:* LKR ${totalFare.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n${extraKmLine}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
 }
 
 export function getBookingSuccessMessage(orderCode: string, lang: SupportedLanguage, category: string = ""): string {
@@ -1522,22 +1532,22 @@ export function getBookingSuccessMessage(orderCode: string, lang: SupportedLangu
 
   if (isRent) {
     if (lang === "en") {
-      return `✅ *Your booking has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur agent will contact you shortly with the vehicle photos and pricing details. If you have any questions, type *Help*, or type *Cancel* to cancel at any time.\n\nThank you! We are very glad you chose our service. 🚗`;
+      return `✅ *Your booking has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur agent will contact you shortly with the vehicle photos and pricing details.\n• To return to Main Menu at any time, type *Menu*\n• To cancel, type *Cancel*\n\nThank you! We are very glad you chose our service. 🚗`;
     }
-    return `✅ *ඔබගේ Booking එක සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nඅපගේ නියෝජිතයෙකු (Agent) ඉක්මනින් ඔබව සම්බන්ධ කරගෙන, වාහනයේ ඡායාරූප සහ මිල ගණන් පිළිබඳ විස්තර ලබා දෙනු ඇත. Cancel කිරීමට අවශ්‍ය නම් ඕනෑම වේලාවක *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! අපගේ සේවාව තෝරා ගැනීම පිළිබඳව ඉතාමත් සතුටුයි. 🚗`;
+    return `✅ *ඔබගේ Booking එක සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nඅපගේ නියෝජිතයෙකු (Agent) ඉක්මනින් ඔබව සම්බන්ධ කරගෙන, වාහනයේ ඡායාරූප සහ මිල ගණන් පිළිබඳ විස්තර ලබා දෙනු ඇත.\n• මුල් මෙනුවට යාමට *Menu* ලෙස Type කරන්න.\n• Cancel කිරීමට අවශ්‍ය නම් *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! අපගේ සේවාව තෝරා ගැනීම පිළිබඳව ඉතාමත් සතුටුයි. 🚗`;
   }
 
   if (isDelivery) {
     if (lang === "en") {
-      return `✅ *Your delivery order has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur delivery driver will contact you shortly. If you wish to cancel at any time, simply type *Cancel*.\n\nThank you for choosing Central Delivery! 📦`;
+      return `✅ *Your delivery order has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur delivery driver will contact you shortly.\n• To return to Main Menu, type *Menu*\n• To cancel, type *Cancel*\n\nThank you for choosing Central Delivery! 📦`;
     }
-    return `✅ *ඔබගේ Delivery ඇණවුම සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nඅපගේ ඩිලිවරි රියදුරු ඔබව ඉක්මනින් සම්බන්ධ කරගනු ඇත. Cancel කිරීමට අවශ්‍ය නම් ඕනෑම වේලාවක *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! 📦`;
+    return `✅ *ඔබගේ Delivery ඇණවුම සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nඅපගේ ඩිලිවරි රියදුරු ඔබව ඉක්මනින් සම්බන්ධ කරගනු ඇත.\n• මුල් මෙනුවට යාමට *Menu* ලෙස Type කරන්න.\n• Cancel කිරීමට අවශ්‍ය නම් *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! 📦`;
   }
 
   if (lang === "en") {
-    return `✅ *Your booking has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur driver/provider will contact you shortly. If you wish to cancel at any time before arrival, simply type *Cancel*.\n\nThank you for choosing Central Cabs & Services! 🚕`;
+    return `✅ *Your booking has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur driver/provider will contact you shortly.\n• To return to Main Menu at any time, type *Menu*\n• To cancel, type *Cancel*\n\nThank you for choosing Central Cabs & Services! 🚕`;
   }
-  return `✅ *ඔබගේ Booking එක සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nළඟම සිටින රියදුරු මහතා ඔබව ඉක්මනින් සම්බන්ධ කරගනු ඇත. ගමන Cancel කිරීමට අවශ්‍ය නම් ඕනෑම වේලාවක *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! අපගේ සේවාව තෝරා ගැනීම පිළිබඳව ඉතාමත් සතුටුයි. 🚕`;
+  return `✅ *ඔබගේ Booking එක සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nළඟම සිටින රියදුරු මහතා ඔබව ඉක්මනින් සම්බන්ධ කරගනු ඇත.\n• මුල් මෙනුවට යාමට ඕනෑම වේලාවක *Menu* ලෙස Type කරන්න.\n• ගමන Cancel කිරීමට අවශ්‍ය නම් *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! අපගේ සේවාව තෝරා ගැනීම පිළිබඳව ඉතාමත් සතුටුයි. 🚕`;
 }
 
 export function getCancellationSuccessMessage(orderCode: string, lang: SupportedLanguage): string {
