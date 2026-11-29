@@ -167,7 +167,7 @@ export default function DriverAssignConfirmModal({
       if (isRent) {
         driverMessage = `🚗 *CENTRAL CAB - RENT A CAR BOOKING CONFIRMED*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n👤 *Customer:* ${order.customer_name}\n📱 *Customer Contact:* ${cleanCustomerPhone}\n📍 *Handover Location:*\n${activePickup}\n🚗 *Vehicle Assigned:* ${vehicleIdentifier || activeVehicle}\n⏱️ *Rental Period:* ${order.custom_fields?.raw_data?.rent_duration || "1 Day"}\n💰 *Agreed Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\n📌 Please contact the customer directly to confirm vehicle handover details.`;
       } else {
-        driverMessage = `🚖 *CENTRAL CAB - HIRE ASSIGNED TO YOU*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n👤 *Customer:* ${order.customer_name}\n📱 *Customer Phone:* ${cleanCustomerPhone}\n📍 *Pickup Location (ஆරම්භක ස්ථානය):*\n${activePickup}\n🏁 *Drop-off Location (ගමනාන්තය):*\n${activeDropoff}\n📅 *Trip Time:* ${scheduledText}\n🛣️ *Distance:* ${order.distance_km} KM\n💰 *Total Trip Fare:* ${formatLKR(activeFare)}\n🚗 *Vehicle:* ${vehicleIdentifier || activeVehicle}\n━━━━━━━━━━━━━━━━━━━━\n📌 Please contact the customer immediately and proceed for pickup. Have a safe journey!`;
+        driverMessage = `🚖 *CENTRAL CAB - HIRE ASSIGNED TO YOU*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n👤 *Customer:* ${order.customer_name}\n📱 *Customer Phone:* ${cleanCustomerPhone}\n📍 *Pickup Location:*\n${activePickup}\n🏁 *Drop-off Location:*\n${activeDropoff}\n📅 *Trip Time:* ${scheduledText}\n🛣️ *Distance:* ${order.distance_km} KM\n💰 *Total Trip Fare:* ${formatLKR(activeFare)}\n🚗 *Vehicle:* ${vehicleIdentifier || activeVehicle}\n━━━━━━━━━━━━━━━━━━━━\n📌 Please contact the customer immediately and proceed for pickup. Have a safe journey!`;
       }
 
       await supabase.functions
@@ -233,9 +233,9 @@ export default function DriverAssignConfirmModal({
       // ====================================================================
       let customerMessage = "";
       if (isRent) {
-        customerMessage = `✅ *Central Cab - Rent a Car Confirmed! / වාහනය වෙන්කිරීම තහවුරු කරන ලදී*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👤 *Owner / Agent:* ${assigneeName.trim()}\n📞 *Contact Number:* ${cleanAssigneePhone}\n🔢 *Vehicle Details:* ${vehicleIdentifier.trim() || activeVehicle}\n📍 *Handover Location:*\n${activePickup}\n💰 *Total Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\nVehicle owner has been assigned and will contact you shortly.\nThank you for choosing Central Cabs!`;
+        customerMessage = `✅ *Central Cab - Rent a Car Confirmed!*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👤 *Owner / Agent:* ${assigneeName.trim()}\n📞 *Contact Number:* ${cleanAssigneePhone}\n🔢 *Vehicle Details:* ${vehicleIdentifier.trim() || activeVehicle}\n📍 *Handover Location:*\n${activePickup}\n💰 *Total Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\nVehicle owner has been assigned and will contact you shortly.\nThank you for choosing Central Cabs!`;
       } else {
-        customerMessage = `✅ *Central Cab - Ride Confirmed! / சவாரி உறுதிப்படுத்தப்பட்டது*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👨‍✈️ *Driver Name:* ${assigneeName.trim()}\n📞 *Driver Contact:* ${cleanAssigneePhone}\n🔢 *Vehicle Number:* ${vehicleIdentifier.trim() || "Assigned"}\n📍 *Pickup:* ${activePickup}\n🏁 *Drop-off:* ${activeDropoff}\n📅 *Trip Time:* ${scheduledText}\n💰 *Trip Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\nDriver has been assigned and will arrive promptly.\nThank you for choosing Central Cabs!`;
+        customerMessage = `✅ *Central Cab - Ride Confirmed!*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👨‍✈️ *Driver Name:* ${assigneeName.trim()}\n📞 *Driver Contact:* ${cleanAssigneePhone}\n🔢 *Vehicle Number:* ${vehicleIdentifier.trim() || "Assigned"}\n📍 *Pickup:* ${activePickup}\n🏁 *Drop-off:* ${activeDropoff}\n📅 *Trip Time:* ${scheduledText}\n💰 *Trip Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\nDriver has been assigned and will arrive promptly.\nThank you for choosing Central Cabs!`;
       }
 
       await supabase.functions
@@ -349,7 +349,7 @@ export default function DriverAssignConfirmModal({
               <div className="p-3 rounded-lg bg-white dark:bg-slate-800/90 border space-y-1.5 shadow-2xs">
                 <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
                   <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                  <span>PICKUP LOCATION (ஆரம்ப இடம்):</span>
+                  <span>PICKUP LOCATION:</span>
                 </div>
                 <div className="text-xs text-foreground font-medium break-words leading-relaxed pl-4.5">
                   {renderCleanLocation(activePickup)}
@@ -360,7 +360,7 @@ export default function DriverAssignConfirmModal({
                 <div className="p-3 rounded-lg bg-white dark:bg-slate-800/90 border space-y-1.5 shadow-2xs">
                   <div className="text-[11px] font-bold text-red-700 dark:text-red-400 flex items-center gap-1">
                     <MapPin className="h-3.5 w-3.5 text-red-500 shrink-0" />
-                    <span>DROP-OFF LOCATION (செல்லும் இடம்):</span>
+                    <span>DROP-OFF LOCATION:</span>
                   </div>
                   <div className="text-xs text-foreground font-medium break-words leading-relaxed pl-4.5">
                     {renderCleanLocation(activeDropoff)}
