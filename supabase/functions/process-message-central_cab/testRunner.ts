@@ -1579,7 +1579,7 @@ export async function runAllAutomatedTests(
     const shortTripOnlyBikeAndThreeWheel =
       p3.nextStep === "CAB_VEHICLE" &&
       p3.replyText.includes("Motorbike") &&
-      p3.replyText.includes("Three-wheel") &&
+      p3.replyText.toLowerCase().includes("three-wheel") &&
       !p3.replyText.includes("Car") &&
       !p3.replyText.includes("Van") &&
       p3.replyText.includes("Extra per KM");
