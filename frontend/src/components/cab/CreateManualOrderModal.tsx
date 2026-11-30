@@ -31,6 +31,7 @@ import {
   AlertCircle,
   Truck,
   Bus,
+  RotateCcw,
 } from "lucide-react";
 import {
   DEFAULT_PRICING,
@@ -92,8 +93,12 @@ export default function CreateManualOrderModal({
   const [selectedModelId, setSelectedModelId] = useState<string>("");
   const [pricingConfig, setPricingConfig] = useState<PricingConfigMap>(DEFAULT_PRICING);
 
-  // Fare Details (Auto-calculated with manual override option)
+  // Fare Details (System Auto-Calculation vs Manual Calculation)
   const [totalFare, setTotalFare] = useState<number>(0);
+  const [systemCalculatedFare, setSystemCalculatedFare] = useState<number>(0);
+  const [manualDistanceKm, setManualDistanceKm] = useState<number | null>(null);
+  const [manualTotalFare, setManualTotalFare] = useState<number | null>(null);
+  const [manualExtraKmRate, setManualExtraKmRate] = useState<number | null>(null);
   const [isFareOverridden, setIsFareOverridden] = useState(false);
   const [extraKmOverride, setExtraKmOverride] = useState<number | null>(null);
 
@@ -186,10 +191,8 @@ export default function CreateManualOrderModal({
     return availableModels.find((m) => m.id === selectedModelId) || availableModels[0];
   }, [availableModels, selectedModelId]);
 
-  // Auto-calculate fare when distance, model, or trip type changes
+  // Auto-calculate system fare whenever distance, model, or trip type changes
   useEffect(() => {
-    if (isFareOverridden) return;
-
     const basePrice = Number(activeModel?.base_price ?? currentCategoryConfig.base_price) || 0;
     const perKmRate = Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 0;
     const coverageKm = Number(activeModel?.coverage_km ?? currentCategoryConfig.coverage_km) || 0;
@@ -224,8 +227,21 @@ export default function CreateManualOrderModal({
       calculated -= Number(surcharges?.driver_meals_per_day ?? 1500);
     }
 
-    setTotalFare(Math.max(basePrice, Math.round(calculated)));
+    const calculatedTotal = Math.max(basePrice, Math.round(calculated));
+    setSystemCalculatedFare(calculatedTotal);
+    if (!isFareOverridden) {
+      setTotalFare(calculatedTotal);
+    }
   }, [distanceKm, activeModel, currentCategoryConfig, tripType, isFareOverridden, isAc, isHighroof, isPeakSeason, isDAccommodation, isDMeals, pricingConfig]);
+
+  // System Extra per KM rate
+  const systemExtraKmRate = useMemo(() => {
+    const mult = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
+    const eff = tripType === "round_trip" ? Number(distanceKm) * mult : Number(distanceKm);
+    return eff > 0 && systemCalculatedFare > 0
+      ? Math.round(systemCalculatedFare / eff)
+      : Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 120;
+  }, [distanceKm, tripType, systemCalculatedFare, pricingConfig, activeModel, currentCategoryConfig]);
 
   // Auto-calculate distance via resolve-location-central_cab
   const handleCalculateDistance = async () => {
@@ -363,13 +379,17 @@ export default function CreateManualOrderModal({
           : "Immediate (Now)";
 
       const multiplier = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
-      const effDistForExtra = tripType === "round_trip" ? Number(distanceKm) * multiplier : Number(distanceKm);
+      const effectiveDistance = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
+      const effectiveFare = manualTotalFare !== null ? Number(manualTotalFare) : Number(totalFare || systemCalculatedFare || 0);
+      const effDistForExtra = tripType === "round_trip" ? effectiveDistance * multiplier : effectiveDistance;
       const computedExtraKm =
-        extraKmOverride !== null
+        manualExtraKmRate !== null
+          ? Number(manualExtraKmRate)
+          : extraKmOverride !== null
           ? extraKmOverride
-          : effDistForExtra > 0 && Number(totalFare) > 0
-          ? Math.round(Number(totalFare) / effDistForExtra)
-          : Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 120;
+          : effDistForExtra > 0 && effectiveFare > 0
+          ? Math.round(effectiveFare / effDistForExtra)
+          : systemExtraKmRate;
 
       // Custom fields payload
       const customFields = {
@@ -407,13 +427,13 @@ export default function CreateManualOrderModal({
             whatsapp_phone: formattedPhone,
             pickup_address: pickupAddress.trim(),
             dropoff_address: dropoffAddress.trim() || pickupAddress.trim(),
-            distance_km: Number(distanceKm) || 0,
+            distance_km: effectiveDistance,
             base_price: Number(activeModel?.base_price ?? currentCategoryConfig.base_price) || 0,
             per_km_rate: Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 0,
             coverage_km: Number(activeModel?.coverage_km ?? currentCategoryConfig.coverage_km) || 0,
             discount_percentage: Number(activeModel?.discount_percentage ?? currentCategoryConfig.discount_percentage) || 0,
-            total_fare: Number(totalFare) || 0,
-            total_amount: Number(totalFare) || 0,
+            total_fare: effectiveFare,
+            total_amount: effectiveFare,
             vehicle_type: vehicleTypeDisplay,
             booking_type: bookingType,
             scheduled_time: schedTime,
@@ -452,7 +472,7 @@ export default function CreateManualOrderModal({
           });
         }
 
-        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${customerName.trim()} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n📍 *From:* ${pickupAddress.trim()}\n🏁 *To:* ${dropoffAddress.trim() || pickupAddress.trim()}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${distanceKm} KM\n💰 *Total Fare:* LKR ${Number(totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━`;
+        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${customerName.trim()} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n📍 *From:* ${pickupAddress.trim()}\n🏁 *To:* ${dropoffAddress.trim() || pickupAddress.trim()}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━`;
         for (const adminNum of adminNumbers) {
           if (adminNum) {
             supabase.functions
@@ -483,6 +503,42 @@ export default function CreateManualOrderModal({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  // Reset Form / Clear All Data (Client requested: ඩේට clear කරගන්න)
+  const handleResetForm = () => {
+    setCustomerName("");
+    setCustomerPhone("");
+    setPickupAddress("");
+    setDropoffAddress("");
+    setDistanceKm(0);
+    setDistanceSource(null);
+    setSelectedVehicleKey("car");
+    setSelectedModelId("");
+    setManualDistanceKm(null);
+    setManualTotalFare(null);
+    setManualExtraKmRate(null);
+    setIsFareOverridden(false);
+    setExtraKmOverride(null);
+    setBookingType("now");
+    setScheduledTime("");
+    setScheduledDate("");
+    setScheduledClockTime("");
+    setTripType("one_way");
+    setIsAc(true);
+    setIsNonAc(false);
+    setIsSingleDay(true);
+    setIsMoreDay(false);
+    setIsHighroof(false);
+    setIsFlatroof(false);
+    setIsPeakSeason(false);
+    setIsDAccommodation(false);
+    setIsDMeals(false);
+    setSpecialInstructions("");
+    toast({
+      title: "Form Cleared",
+      description: "All entered booking details have been reset.",
+    });
   };
 
   return (
@@ -711,64 +767,109 @@ export default function CreateManualOrderModal({
               </div>
             )}
 
-            {/* Fare Summary & Custom Adjustment */}
-            <div className="p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 flex flex-wrap items-center justify-between gap-3 mt-2">
-              <div className="space-y-0.5">
-                <span className="text-[11px] text-muted-foreground font-semibold">Calculated Total Fare</span>
-                <div className="text-lg font-black text-emerald-700 dark:text-emerald-400">
-                  LKR {Number(totalFare).toLocaleString("en-US")}
+            {/* Dual Fare Summary: System Calculation (Top) vs Manual Calculation (Bottom) */}
+            <div className="rounded-xl border bg-slate-50/80 dark:bg-slate-900/60 p-3.5 space-y-3 mt-2 shadow-xs">
+              {/* Row 1: System Calculation (Auto Reference) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b">
+                <div className="flex items-center gap-2">
+                  <Badge variant="outline" className="bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-300 font-bold text-xs px-2.5 py-0.5">
+                    🖥️ System Calculation (Auto Reference)
+                  </Badge>
+                  <span className="text-[11px] text-muted-foreground font-medium">
+                    ({tripType === "round_trip" ? "Round Trip" : "One Way"})
+                  </span>
                 </div>
-                <div className="text-[10px] text-muted-foreground">
-                  Based on {distanceKm} KM ({tripType === "round_trip" ? "Round Trip" : "One Way"})
+
+                <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
+                  <div>
+                    <span className="text-muted-foreground mr-1">Distance:</span>
+                    <span className="font-bold font-mono text-slate-800 dark:text-slate-100">{distanceKm} KM</span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground mr-1">System Fare:</span>
+                    <span className="font-black font-mono text-emerald-700 dark:text-emerald-400">
+                      LKR {systemCalculatedFare.toLocaleString("en-US")}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground mr-1">Extra/KM:</span>
+                    <span className="font-bold font-mono text-amber-700 dark:text-amber-400">
+                      Rs. {systemExtraKmRate}
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-1.5">
-                  <Label className="text-xs font-semibold shrink-0 text-amber-800 dark:text-amber-300">Extra/KM (Rs):</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    value={
-                      extraKmOverride !== null
-                        ? extraKmOverride
-                        : (() => {
-                            const mult = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
-                            const eff = tripType === "round_trip" ? Number(distanceKm) * mult : Number(distanceKm);
-                            return eff > 0 && Number(totalFare) > 0
-                              ? Math.round(Number(totalFare) / eff)
-                              : Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 120;
-                          })()
-                    }
-                    onChange={(e) => setExtraKmOverride(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-20 h-8 font-bold text-xs text-right bg-white dark:bg-slate-900 border"
-                    title="Auto-calculated (Fare / Distance). Edit to override."
-                  />
-                  {extraKmOverride !== null && (
+              {/* Row 2: Manual Calculation (Editable Overrides) */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline" className="bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-300 font-bold text-xs px-2.5 py-0.5">
+                      ✍️ Manual Calculation (Custom Override)
+                    </Badge>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">
+                    Enter custom values below to override system calculations. Leave blank to use System values.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-xs font-bold text-muted-foreground">Manual KM:</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      placeholder={String(distanceKm)}
+                      value={manualDistanceKm !== null ? manualDistanceKm : ""}
+                      onChange={(e) => setManualDistanceKm(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
+                      className="w-20 h-8 text-xs font-bold font-mono text-center bg-white dark:bg-slate-900 border"
+                      title="Enter custom KM to override route distance"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-xs font-bold text-muted-foreground">Manual Fare (LKR):</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder={String(systemCalculatedFare)}
+                      value={manualTotalFare !== null ? manualTotalFare : ""}
+                      onChange={(e) => setManualTotalFare(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
+                      className="w-28 h-8 font-black text-xs font-mono text-center text-emerald-700 dark:text-emerald-400 bg-white dark:bg-slate-900 border"
+                      title="Enter custom fare to override system calculated fare"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-xs font-bold text-muted-foreground">Extra/KM (Rs):</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder={String(systemExtraKmRate)}
+                      value={manualExtraKmRate !== null ? manualExtraKmRate : ""}
+                      onChange={(e) => setManualExtraKmRate(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
+                      className="w-20 h-8 text-xs font-bold font-mono text-center text-amber-700 dark:text-amber-400 bg-white dark:bg-slate-900 border"
+                      title="Enter custom extra per KM rate to override auto rate"
+                    />
+                  </div>
+
+                  {(manualDistanceKm !== null || manualTotalFare !== null || manualExtraKmRate !== null) && (
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => setExtraKmOverride(null)}
-                      className="h-7 px-1.5 text-[10px]"
+                      onClick={() => {
+                        setManualDistanceKm(null);
+                        setManualTotalFare(null);
+                        setManualExtraKmRate(null);
+                      }}
+                      className="h-8 px-2 text-[11px] text-muted-foreground hover:text-red-500 font-semibold"
+                      title="Reset manual fields back to system values"
                     >
-                      Auto
+                      Clear Manual
                     </Button>
                   )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Label className="text-xs font-semibold shrink-0">Adjust Fare (LKR):</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    value={totalFare || ""}
-                    onChange={(e) => {
-                      setTotalFare(Number(e.target.value) || 0);
-                      setIsFareOverridden(true);
-                    }}
-                    className="w-28 h-8 font-black text-xs text-right bg-white dark:bg-slate-900 border"
-                  />
                 </div>
               </div>
             </div>
@@ -937,9 +1038,23 @@ export default function CreateManualOrderModal({
 
         {/* Footer */}
         <div className="p-4 border-t bg-slate-50 dark:bg-slate-900/60 flex items-center justify-between shrink-0">
-          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSubmitting}>
-            Cancel
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSubmitting}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleResetForm}
+              disabled={isSubmitting}
+              className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs gap-1.5 font-semibold"
+              title="Clear all fields in this form (ඩේට clear කරගන්න)"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset Form (Clear)</span>
+            </Button>
+          </div>
           <Button
             type="button"
             size="sm"
