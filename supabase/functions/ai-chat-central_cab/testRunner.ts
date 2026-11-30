@@ -31,6 +31,8 @@ import {
   getReturnToMenuPoll,
   isSingleDestinationChoice,
   isMultiDestinationChoice,
+  getDriverVehicleTypePoll,
+  getCategoryPoll,
 } from "./i18n.ts";
 import { extractNaturalDate, extractNaturalTime } from "./flows/dateExtractor.ts";
 import {
@@ -76,11 +78,11 @@ export async function runAllAutomatedTests(
   };
 
   const defaultSystemSettings: any = {
-    admin_whatsapp_number: "94770000000",
+    admin_whatsapp_number: "94740237915",
     target_driver_groups: [],
   };
 
-  const testPhone = "94779998877";
+  const testPhone = "94740237915";
 
   try {
     // ------------------------------------------------------------------------
@@ -134,7 +136,7 @@ export async function runAllAutomatedTests(
         language: "si",
         booking_type: "now",
         customer_name: "Test User",
-        customer_phone: "0771234567",
+        customer_phone: "0740237915",
       },
     };
     const vehicleDistrictRes = await processCustomerChatStep(
@@ -203,7 +205,7 @@ export async function runAllAutomatedTests(
         language: "en",
         booking_type: "now",
         customer_name: "Test User",
-        customer_phone: "0771234567",
+        customer_phone: "0740237915",
         vehicle_key: "three_wheeler",
         vehicle_name: "Three-wheeler 🛺",
       },
@@ -466,6 +468,10 @@ export async function runAllAutomatedTests(
       );
 
       record("7.7 Explicit 'Menu' returns to Language Selection Poll", postBookingMenuRes.nextStep === "LANGUAGE_CHOICE" && (postBookingMenuRes.poll?.name.toLowerCase().includes("language") || postBookingMenuRes.poll?.name.includes("භාෂාව")));
+
+      // Zero-Tolerance Guard: Immediately delete test order and its session so it NEVER pollutes client production database
+      await supabase.schema("central_cab").from("orders").delete().eq("order_code", confirmedOrderCode);
+      await supabase.schema("central_cab").from("bot_sessions").delete().eq("phone_number", testPhone);
     }
 
     // 7.8 DELIVERY_ITEMS to DELIVERY_VEHICLE progression
@@ -533,7 +539,7 @@ export async function runAllAutomatedTests(
         language: "en",
         delivery_category: "Food & Drinks",
         delivery_items: "2 Burgers",
-        customer_phone: "0771234567",
+        customer_phone: "0740237915",
       },
     };
 
@@ -608,7 +614,7 @@ export async function runAllAutomatedTests(
       session_data: {
         language: "en",
         customer_name: "Test Customer",
-        customer_phone: "0771234567",
+        customer_phone: "0740237915",
         booking_type: "schedule",
         trip_type: "one_way",
       },
@@ -1039,8 +1045,8 @@ export async function runAllAutomatedTests(
       order_code: "HIR 991",
       service_type: "transport",
       customer_name: "Test Customer",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Car (Sedan)",
       pickup_address: "Batticaloa Town",
       dropoff_address: "Kallady Beach",
@@ -1104,8 +1110,8 @@ export async function runAllAutomatedTests(
       order_code: "RNT 991",
       service_type: "rent_a_car",
       customer_name: "Test Renter",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Toyota Axio",
       pickup_address: "Jaffna Town",
       dropoff_address: "Jaffna Town",
@@ -1147,8 +1153,8 @@ export async function runAllAutomatedTests(
       order_code: "DEL 991",
       service_type: "delivery",
       customer_name: "Test Delivery Buyer",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Motorbike",
       pickup_address: "Pending Shop Pickup Assignment",
       dropoff_address: "No 12, Main Street, Batticaloa",
@@ -1257,8 +1263,8 @@ export async function runAllAutomatedTests(
       order_code: "DEL 992",
       service_type: "delivery",
       customer_name: "Test Fast Buyer",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Motorbike",
       pickup_address: "Pending Shop Pickup Assignment",
       dropoff_address: "No 5, Lake Road, Batticaloa",
@@ -1303,8 +1309,8 @@ export async function runAllAutomatedTests(
       order_code: "HIRS 991",
       service_type: "transport",
       customer_name: "Test Rider Customer",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Motorbike 🏍️",
       pickup_address: "Batticaloa Clock Tower",
       dropoff_address: "Kallady Bridge",
@@ -1496,8 +1502,8 @@ export async function runAllAutomatedTests(
       defaultSystemSettings
     );
     record(
-      "14.4 Category Option 1 (Short Distance Trip) transitions to CAB_NAME",
-      categoryRideNowRes.nextFlow === "CAB_FLOW" && categoryRideNowRes.nextStep === "CAB_NAME",
+      "14.4 Category Option 1 (Short Distance Trip) transitions to CAB_PICKUP (Price-First Flow)",
+      categoryRideNowRes.nextFlow === "CAB_FLOW" && categoryRideNowRes.nextStep === "CAB_PICKUP",
       `nextFlow: ${categoryRideNowRes.nextFlow}, nextStep: ${categoryRideNowRes.nextStep}`
     );
 
@@ -1527,6 +1533,169 @@ export async function runAllAutomatedTests(
       dottedDateRes.nextFlow === "CAB_FLOW" && dottedDateRes.nextStep === "CAB_SCHEDULE_TIME" && dottedDateRes.sessionData?.schedule_date === "2026/11/26",
       `nextStep: ${dottedDateRes.nextStep}, schedule_date: ${dottedDateRes.sessionData?.schedule_date}`
     );
+
+    // ------------------------------------------------------------------------
+    // TEST 15: NEW 11-STEP PRICE-FIRST CAB FLOW & RIDER-ONLY (BIKE/3-WHEEL) POLL
+    // ------------------------------------------------------------------------
+    // 15.1 Rider Poll ONLY allows Motorbike & Three-wheeler (no Car/Van/Lorry)
+    const riderPoll = getDriverVehicleTypePoll("si");
+    const hasOnlyBikeAndThreeWheel =
+      riderPoll.options.length === 2 &&
+      riderPoll.options.some((o) => o.includes("Motorbike")) &&
+      riderPoll.options.some((o) => o.includes("Three-wheeler")) &&
+      !riderPoll.options.some((o) => o.includes("Car") || o.includes("Van") || o.includes("Lorry"));
+    record("15.1 Rider Poll has ONLY Motorbike & Three-wheeler", hasOnlyBikeAndThreeWheel, JSON.stringify(riderPoll.options));
+
+    // 15.2 Rider flow rejects Car Driver selection
+    const riderCarRejectRes = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "Car Driver", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "DRIVER_HIRE_FLOW", current_step: "DRIVER_VEHICLE_TYPE", session_data: { language: "si" } },
+      defaultPricing, defaultSystemSettings
+    );
+    record("15.2 Rider flow rejects Car Driver", riderCarRejectRes.nextStep === "DRIVER_VEHICLE_TYPE", riderCarRejectRes.replyText);
+
+    // 15.3 New 11-Step Flow: Short Trip shows ONLY Bike/3-Wheel; Long Trip shows ONLY Car/Van/Lorry/Bus + Main Menu brackets
+    const mainPollSi = getCategoryPoll("si");
+    const hasMenuBrackets =
+      mainPollSi.options[0].includes("(Bike / Three-Wheel)") &&
+      mainPollSi.options[1].includes("(Car / Van / Lorry / Bus)");
+    record("15.3a Main Menu shows (Bike / Three-Wheel) & (Car / Van / Lorry / Bus) in brackets", hasMenuBrackets, JSON.stringify(mainPollSi.options));
+
+    const p1 = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "https://maps.google.com/?q=6.9271,79.8612", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_PICKUP", session_data: { language: "si", service_type: "transport", booking_type: "now" } },
+      defaultPricing, defaultSystemSettings
+    );
+    const p2 = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "https://maps.google.com/?q=7.2906,80.6337", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p1.nextStep, session_data: p1.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p3 = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "1. One Way", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p2.nextStep, session_data: p2.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const shortTripOnlyBikeAndThreeWheel =
+      p3.nextStep === "CAB_VEHICLE" &&
+      p3.replyText.includes("Motorbike") &&
+      p3.replyText.toLowerCase().includes("three-wheel") &&
+      !p3.replyText.includes("Car") &&
+      !p3.replyText.includes("Van") &&
+      p3.replyText.includes("Extra per KM");
+    record("15.3b Short Trip Price Display shows ONLY Motorbike & Three-Wheel + Extra per KM", shortTripOnlyBikeAndThreeWheel, p3.replyText.slice(0, 180));
+
+    const p3Long = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "1. One Way", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_TRIP_TYPE", session_data: { language: "si", service_type: "transport", booking_type: "schedule", pickup_text: "Colombo", dropoff_text: "Kandy" } },
+      defaultPricing, defaultSystemSettings
+    );
+    const longTripOnlyCarVanEtc =
+      p3Long.nextStep === "CAB_VEHICLE" &&
+      p3Long.replyText.includes("Car") &&
+      p3Long.replyText.includes("Van") &&
+      !p3Long.replyText.includes("Motorbike") &&
+      !p3Long.replyText.includes("Three-wheel") &&
+      p3Long.replyText.includes("Extra per KM");
+    record("15.3c Long Trip Price Display shows ONLY Car/Van/Lorry/Bus + Extra per KM", longTripOnlyCarVanEtc, p3Long.replyText.slice(0, 180));
+
+    const noSurchargesOrDeliveryInLongTrip =
+      !p3Long.replyText.includes("_surcharges") &&
+      !p3Long.replyText.includes("Delivery") &&
+      !p3Long.poll?.options.some((o: string) => o.includes("_surcharges") || o.includes("Delivery"));
+    record("15.3d Long Trip excludes _surcharges and Delivery vehicles from prices and poll", noSurchargesOrDeliveryInLongTrip, JSON.stringify(p3Long.poll?.options));
+
+    // 15.4 Selecting Vehicle -> CAB_PRICE_INTEREST ("No, just checking" exits cleanly without DB save)
+    const p4 = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "1. Motorbike", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p3.nextStep, session_data: p3.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p4No = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "2. නැහැ, දැනට මිල බැලුවා විතරයි.", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p4.nextStep, session_data: p4.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    record("15.4 Price Interest 'No' exits cleanly to IDLE without creating booking", p4.nextStep === "CAB_PRICE_INTEREST" && p4No.nextFlow === "IDLE", `p4=${p4.nextStep}, p4No=${p4No.nextFlow}`);
+
+    // 15.5 Price Interest 'Yes' -> Name -> Phone -> Date -> Time -> CAB_CONFIRM (Final Summary with Extra KM & Disclaimer)
+    const p5Yes = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "1. ✅ ඔව්, වෙන්කරවා ගනිමු.", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p4.nextStep, session_data: p4.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p6Name = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "Test Rider", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p5Yes.nextStep, session_data: p5Yes.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p7Phone = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "0740237915", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p6Name.nextStep, session_data: p6Name.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p8Date = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "2026/12/20", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p7Phone.nextStep, session_data: p7Phone.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p9Time = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "10:00 AM", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p8Date.nextStep, session_data: p8Date.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const finalSummaryValid =
+      p9Time.nextStep === "CAB_CONFIRM" &&
+      p9Time.replyText.includes("Extra KM") &&
+      p9Time.replyText.includes("Test Rider");
+    record("15.5 Price Interest 'Yes' -> Name -> Phone -> Date -> Time -> CAB_CONFIRM summary", finalSummaryValid, `nextStep=${p9Time.nextStep}`);
+
+    // 15.6 Guard against late Trip Type poll vote at CAB_VEHICLE
+    const lateTripTypeRes = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "2. යාමට සහ ඒමට (Up & Down) 🔄", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_VEHICLE", session_data: { language: "si", booking_type: "schedule", distance_km: 37.9, distance_text: "37.9 km", trip_type: "round_trip" } },
+      defaultPricing, defaultSystemSettings
+    );
+    record("15.6 Late Trip Type poll vote at CAB_VEHICLE does not falsely select Car", lateTripTypeRes.nextStep === "CAB_VEHICLE", `nextStep=${lateTripTypeRes.nextStep}`);
+
+    // 15.7 Vehicle Category switch ("3. Van 🚐") at CAB_MODEL switches to Van instead of Car model #3
+    const vanSwitchAtModelRes = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "3. Van 🚐", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_MODEL", session_data: { language: "si", booking_type: "schedule", vehicle_key: "car", distance_km: 37.9, distance_text: "37.9 km", trip_type: "round_trip" } },
+      defaultPricing, defaultSystemSettings
+    );
+    record("15.7 Selecting '3. Van 🚐' at CAB_MODEL switches to Van instead of Car Sedan", vanSwitchAtModelRes.sessionData?.vehicle_key === "van", `vehicle_key=${vanSwitchAtModelRes.sessionData?.vehicle_key}`);
+
+    // 15.8 Round Trip Extra KM divides by (distance * 2), not one-way distance
+    const rtSummary = getBookingSummaryCard({
+      booking_type: "schedule",
+      scheduled_time: "2026/12/25",
+      pickup_text: "Colombo",
+      dropoff_text: "Jaffna",
+      vehicle_key: "van",
+      trip_type: "round_trip",
+      distance_km: 250,
+      distance_text: "250 km",
+      total_fare: 75000,
+      per_km_rate: 150,
+      customer_name: "Test",
+      customer_phone: "0740237915",
+    }, "en", false);
+    record("15.8 Round Trip Extra KM divides total fare by (250 * 2 = 500 km) -> LKR 150.00", rtSummary.includes("1 KM = LKR 150.00") && !rtSummary.includes("300.00"), rtSummary);
 
     // Clean up test orders
     await supabase.schema("central_cab").from("orders").delete().in("order_code", ["HIR 991", "Hir 991", "HIRS 991", "Hirs 991", "RNT 991", "Rnt 991", "DEL 991", "Del 991", "DELR 991", "Delr 991", "DEL 992", "Del 992", "DELR 992", "Delr 992"]);

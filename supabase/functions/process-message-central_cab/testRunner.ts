@@ -78,11 +78,11 @@ export async function runAllAutomatedTests(
   };
 
   const defaultSystemSettings: any = {
-    admin_whatsapp_number: "94770000000",
+    admin_whatsapp_number: "94740237915",
     target_driver_groups: [],
   };
 
-  const testPhone = "94779998877";
+  const testPhone = "94740237915";
 
   try {
     // ------------------------------------------------------------------------
@@ -136,7 +136,7 @@ export async function runAllAutomatedTests(
         language: "si",
         booking_type: "now",
         customer_name: "Test User",
-        customer_phone: "0771234567",
+        customer_phone: "0740237915",
       },
     };
     const vehicleDistrictRes = await processCustomerChatStep(
@@ -205,7 +205,7 @@ export async function runAllAutomatedTests(
         language: "en",
         booking_type: "now",
         customer_name: "Test User",
-        customer_phone: "0771234567",
+        customer_phone: "0740237915",
         vehicle_key: "three_wheeler",
         vehicle_name: "Three-wheeler 🛺",
       },
@@ -468,6 +468,10 @@ export async function runAllAutomatedTests(
       );
 
       record("7.7 Explicit 'Menu' returns to Language Selection Poll", postBookingMenuRes.nextStep === "LANGUAGE_CHOICE" && (postBookingMenuRes.poll?.name.toLowerCase().includes("language") || postBookingMenuRes.poll?.name.includes("භාෂාව")));
+
+      // Zero-Tolerance Guard: Immediately delete test order and its session so it NEVER pollutes client production database
+      await supabase.schema("central_cab").from("orders").delete().eq("order_code", confirmedOrderCode);
+      await supabase.schema("central_cab").from("bot_sessions").delete().eq("phone_number", testPhone);
     }
 
     // 7.8 DELIVERY_ITEMS to DELIVERY_VEHICLE progression
@@ -535,7 +539,7 @@ export async function runAllAutomatedTests(
         language: "en",
         delivery_category: "Food & Drinks",
         delivery_items: "2 Burgers",
-        customer_phone: "0771234567",
+        customer_phone: "0740237915",
       },
     };
 
@@ -610,7 +614,7 @@ export async function runAllAutomatedTests(
       session_data: {
         language: "en",
         customer_name: "Test Customer",
-        customer_phone: "0771234567",
+        customer_phone: "0740237915",
         booking_type: "schedule",
         trip_type: "one_way",
       },
@@ -1041,8 +1045,8 @@ export async function runAllAutomatedTests(
       order_code: "HIR 991",
       service_type: "transport",
       customer_name: "Test Customer",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Car (Sedan)",
       pickup_address: "Batticaloa Town",
       dropoff_address: "Kallady Beach",
@@ -1106,8 +1110,8 @@ export async function runAllAutomatedTests(
       order_code: "RNT 991",
       service_type: "rent_a_car",
       customer_name: "Test Renter",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Toyota Axio",
       pickup_address: "Jaffna Town",
       dropoff_address: "Jaffna Town",
@@ -1149,8 +1153,8 @@ export async function runAllAutomatedTests(
       order_code: "DEL 991",
       service_type: "delivery",
       customer_name: "Test Delivery Buyer",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Motorbike",
       pickup_address: "Pending Shop Pickup Assignment",
       dropoff_address: "No 12, Main Street, Batticaloa",
@@ -1259,8 +1263,8 @@ export async function runAllAutomatedTests(
       order_code: "DEL 992",
       service_type: "delivery",
       customer_name: "Test Fast Buyer",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Motorbike",
       pickup_address: "Pending Shop Pickup Assignment",
       dropoff_address: "No 5, Lake Road, Batticaloa",
@@ -1305,8 +1309,8 @@ export async function runAllAutomatedTests(
       order_code: "HIRS 991",
       service_type: "transport",
       customer_name: "Test Rider Customer",
-      customer_phone: "0771234567",
-      whatsapp_phone: "94771234567",
+      customer_phone: "0740237915",
+      whatsapp_phone: "94740237915",
       vehicle_type: "Motorbike 🏍️",
       pickup_address: "Batticaloa Clock Tower",
       dropoff_address: "Kallady Bridge",
@@ -1636,7 +1640,7 @@ export async function runAllAutomatedTests(
     );
     const p7Phone = await processCustomerChatStep(
       supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
-      "0779998881", "text", {},
+      "0740237915", "text", {},
       { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p6Name.nextStep, session_data: p6Name.sessionData },
       defaultPricing, defaultSystemSettings
     );

@@ -1264,6 +1264,27 @@ export async function broadcastBooking(
   userId?: string
 ) {
   try {
+    // Zero-Tolerance Live Testing Safety Guard:
+    // If order is a test order, dummy number, or created by automated test suite, NEVER dispatch real WhatsApp alert to Admin or Groups
+    const custPhone = String(data.customer_phone || "").replace(/\D/g, "");
+    const custWa = String(data.customer_whatsapp || "").replace(/\D/g, "");
+    const isTestOrder =
+      data.customer_name === "Test User" ||
+      data.customer_name === "Test Rider" ||
+      data.is_test_booking === true ||
+      orderCode.includes("991") ||
+      orderCode.includes("992") ||
+      custPhone.includes("770000000") ||
+      custPhone.includes("771234567") ||
+      custPhone.includes("779998877") ||
+      custWa.includes("770000000") ||
+      custWa.includes("771234567") ||
+      custWa.includes("779998877");
+
+    if (isTestOrder) {
+      console.log(`[broadcastBooking] 🛡️ Test order detected (${orderCode}, customer: ${data.customer_name}). Suppressing live WhatsApp broadcast.`);
+      return;
+    }
     const pickupDisplay = formatLocationDisplay(data.pickup_text, data.pickup_coords);
     const dropoffDisplay = formatLocationDisplay(data.dropoff_text, data.dropoff_coords);
 

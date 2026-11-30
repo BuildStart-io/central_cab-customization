@@ -33,6 +33,29 @@ function toChatId(to: string): string {
   return `${digits}@c.us`;
 }
 
+// Security & Anti-Spam Guard: Prevent dummy/legacy test numbers from ever reaching live WAHA
+const BLOCKED_TEST_NUMBERS = [
+  "94770000000",
+  "0770000000",
+  "94771234567",
+  "0771234567",
+  "94770001122",
+  "0770001122",
+  "94770003344",
+  "94770005566",
+  "94770007788",
+  "94770009900",
+  "94779998877",
+  "0779998877",
+  "94779998881",
+  "0779998881",
+];
+
+function isBlockedTestNumber(to: string): boolean {
+  const digits = String(to || "").replace(/\D/g, "");
+  return BLOCKED_TEST_NUMBERS.some((b) => digits === b || digits.endsWith(b) || b.endsWith(digits));
+}
+
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunkSize = 8192;
@@ -97,6 +120,14 @@ serve(async (req) => {
 
   try {
     const { to, message, sessionApiKey, imageUrl, mediaUrl, mediaType: explicitType, poll } = await req.json();
+
+    if (isBlockedTestNumber(to)) {
+      console.log(`[send-whatsapp-central_cab] 🛑 Blocked test phone number ${to} from dispatching real WhatsApp message via WAHA.`);
+      return new Response(
+        JSON.stringify({ success: true, mocked: true, message: "Blocked dummy/test number from live dispatch" }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
     if (!to || (!message && !imageUrl && !mediaUrl && !poll)) {
       return new Response(
