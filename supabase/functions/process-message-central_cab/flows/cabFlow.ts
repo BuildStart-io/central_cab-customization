@@ -716,7 +716,7 @@ export async function handleCabFlowStep(
       // 05. Price Display: Strictly separate Short Trip (Bike/3-Wheel) vs Long Trip (Car/Van/Lorry/Bus)
       const isRideNow = (data.booking_type || "now") === "now";
       const allConfigKeys = Object.keys(pricingSettings || {}).filter(
-        (k) => !k.startsWith("_") && !pricingSettings[k]?.is_delivery
+        (k) => !k.startsWith("_") && !pricingSettings[k]?.is_delivery && !k.toLowerCase().includes("delivery")
       );
 
       let displayKeys: string[];

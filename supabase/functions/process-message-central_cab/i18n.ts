@@ -737,7 +737,13 @@ export function getVehiclePoll(
   let dynamicOptions: string[] = [];
   if (pricingSettings && typeof pricingSettings === "object") {
     const scheduleKeys = Object.keys(pricingSettings).filter(
-      (k) => k !== "motorbike" && k !== "three_wheeler" && !pricingSettings[k]?.is_ride_now
+      (k) =>
+        !k.startsWith("_") &&
+        !pricingSettings[k]?.is_delivery &&
+        !k.toLowerCase().includes("delivery") &&
+        k !== "motorbike" &&
+        k !== "three_wheeler" &&
+        !pricingSettings[k]?.is_ride_now
     );
     if (scheduleKeys.length > 0) {
       dynamicOptions = scheduleKeys.map((k, idx) => {

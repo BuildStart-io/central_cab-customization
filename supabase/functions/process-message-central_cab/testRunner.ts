@@ -1600,6 +1600,12 @@ export async function runAllAutomatedTests(
       p3Long.replyText.includes("Extra per KM");
     record("15.3c Long Trip Price Display shows ONLY Car/Van/Lorry/Bus + Extra per KM", longTripOnlyCarVanEtc, p3Long.replyText.slice(0, 180));
 
+    const noSurchargesOrDeliveryInLongTrip =
+      !p3Long.replyText.includes("_surcharges") &&
+      !p3Long.replyText.includes("Delivery") &&
+      !p3Long.poll?.options.some((o: string) => o.includes("_surcharges") || o.includes("Delivery"));
+    record("15.3d Long Trip excludes _surcharges and Delivery vehicles from prices and poll", noSurchargesOrDeliveryInLongTrip, JSON.stringify(p3Long.poll?.options));
+
     // 15.4 Selecting Vehicle -> CAB_PRICE_INTEREST ("No, just checking" exits cleanly without DB save)
     const p4 = await processCustomerChatStep(
       supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,

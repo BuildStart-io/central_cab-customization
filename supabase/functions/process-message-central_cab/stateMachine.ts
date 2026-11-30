@@ -575,9 +575,15 @@ export async function processCustomerChatStep(
       data.language = chosenLang;
       lang = chosenLang;
       console.log(`[stateMachine] Language selected: ${chosenLang} for ${phoneNumber}`);
+      const welcomeGreeting = lang === "en"
+        ? "Welcome! 😊 Ceylon Central Cabs.\nLet's check the estimated prices for your trip first!"
+        : lang === "ta"
+        ? "வணக்கம்! 😊 Ceylon Central Cabs-க்கு அன்புடன் வரவேற்கிறோம்.\nமுதலில் உங்கள் பயணத்திற்கான கட்டணங்களைப் பார்ப்போமா?"
+        : "ආයුබෝවන්! 😊 Ceylon Central Cabs වෙත ඔබව සාදරයෙන් පිළිගනිමු.\nඅපි මුලින්ම ඔබේ ගමනට මිල ගණන් බලාගෙන ඉමුද?";
       return {
-        replyText: "",
+        replyText: welcomeGreeting,
         poll: getCategoryPoll(lang),
+        sendTextWithPoll: true,
         nextFlow: "IDLE",
         nextStep: "CATEGORY_CHOICE",
         sessionData: data,
@@ -681,11 +687,11 @@ export async function processCustomerChatStep(
     if (cat === "ride_now" || cat === "ride_schedule") {
       data.service_type = "transport";
       data.booking_type = cat === "ride_now" ? "now" : "schedule";
-      const welcomePickupPrompt = lang === "en"
-        ? "Welcome! 😊 Ceylon Central Cabs.\nLet's check the estimated prices for your trip first!\n\n📍 *Where are you starting your trip from?*\n(Please share your Pickup Location / City or Google Maps Link)"
-        : "ආයුබෝවන්! 😊 Ceylon Central Cabs වෙත ඔබව සාදරයෙන් පිළිගනිමු.\nඅපි මුලින්ම ඔබේ ගමනට මිල ගණන් බලාගෙන ඉමුද?\n\n📍 *ඔබ ගමන ආරම්භ කරන්නේ කොහෙන්ද?*\n(කරුණාකර ඔබගේ Pickup Location / නගරය හෝ Google Maps Link එක එවන්න)";
+      const pickupPrompt = lang === "en"
+        ? "📍 *Where are you starting your trip from?*\n(Please share your Pickup Location / City or Google Maps Link)"
+        : "📍 *ඔබ ගමන ආරම්භ කරන්නේ කොහෙන්ද?*\n(කරුණාකර ඔබගේ Pickup Location / නගරය හෝ Google Maps Link එක එවන්න)";
       return {
-        replyText: welcomePickupPrompt,
+        replyText: pickupPrompt,
         nextFlow: "CAB_FLOW",
         nextStep: "CAB_PICKUP",
         sessionData: data,
