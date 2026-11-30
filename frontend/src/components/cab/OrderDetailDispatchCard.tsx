@@ -29,6 +29,7 @@ import {
 import { CabOrder } from "./CabOrdersList";
 import { DriverGroup } from "./CabSystemSettings";
 import DriverAssignConfirmModal from "./DriverAssignConfirmModal";
+import CalendarDatePicker, { parseSafeDate } from "./CalendarDatePicker";
 import {
   DEFAULT_PRICING,
   PricingConfigMap,
@@ -1480,14 +1481,11 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
               <div className="flex items-center gap-2">
                 <Label className="text-xs font-bold text-muted-foreground shrink-0 w-10">From</Label>
                 <div className="flex items-center gap-1.5 flex-1">
-                  <Input
-                    type="date"
-                    value={/^\d{4}-\d{2}-\d{2}/.test(fromDate) ? fromDate.slice(0, 10) : ""}
-                    onChange={(e) => {
-                      if (e.target.value) setFromDate(e.target.value);
-                    }}
-                    className="h-8 w-36 text-xs font-medium shrink-0"
-                    title="Select From Date"
+                  <CalendarDatePicker
+                    value={fromDate}
+                    onChange={(d) => setFromDate(d)}
+                    placeholder="Calendar"
+                    className="w-32 shrink-0"
                   />
                   <Input
                     value={fromDate}
@@ -1500,14 +1498,12 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
               <div className="flex items-center gap-2">
                 <Label className="text-xs font-bold text-muted-foreground shrink-0 w-8">To</Label>
                 <div className="flex items-center gap-1.5 flex-1">
-                  <Input
-                    type="date"
-                    value={/^\d{4}-\d{2}-\d{2}/.test(toDate) ? toDate.slice(0, 10) : ""}
-                    onChange={(e) => {
-                      if (e.target.value) setToDate(e.target.value);
-                    }}
-                    className="h-8 w-36 text-xs font-medium shrink-0"
-                    title="Select To Date"
+                  <CalendarDatePicker
+                    value={toDate}
+                    onChange={(d) => setToDate(d)}
+                    placeholder="Calendar"
+                    minDate={parseSafeDate(fromDate)}
+                    className="w-32 shrink-0"
                   />
                   <Input
                     value={toDate}

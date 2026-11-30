@@ -38,6 +38,7 @@ import {
   VehicleModel,
   PricingConfigMap,
 } from "./VehiclePricingSettings";
+import CalendarDatePicker from "./CalendarDatePicker";
 
 interface CreateManualOrderModalProps {
   isOpen: boolean;
@@ -813,11 +814,13 @@ export default function CreateManualOrderModal({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                 <div className="space-y-1">
                   <Label className="text-xs">Select Date *</Label>
-                  <Input
-                    type="date"
+                  <CalendarDatePicker
                     value={scheduledDate}
-                    onChange={(e) => setScheduledDate(e.target.value)}
-                    className="h-8 text-xs font-medium"
+                    onChange={(d) => setScheduledDate(d)}
+                    placeholder="Pick date from calendar"
+                    disablePast={true}
+                    modalPopover={true}
+                    className="w-full"
                   />
                 </div>
                 <div className="space-y-1">
