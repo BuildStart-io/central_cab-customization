@@ -1314,14 +1314,14 @@ export function getStepPromptText(flow: string, step: string, lang: SupportedLan
         return "📍 *ඔබ පිටත්වන ස්ථානය (Pickup Location):*\n\nකරුණාකර ඔබගේ දිස්ත්‍රික්කය (District) සහ නගරය/ගම (City/Village) යන දෙකම සඳහන් කරන්න (උදා: *Urani, Batticaloa* හෝ *Batticaloa, Urani*):";
 
       case "CAB_PICKUP":
-        if (lang === "en") return "📍 *Pickup Location (Starting Point):*\n\nPlease specify both your District and Town/Village (e.g., *Urani, Batticaloa* or *Batticaloa, Urani*):";
-        if (lang === "ta") return "📍 *புறப்படும் இடம் (Pickup Location):*\n\nதயவுசெய்து உங்கள் மாவட்டம் (District) மற்றும் ஊர்/நகரப் பெயரை (City/Village) சேர்த்து அனுப்பவும் (எ.கா: *Urani, Batticaloa* அல்லது *Batticaloa, Urani*):";
-        return "📍 *ඔබ පිටත්වන ස්ථානය (Pickup Location):*\n\nකරුණාකර ඔබගේ දිස්ත්‍රික්කය (District) සහ නගරය/ගම (City/Village) යන දෙකම සඳහන් කරන්න (උදා: *Urani, Batticaloa* හෝ *Batticaloa, Urani*):";
+        if (lang === "en") return "📍 *Please enter your starting District and Town/Village* (e.g. Kalutara / Dodangoda)";
+        if (lang === "ta") return "📍 *நீங்கள் பயணம் தொடங்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - களுத்துறை / தொடன்கொட)";
+        return "📍 *ඔබ ගමන ආරම්භ කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කළුතර / දොඩන්ගොඩ)";
 
       case "CAB_DROPOFF":
-        if (lang === "en") return "🏁 *Drop-off Location (Destination):*\n\nPlease specify both your Destination District and Town/Village (e.g., *Kaluthavalai, Batticaloa* or *Batticaloa, Kaluthavalai*):";
-        if (lang === "ta") return "🏁 *செல்லும் இடம் (Drop-off Location):*\n\nதயவுசெய்து நீங்கள் செல்ல வேண்டிய மாவட்டம் (District) மற்றும் ஊர்/நகரப் பெயரை (City/Village) சேர்த்து அனுப்பவும் (எ.கா: *Kaluthavalai, Batticaloa* அல்லது *Batticaloa, Kaluthavalai*):";
-        return "🏁 *ගමනාන්තය (Drop-off Location):*\n\nකරුණාකර ඔබ යා යුතු දිස්ත්‍රික්කය (District) සහ නගරය/ගම (City/Village) යන දෙකම සඳහන් කරන්න (උදා: *Kaluthavalai, Batticaloa* හෝ *Batticaloa, Kaluthavalai*):";
+        if (lang === "en") return "📍 *Please enter your destination District and Town/Village* (e.g. Colombo / Maradana)";
+        if (lang === "ta") return "📍 *நீங்கள் பயணம் முடிக்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - கொழும்பு / மருதானை)";
+        return "📍 *ඔබ ගමන අවසන් කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කොලඹ / මරදාන)";
 
       case "CAB_TRIP_TYPE":
         if (lang === "en") return "Is this a One-Way ride or a Round Trip (Up & Down)?";
@@ -1356,14 +1356,14 @@ export function getStepPromptText(flow: string, step: string, lang: SupportedLan
         return "📅 *අවශ්‍ය දිනය සහ දින ගණන:*\n\nඔබට රයිඩර් / ඩ්‍රයිවර් අවශ්‍ය දිනය සහ දින කීයකටද යන්න සඳහන් කරන්න (උදා: හෙට සිට දින 2ක් / 1 Day):";
 
       case "DRIVER_PICKUP":
-        if (lang === "en") return "📍 *Pickup / Start Location (From):*\n\nPlease specify your departure location and district (e.g., *Urani, Batticaloa*):";
-        if (lang === "ta") return "📍 *புறப்படும் இடம் (From):*\n\nநீங்கள் புறப்படும் இடம் மற்றும் மாவட்டத்தைக் குறிப்பிடவும் (எ.கா: *Urani, Batticaloa*):";
-        return "📍 *ආරම්භක ස්ථානය (From):*\n\nඔබ ගමන ආරම්භ කරන ස්ථානය සහ දිස්ත්‍රික්කය සඳහන් කරන්න (උදා: *Urani, Batticaloa*):";
+        if (lang === "en") return "📍 *Please enter your starting District and Town/Village* (e.g. Kalutara / Dodangoda)";
+        if (lang === "ta") return "📍 *நீங்கள் பயணம் தொடங்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - களுத்துறை / தொடன்கொட)";
+        return "📍 *ඔබ ගමන ආරම්භ කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කළුතර / දොඩන්ගොඩ)";
 
       case "DRIVER_DROPOFF":
-        if (lang === "en") return "🏁 *Destination / Drop-off Location (To):*\n\nPlease specify your destination location (and any via stops if applicable, e.g., *Kandy to Jaffna* or *Kaluthavalai, Batticaloa*):";
-        if (lang === "ta") return "🏁 *செல்லும் இடம் (To):*\n\nநீங்கள் செல்லும் இடம் அல்லது வழியில் செல்ல வேண்டிய இடங்களைக் குறிப்பிடவும் (எ.கா: *Kandy to Jaffna* அல்லது *Kaluthavalai, Batticaloa*):";
-        return "🏁 *ගමනාන්තය (To):*\n\nඔබ ළඟාවන ස්ථානය (හෝ අතරමග නැවතුම් තිබේ නම් ඒවාද සමග) සඳහන් කරන්න (උදා: *Kandy to Jaffna* හෝ *Kaluthavalai, Batticaloa*):";
+        if (lang === "en") return "📍 *Please enter your destination District and Town/Village* (e.g. Colombo / Maradana)";
+        if (lang === "ta") return "📍 *நீங்கள் பயணம் முடிக்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - கொழும்பு / மருதானை)";
+        return "📍 *ඔබ ගමන අවසන් කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කොලඹ / මරදාන)";
 
       case "DRIVER_ROUTE":
         if (lang === "en") return "📍 *Route / From-To:*\n\nPlease specify District and Town for both From and To (e.g., *Urani, Batticaloa to Kaluthavalai, Batticaloa*):";

@@ -595,8 +595,8 @@ export async function handleCabFlowStep(
       data.pickup_coords = locCoords;
 
       const toPrompt = lang === "en"
-        ? "🏁 *Where are you planning to go?*\n(Please share your Drop-off Location / City or Google Maps Link)"
-        : "🏁 *ඔබ යන්න බලාපොරොත්තු වෙන්නේ කොහෙටද?*\n(කරුණාකර Drop-off Location / නගරය හෝ Google Maps Link එක එවන්න)";
+        ? "📍 *Please enter your destination District and Town/Village* (e.g. Colombo / Maradana)"
+        : "📍 *ඔබ ගමන අවසන් කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කොලඹ / මරදාන)";
 
       return {
         replyText: toPrompt,

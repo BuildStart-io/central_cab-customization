@@ -688,8 +688,8 @@ export async function processCustomerChatStep(
       data.service_type = "transport";
       data.booking_type = cat === "ride_now" ? "now" : "schedule";
       const pickupPrompt = lang === "en"
-        ? "📍 *Where are you starting your trip from?*\n(Please share your Pickup Location / City or Google Maps Link)"
-        : "📍 *ඔබ ගමන ආරම්භ කරන්නේ කොහෙන්ද?*\n(කරුණාකර ඔබගේ Pickup Location / නගරය හෝ Google Maps Link එක එවන්න)";
+        ? "📍 *Please enter your starting District and Town/Village* (e.g. Kalutara / Dodangoda)"
+        : "📍 *ඔබ ගමන ආරම්භ කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කළුතර / දොඩන්ගොඩ)";
       return {
         replyText: pickupPrompt,
         nextFlow: "CAB_FLOW",
