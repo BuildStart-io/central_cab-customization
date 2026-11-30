@@ -31,6 +31,7 @@ import {
   getReturnToMenuPoll,
   isSingleDestinationChoice,
   isMultiDestinationChoice,
+  getDriverVehicleTypePoll,
 } from "./i18n.ts";
 import { extractNaturalDate, extractNaturalTime } from "./flows/dateExtractor.ts";
 import {
@@ -1496,8 +1497,8 @@ export async function runAllAutomatedTests(
       defaultSystemSettings
     );
     record(
-      "14.4 Category Option 1 (Short Distance Trip) transitions to CAB_NAME",
-      categoryRideNowRes.nextFlow === "CAB_FLOW" && categoryRideNowRes.nextStep === "CAB_NAME",
+      "14.4 Category Option 1 (Short Distance Trip) transitions to CAB_PICKUP (Price-First Flow)",
+      categoryRideNowRes.nextFlow === "CAB_FLOW" && categoryRideNowRes.nextStep === "CAB_PICKUP",
       `nextFlow: ${categoryRideNowRes.nextFlow}, nextStep: ${categoryRideNowRes.nextStep}`
     );
 
@@ -1527,6 +1528,105 @@ export async function runAllAutomatedTests(
       dottedDateRes.nextFlow === "CAB_FLOW" && dottedDateRes.nextStep === "CAB_SCHEDULE_TIME" && dottedDateRes.sessionData?.schedule_date === "2026/11/26",
       `nextStep: ${dottedDateRes.nextStep}, schedule_date: ${dottedDateRes.sessionData?.schedule_date}`
     );
+
+    // ------------------------------------------------------------------------
+    // TEST 15: NEW 11-STEP PRICE-FIRST CAB FLOW & RIDER-ONLY (BIKE/3-WHEEL) POLL
+    // ------------------------------------------------------------------------
+    // 15.1 Rider Poll ONLY allows Motorbike & Three-wheeler (no Car/Van/Lorry)
+    const riderPoll = getDriverVehicleTypePoll("si");
+    const hasOnlyBikeAndThreeWheel =
+      riderPoll.options.length === 2 &&
+      riderPoll.options.some((o) => o.includes("Motorbike")) &&
+      riderPoll.options.some((o) => o.includes("Three-wheeler")) &&
+      !riderPoll.options.some((o) => o.includes("Car") || o.includes("Van") || o.includes("Lorry"));
+    record("15.1 Rider Poll has ONLY Motorbike & Three-wheeler", hasOnlyBikeAndThreeWheel, JSON.stringify(riderPoll.options));
+
+    // 15.2 Rider flow rejects Car Driver selection
+    const riderCarRejectRes = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "Car Driver", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "DRIVER_HIRE_FLOW", current_step: "DRIVER_VEHICLE_TYPE", session_data: { language: "si" } },
+      defaultPricing, defaultSystemSettings
+    );
+    record("15.2 Rider flow rejects Car Driver", riderCarRejectRes.nextStep === "DRIVER_VEHICLE_TYPE", riderCarRejectRes.replyText);
+
+    // 15.3 New 11-Step Flow: Pickup -> Dropoff -> TripType -> Price Display (All Vehicles + Extra KM)
+    const p1 = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "https://maps.google.com/?q=6.9271,79.8612", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_PICKUP", session_data: { language: "si", service_type: "transport" } },
+      defaultPricing, defaultSystemSettings
+    );
+    const p2 = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "https://maps.google.com/?q=7.2906,80.6337", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p1.nextStep, session_data: p1.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p3 = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "1. One Way", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p2.nextStep, session_data: p2.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const showsAllPricesAndExtraKm =
+      p3.nextStep === "CAB_VEHICLE" &&
+      p3.replyText.includes("Motorbike") &&
+      p3.replyText.includes("Car") &&
+      p3.replyText.includes("Extra per KM");
+    record("15.3 New Cab Flow shows all vehicle prices + Extra per KM before asking Name/Phone", showsAllPricesAndExtraKm, p3.replyText.slice(0, 180));
+
+    // 15.4 Selecting Vehicle -> CAB_PRICE_INTEREST ("No, just checking" exits cleanly without DB save)
+    const p4 = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "1. Motorbike", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p3.nextStep, session_data: p3.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p4No = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "2. නැහැ, දැනට මිල බැලුවා විතරයි.", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p4.nextStep, session_data: p4.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    record("15.4 Price Interest 'No' exits cleanly to IDLE without creating booking", p4.nextStep === "CAB_PRICE_INTEREST" && p4No.nextFlow === "IDLE", `p4=${p4.nextStep}, p4No=${p4No.nextFlow}`);
+
+    // 15.5 Price Interest 'Yes' -> Name -> Phone -> Date -> Time -> CAB_CONFIRM (Final Summary with Extra KM & Disclaimer)
+    const p5Yes = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "1. ✅ ඔව්, වෙන්කරවා ගනිමු.", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p4.nextStep, session_data: p4.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p6Name = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "Test Rider", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p5Yes.nextStep, session_data: p5Yes.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p7Phone = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "0779998881", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p6Name.nextStep, session_data: p6Name.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p8Date = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "2026/12/20", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p7Phone.nextStep, session_data: p7Phone.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const p9Time = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "10:00 AM", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p8Date.nextStep, session_data: p8Date.sessionData },
+      defaultPricing, defaultSystemSettings
+    );
+    const finalSummaryValid =
+      p9Time.nextStep === "CAB_CONFIRM" &&
+      p9Time.replyText.includes("Extra KM") &&
+      p9Time.replyText.includes("Test Rider");
+    record("15.5 Price Interest 'Yes' -> Name -> Phone -> Date -> Time -> CAB_CONFIRM summary", finalSummaryValid, `nextStep=${p9Time.nextStep}`);
 
     // Clean up test orders
     await supabase.schema("central_cab").from("orders").delete().in("order_code", ["HIR 991", "Hir 991", "HIRS 991", "Hirs 991", "RNT 991", "Rnt 991", "DEL 991", "Del 991", "DELR 991", "Delr 991", "DEL 992", "Del 992", "DELR 992", "Delr 992"]);

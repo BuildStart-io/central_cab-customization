@@ -81,6 +81,8 @@ export default function CreateManualOrderModal({
 
   // Booking & Schedule
   const [bookingType, setBookingType] = useState<"now" | "schedule">("now");
+  const [scheduledDate, setScheduledDate] = useState("");
+  const [scheduledClockTime, setScheduledClockTime] = useState("");
   const [scheduledTime, setScheduledTime] = useState("");
   const [tripType, setTripType] = useState<"one_way" | "round_trip">("one_way");
 
@@ -92,6 +94,7 @@ export default function CreateManualOrderModal({
   // Fare Details (Auto-calculated with manual override option)
   const [totalFare, setTotalFare] = useState<number>(0);
   const [isFareOverridden, setIsFareOverridden] = useState(false);
+  const [extraKmOverride, setExtraKmOverride] = useState<number | null>(null);
 
   // Extra Attributes
   const [isAc, setIsAc] = useState(true);
@@ -340,10 +343,18 @@ export default function CreateManualOrderModal({
       const vehicleTypeDisplay = `${currentCategoryConfig.label} (${variationName})`;
 
       // Schedule string
+      const combinedCalStr = [scheduledDate.trim(), scheduledClockTime.trim()].filter(Boolean).join(" at ");
       const schedTime =
-        bookingType === "schedule" && scheduledTime.trim()
-          ? scheduledTime.trim()
+        bookingType === "schedule"
+          ? (combinedCalStr || scheduledTime.trim() || "Scheduled")
           : "Immediate (Now)";
+
+      const computedExtraKm =
+        extraKmOverride !== null
+          ? extraKmOverride
+          : Number(distanceKm) > 0 && Number(totalFare) > 0
+          ? Math.round(Number(totalFare) / Number(distanceKm))
+          : Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 120;
 
       // Custom fields payload
       const customFields = {
@@ -352,6 +363,7 @@ export default function CreateManualOrderModal({
         created_at_utc: new Date().toISOString(),
         vehicle_model_id: selectedModelId,
         vehicle_variation_name: variationName,
+        extra_km_rate: computedExtraKm,
         is_ac: isAc,
         is_non_ac: isNonAc,
         is_single_day: isSingleDay,
@@ -401,6 +413,40 @@ export default function CreateManualOrderModal({
         .single();
 
       if (error) throw error;
+
+      // Send Admin Copy to configured Admin WhatsApp Numbers
+      try {
+        const { data: sysSetting } = await supabase
+          .schema("central_cab")
+          .from("settings")
+          .select("value")
+          .eq("key", "cab_system_settings")
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const val = sysSetting?.value || {};
+        const adminNumbers = new Set<string>();
+        if (val.admin_phone) adminNumbers.add(String(val.admin_phone).trim());
+        if (Array.isArray(val.admin_whatsapp_numbers)) {
+          val.admin_whatsapp_numbers.forEach((n: any) => {
+            if (n && String(n).trim()) adminNumbers.add(String(n).trim());
+          });
+        }
+
+        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${customerName.trim()} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n📍 *From:* ${pickupAddress.trim()}\n🏁 *To:* ${dropoffAddress.trim() || pickupAddress.trim()}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${distanceKm} KM\n💰 *Total Fare:* LKR ${Number(totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━`;
+        for (const adminNum of adminNumbers) {
+          if (adminNum) {
+            supabase.functions
+              .invoke("send-whatsapp-central_cab", {
+                body: { to: adminNum, message: adminMsg },
+              })
+              .catch((e) => console.warn("Admin copy manual booking warning:", e));
+          }
+        }
+      } catch (adminErr) {
+        console.warn("Failed to notify admin of manual booking:", adminErr);
+      }
 
       toast({
         title: "🎉 Order Created Successfully!",
@@ -659,18 +705,49 @@ export default function CreateManualOrderModal({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <Label className="text-xs font-semibold shrink-0">Adjust Fare (LKR):</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  value={totalFare || ""}
-                  onChange={(e) => {
-                    setTotalFare(Number(e.target.value) || 0);
-                    setIsFareOverridden(true);
-                  }}
-                  className="w-28 h-8 font-black text-xs text-right bg-white dark:bg-slate-900 border"
-                />
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  <Label className="text-xs font-semibold shrink-0 text-amber-800 dark:text-amber-300">Extra/KM (Rs):</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={
+                      extraKmOverride !== null
+                        ? extraKmOverride
+                        : Number(distanceKm) > 0 && Number(totalFare) > 0
+                        ? Math.round(Number(totalFare) / Number(distanceKm))
+                        : Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 120
+                    }
+                    onChange={(e) => setExtraKmOverride(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-20 h-8 font-bold text-xs text-right bg-white dark:bg-slate-900 border"
+                    title="Auto-calculated (Fare / Distance). Edit to override."
+                  />
+                  {extraKmOverride !== null && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setExtraKmOverride(null)}
+                      className="h-7 px-1.5 text-[10px]"
+                    >
+                      Auto
+                    </Button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs font-semibold shrink-0">Adjust Fare (LKR):</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={totalFare || ""}
+                    onChange={(e) => {
+                      setTotalFare(Number(e.target.value) || 0);
+                      setIsFareOverridden(true);
+                    }}
+                    className="w-28 h-8 font-black text-xs text-right bg-white dark:bg-slate-900 border"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -733,14 +810,34 @@ export default function CreateManualOrderModal({
             </div>
 
             {bookingType === "schedule" && (
-              <div className="space-y-1 pt-1">
-                <Label className="text-xs">Scheduled Date & Time *</Label>
-                <Input
-                  value={scheduledTime}
-                  onChange={(e) => setScheduledTime(e.target.value)}
-                  placeholder="e.g. Tomorrow 09:00 AM or 2026/12/15 at 8:00 PM"
-                  className="h-8 text-xs font-medium"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <div className="space-y-1">
+                  <Label className="text-xs">Select Date *</Label>
+                  <Input
+                    type="date"
+                    value={scheduledDate}
+                    onChange={(e) => setScheduledDate(e.target.value)}
+                    className="h-8 text-xs font-medium"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Select Time</Label>
+                  <Input
+                    type="time"
+                    value={scheduledClockTime}
+                    onChange={(e) => setScheduledClockTime(e.target.value)}
+                    className="h-8 text-xs font-medium"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Or Custom Note</Label>
+                  <Input
+                    value={scheduledTime}
+                    onChange={(e) => setScheduledTime(e.target.value)}
+                    placeholder="e.g. Tomorrow 09:00 AM"
+                    className="h-8 text-xs font-medium"
+                  />
+                </div>
               </div>
             )}
 

@@ -35,6 +35,7 @@ import {
   getMultiDestinationNotice,
   getReturnToMenuPoll,
   getVehiclePoll,
+  getAllVehiclesPoll,
   getVehicleModelPoll,
   getTripTypePoll,
   getDropoffHelpPoll,
@@ -43,6 +44,7 @@ import {
   getLocationRejectMessage,
   formatLocationLinkForCustomer,
   getBookingConfirmPoll,
+  getPriceInterestPoll,
   getBookingConfirmManualPrompt,
   getPostBookingPoll,
   getStepPromptText,
@@ -160,11 +162,23 @@ export async function handleCabFlowStep(
       const timeParsed = remainingText ? extractNaturalTime(remainingText) : { raw: "", formatted: "", isRecognized: false };
 
       if (dateParsed.isRecognized && timeParsed.isRecognized) {
-        data.booking_type = "schedule";
         data.schedule_date = dateParsed.formatted;
         data.schedule_time_only = timeParsed.formatted;
         data.scheduled_time = `${dateParsed.formatted} at ${timeParsed.formatted}`;
         data.raw_scheduled_time = trimmed;
+
+        if (data.pickup_text && data.dropoff_text && data.total_fare) {
+          const summary = getBookingSummaryCard(data, lang, false);
+          return {
+            replyText: summary,
+            poll: getBookingConfirmPoll(lang),
+            sendTextWithPoll: true,
+            nextFlow: "CAB_FLOW",
+            nextStep: "CAB_CONFIRM",
+            sessionData: data,
+          };
+        }
+
         const confirmPrefix = lang === "en"
           ? `✅ Your ride is scheduled for *${data.scheduled_time}*.\n\n`
           : `✅ ඔබගේ Ride එක *${data.scheduled_time}* වේලාවට Schedule කරන ලදී.\n\n`;
@@ -177,16 +191,15 @@ export async function handleCabFlowStep(
         };
       }
 
-      data.booking_type = "schedule";
-      data.schedule_date = dateParsed.formatted;
+      data.schedule_date = dateParsed.isRecognized ? dateParsed.formatted : trimmed;
       data.raw_schedule_date = trimmed;
 
-      const datePrefix = lang === "en"
-        ? `✅ Date: *${dateParsed.formatted}*\n\n`
-        : `✅ දිනය: *${dateParsed.formatted}*\n\n`;
+      const timePrompt = lang === "en"
+        ? `✅ Date: *${data.schedule_date}*\n\n⏰ *What time do you need the vehicle?* (e.g. 9:00 AM, Now):`
+        : `✅ දිනය: *${data.schedule_date}*\n\n⏰ *වාහනය අවශ්‍ය කීයටද?* (උදා: උදේ 9:00, 10:30 AM, දැන් / Now):`;
 
       return {
-        replyText: datePrefix + getStepPromptText("CAB_FLOW", "CAB_SCHEDULE_TIME", lang),
+        replyText: timePrompt,
         nextFlow: "CAB_FLOW",
         nextStep: "CAB_SCHEDULE_TIME",
         sessionData: data,
@@ -199,12 +212,24 @@ export async function handleCabFlowStep(
       }
       const timeParsed = extractNaturalTime(trimmed);
       const datePart = data.schedule_date || "Scheduled Ride";
-      data.booking_type = "schedule";
       data.schedule_time_only = timeParsed.formatted;
       data.scheduled_time = timeParsed.isRecognized
         ? `${datePart} at ${timeParsed.formatted}`
         : `${datePart} at ${trimmed}`;
       data.raw_scheduled_time = trimmed;
+
+      // In New Price-First 11-Step Flow, Pickup/Dropoff/Fare are already calculated -> go straight to Final Confirmation!
+      if (data.pickup_text && data.dropoff_text && data.total_fare) {
+        const summary = getBookingSummaryCard(data, lang, false);
+        return {
+          replyText: summary,
+          poll: getBookingConfirmPoll(lang),
+          sendTextWithPoll: true,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_CONFIRM",
+          sessionData: data,
+        };
+      }
 
       const confirmPrefix = lang === "en"
         ? `✅ Your ride is scheduled for *${data.scheduled_time}*.\n\n`
@@ -223,8 +248,11 @@ export async function handleCabFlowStep(
         return await invalidFallback(getStepPromptText("CAB_FLOW", "CAB_NAME", lang));
       }
       data.customer_name = trimmed;
+      const phonePrompt = lang === "en"
+        ? "Please enter a contact phone number where we can reach you for the trip:"
+        : "ගමන සම්බන්ධයෙන් ඔබව ඇමතීමට හැකි දුරකතන අංකය සඳහන් කරන්න:";
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_PHONE", lang),
+        replyText: phonePrompt,
         nextFlow: "CAB_FLOW",
         nextStep: "CAB_PHONE",
         sessionData: data,
@@ -246,6 +274,20 @@ export async function handleCabFlowStep(
       }
       data.customer_phone = digits;
       data.customer_whatsapp = phoneNumber;
+
+      // In New Price-First Flow, ask Date next!
+      if (data.pickup_text && data.dropoff_text && data.total_fare) {
+        const datePrompt = lang === "en"
+          ? "📅 *When do you need the vehicle?* (e.g. Today, Tomorrow, 2026/12/25):"
+          : "📅 *ඔබට වාහනය අවශ්‍ය කවදාද?* (උදා: අද, හෙට, 2026/12/25):";
+        return {
+          replyText: datePrompt,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_SCHEDULE_DATE",
+          sessionData: data,
+        };
+      }
+
       const bookingType = data.booking_type || "now";
       return {
         replyText: getStepPromptText("CAB_FLOW", "CAB_VEHICLE", lang),
@@ -257,62 +299,57 @@ export async function handleCabFlowStep(
     }
 
     case "CAB_VEHICLE": {
-      const bookingType = data.booking_type || "now";
-      const isRideNow = bookingType === "now";
-      const vehicleKey = normalizeVehicleKey(trimmed, bookingType, pricingSettings);
+      // Match vehicle from all active categories in pricingSettings
+      let vehicleKey = "";
+      const activeKeys = Object.keys(pricingSettings || {}).filter(
+        (k) => !k.startsWith("_") && !pricingSettings[k]?.is_delivery
+      );
+      const digitMatch = trimmed.match(/^(\d+)(?:\.|\)|\s|$)/);
+      if (digitMatch && activeKeys.length > 0) {
+        const idx = parseInt(digitMatch[1], 10) - 1;
+        if (idx >= 0 && idx < activeKeys.length) {
+          vehicleKey = activeKeys[idx];
+        }
+      }
+      if (!vehicleKey) {
+        vehicleKey = normalizeVehicleKey(trimmed, "schedule", pricingSettings) || normalizeVehicleKey(trimmed, "now", pricingSettings);
+      }
 
       if (!vehicleKey) {
         return await invalidFallback(
-          getStepPromptText("CAB_FLOW", "CAB_VEHICLE", lang),
-          getVehiclePoll(lang, false, bookingType, pricingSettings)
-        );
-      }
-
-      const isRideNowVehicle = vehicleKey === "motorbike" || vehicleKey === "three_wheeler" || Boolean(pricingSettings[vehicleKey]?.is_ride_now);
-
-      // 1. Short Trip (Ride Now): If customer chooses Car, Van, etc., auto-upgrade to Schedule Long Trip
-      if (isRideNow && !isRideNowVehicle) {
-        console.log(`[CAB_VEHICLE] Auto-upgrading short trip to schedule ride for vehicleKey=${vehicleKey}`);
-        data.booking_type = "schedule";
-        data.scheduled_time = data.scheduled_time || "Immediate / Now (වහාම)";
-      }
-
-      // 2. Long Trip (Schedule Ride): Only allow schedule vehicles (Car, Van, Lorry, Bus, SUV, etc.)
-      if (!isRideNow && isRideNowVehicle) {
-        const scheduleErr = lang === "en"
-          ? "⚠️ For Long Distance Trip, please select Car, Van, Lorry, Bus or available vehicles.\n\nPlease choose your vehicle:"
-          : "⚠️ දුර ගමනක් සඳහා Car, Van, Lorry හෝ Bus වැනි වාහනයක් තෝරාගත හැක.\n\nකරුණාකර වාහනය තෝරන්න:";
-        return await invalidFallback(
-          scheduleErr,
-          getVehiclePoll(lang, false, bookingType, pricingSettings)
+          lang === "en" ? "Please select your preferred vehicle:" : "කරුණාකර ඔබට පහසු වාහනය තෝරාගන්න:",
+          getAllVehiclesPoll(lang, pricingSettings)
         );
       }
 
       data.vehicle_key = vehicleKey;
+      data.booking_type = (vehicleKey === "motorbike" || vehicleKey === "three_wheeler") ? "now" : "schedule";
 
-      // Check if this category has specific models configured for Schedule Ride
-      if (!isRideNow) {
-        const availableModels: VehicleModel[] = pricingSettings[vehicleKey]?.models || [];
-        if (availableModels.length > 0) {
-          // If user specifically typed a model name directly (e.g. "sedan", "suv", "hatchback")
-          const directModelMatch = availableModels.find((m) =>
-            lower.includes(m.name.toLowerCase()) || m.name.toLowerCase().includes(lower)
-          );
-          if (directModelMatch && !lower.includes("car") && !/^\s*\d+\s*$/.test(trimmed)) {
-            data.vehicle_model = directModelMatch;
-            data.vehicle_name = `${getVehicleDisplayName(vehicleKey, pricingSettings)} (${directModelMatch.name}${directModelMatch.description ? ` - ${directModelMatch.description}` : ""})`;
-            return {
-              replyText: getStepPromptText("CAB_FLOW", "CAB_PICKUP", lang),
-              nextFlow: "CAB_FLOW",
-              nextStep: "CAB_PICKUP",
-              sessionData: data,
-            };
-          }
+      const distKm = data.distance_km || 10;
+      const distText = data.distance_text || "10.0 km";
+      const tripType = data.trip_type || "one_way";
+
+      // Check if this category has specific models configured
+      const availableModels: VehicleModel[] = pricingSettings[vehicleKey]?.models || [];
+      if (availableModels.length > 0) {
+        const directModelMatch = availableModels.find((m) =>
+          lower.includes(m.name.toLowerCase()) || m.name.toLowerCase().includes(lower)
+        );
+        if (directModelMatch && !lower.includes("car") && !/^\s*\d+\s*$/.test(trimmed)) {
+          data.vehicle_model = directModelMatch;
+          data.vehicle_name = `${getVehicleDisplayName(vehicleKey, pricingSettings)} (${directModelMatch.name}${directModelMatch.description ? ` - ${directModelMatch.description}` : ""})`;
+        } else {
+          // Calculate price for each model to show in prompt
+          const modelPriceLines = availableModels.map((m, idx) => {
+            const mf = calculateFare(distKm, distText, vehicleKey, tripType, pricingSettings, m);
+            const mExtra = distKm > 0 ? Math.round(mf.totalFare / distKm) : mf.perKmRate;
+            return `${idx + 1}. *${m.name}* – Rs. ${mf.totalFare.toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
+          }).join("\n");
 
           const modelPoll = getVehicleModelPoll(vehicleKey, availableModels, lang, pricingSettings);
           const promptText = lang === "en"
-            ? `Please choose your preferred *${getVehicleDisplayName(vehicleKey, pricingSettings)}* model:`
-            : `කරුණාකර ඔබ කැමති *${getVehicleDisplayName(vehicleKey, pricingSettings)}* මාදිලිය තෝරන්න:`;
+            ? `🚘 *${getVehicleDisplayName(vehicleKey, pricingSettings)} Models & Prices:*\n${modelPriceLines}\n\nPlease choose your preferred model:`
+            : `🚘 *${getVehicleDisplayName(vehicleKey, pricingSettings)} මාදිලි සහ මිල ගණන්:*\n${modelPriceLines}\n\nකරුණාකර ඔබ කැමති මාදිලිය තෝරන්න:`;
 
           return {
             replyText: promptText,
@@ -323,13 +360,39 @@ export async function handleCabFlowStep(
             sessionData: data,
           };
         }
+      } else {
+        data.vehicle_name = getVehicleDisplayName(vehicleKey, pricingSettings);
       }
 
-      data.vehicle_name = getVehicleDisplayName(vehicleKey, pricingSettings);
+      // Calculate Fare for selected vehicle & ask 06. Customer Confirmation (Price Interest)
+      const fareResult: FareCalculationResult = calculateFare(
+        distKm,
+        distText,
+        vehicleKey,
+        tripType,
+        pricingSettings,
+        data.vehicle_model
+      );
+      data.distance_km = fareResult.distanceKm;
+      data.distance_text = fareResult.distanceText;
+      data.base_price = fareResult.basePrice;
+      data.per_km_rate = fareResult.perKmRate;
+      data.coverage_km = fareResult.coverageKm;
+      data.gross_fare = fareResult.grossFare;
+      data.discount_amount = fareResult.discountAmount;
+      data.total_fare = fareResult.totalFare;
+
+      const extraKmRate = distKm > 0 ? Math.round(fareResult.totalFare / distKm) : fareResult.perKmRate;
+      const interestPrompt = lang === "en"
+        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
+        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
+
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_PICKUP", lang),
+        replyText: interestPrompt,
+        poll: getPriceInterestPoll(lang),
+        sendTextWithPoll: true,
         nextFlow: "CAB_FLOW",
-        nextStep: "CAB_PICKUP",
+        nextStep: "CAB_PRICE_INTEREST",
         sessionData: data,
       };
     }
@@ -370,12 +433,88 @@ export async function handleCabFlowStep(
       data.vehicle_model = matchedModel;
       data.vehicle_name = `${getVehicleDisplayName(vehicleKey, pricingSettings)} (${matchedModel.name}${matchedModel.description ? ` - ${matchedModel.description}` : ""})`;
 
+      const distKm = data.distance_km || 10;
+      const distText = data.distance_text || "10.0 km";
+      const tripType = data.trip_type || "one_way";
+
+      const fareResult: FareCalculationResult = calculateFare(
+        distKm,
+        distText,
+        vehicleKey,
+        tripType,
+        pricingSettings,
+        matchedModel
+      );
+      data.distance_km = fareResult.distanceKm;
+      data.distance_text = fareResult.distanceText;
+      data.base_price = fareResult.basePrice;
+      data.per_km_rate = fareResult.perKmRate;
+      data.coverage_km = fareResult.coverageKm;
+      data.gross_fare = fareResult.grossFare;
+      data.discount_amount = fareResult.discountAmount;
+      data.total_fare = fareResult.totalFare;
+
+      const extraKmRate = distKm > 0 ? Math.round(fareResult.totalFare / distKm) : fareResult.perKmRate;
+      const interestPrompt = lang === "en"
+        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
+        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
+
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_PICKUP", lang),
+        replyText: interestPrompt,
+        poll: getPriceInterestPoll(lang),
+        sendTextWithPoll: true,
         nextFlow: "CAB_FLOW",
-        nextStep: "CAB_PICKUP",
+        nextStep: "CAB_PRICE_INTEREST",
         sessionData: data,
       };
+    }
+
+    case "CAB_PRICE_INTEREST": {
+      const isNo =
+        isNegativeInput(trimmed) ||
+        trimmed === "2" ||
+        lower.startsWith("2.") ||
+        lower.includes("නැහැ") ||
+        lower.includes("මිල බැලුව") ||
+        lower.includes("just checking");
+
+      if (isNo) {
+        const thankMsg = lang === "en"
+          ? "🙏 Thank you! Feel free to check prices or book with Ceylon Central Cabs anytime. Have a great day! 🚕"
+          : "🙏 ස්තූතියි! නැවත ඕනෑම වේලාවක මිල ගණන් බලාගැනීමට හෝ වාහනයක් වෙන්කරවා ගැනීමට අපව සම්බන්ධ කරගන්න. සුභ දවසක්! 🚕";
+        return {
+          replyText: thankMsg,
+          sendTextWithPoll: false,
+          nextFlow: "IDLE",
+          nextStep: "CATEGORY_CHOICE",
+          sessionData: { language: lang },
+        };
+      }
+
+      const isYes =
+        isAffirmativeInput(trimmed) ||
+        trimmed === "1" ||
+        lower.startsWith("1.") ||
+        lower.includes("ඔව්") ||
+        lower.includes("වෙන්කරවා") ||
+        lower.includes("book");
+
+      if (isYes) {
+        const namePrompt = lang === "en"
+          ? "Great! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:"
+          : "හරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:";
+        return {
+          replyText: namePrompt,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_NAME",
+          sessionData: data,
+        };
+      }
+
+      return await invalidFallback(
+        lang === "en" ? "Would you like to book a vehicle at these prices?" : "මේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?",
+        getPriceInterestPoll(lang)
+      );
     }
 
     case "CAB_DISTRICT_VILLAGE": {
@@ -440,8 +579,12 @@ export async function handleCabFlowStep(
       data.pickup_text = locText;
       data.pickup_coords = locCoords;
 
+      const toPrompt = lang === "en"
+        ? "🏁 *Where are you planning to go?*\n(Please share your Drop-off Location / City or Google Maps Link)"
+        : "🏁 *ඔබ යන්න බලාපොරොත්තු වෙන්නේ කොහෙටද?*\n(කරුණාකර Drop-off Location / නගරය හෝ Google Maps Link එක එවන්න)";
+
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_DROPOFF", lang),
+        replyText: toPrompt,
         nextFlow: "CAB_FLOW",
         nextStep: "CAB_DROPOFF",
         sessionData: data,
@@ -464,8 +607,12 @@ export async function handleCabFlowStep(
       data.dropoff_text = locText;
       data.dropoff_coords = locCoords;
 
+      const tripTypePrompt = lang === "en"
+        ? "🔄 *Are you going One Way only, or returning too (Up & Down)?*"
+        : "🔄 *ඔබ යන්නේ එක් පැත්තකට විතරද? නැත්නම් නැවත එන්නත් බලාපොරොත්තු වෙනවද?*";
+
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_TRIP_TYPE", lang),
+        replyText: tripTypePrompt,
         poll: getTripTypePoll(lang),
         sendTextWithPoll: true,
         nextFlow: "CAB_FLOW",
@@ -548,33 +695,52 @@ export async function handleCabFlowStep(
         distanceText = "10 KM (Approx)";
       }
 
-      // Calculate Fare
-      const fareResult: FareCalculationResult = calculateFare(
-        distanceKm,
-        distanceText,
-        data.vehicle_key || "car",
-        tripType,
-        pricingSettings,
-        data.vehicle_model
+      data.distance_km = distanceKm;
+      data.distance_text = distanceText;
+
+      // 05. Price Display: Calculate estimated fare for all active vehicles
+      const activeKeys = Object.keys(pricingSettings || {}).filter(
+        (k) => !k.startsWith("_") && !pricingSettings[k]?.is_delivery
       );
+      const displayKeys = activeKeys.length > 0 ? activeKeys : ["motorbike", "three_wheeler", "car", "van"];
 
-      data.distance_km = fareResult.distanceKm;
-      data.distance_text = fareResult.distanceText;
-      data.base_price = fareResult.basePrice;
-      data.per_km_rate = fareResult.perKmRate;
-      data.coverage_km = fareResult.coverageKm;
-      data.gross_fare = fareResult.grossFare;
-      data.discount_amount = fareResult.discountAmount;
-      data.total_fare = fareResult.totalFare;
+      const priceLines = displayKeys.map((k, idx) => {
+        const vConfig = pricingSettings[k];
+        const label = vConfig?.label || (
+          k === "motorbike" ? "Motorbike" :
+            k === "three_wheeler" ? "Three-Wheel" :
+              k === "car" ? "Car" :
+                k === "van" ? "Van" :
+                  k === "lorry" ? "Lorry" :
+                    k === "bus" ? "Bus" : k
+        );
+        const icon = vConfig?.icon || (
+          k === "motorbike" ? "🏍️" :
+            k === "three_wheeler" ? "🛺" :
+              k === "car" ? "🚗" :
+                k === "van" ? "🚐" :
+                  k === "lorry" ? "🚚" :
+                    k === "bus" ? "🚌" : "🚙"
+        );
+        const f = calculateFare(distanceKm, distanceText, k, tripType, pricingSettings);
+        const extraKm = distanceKm > 0 ? Math.round(f.totalFare / distanceKm) : f.perKmRate;
+        return `${idx + 1}. ${icon} *${label}* – Rs. ${f.totalFare.toLocaleString("en-US")} _(Extra per KM - Rs. ${extraKm})_`;
+      }).join("\n");
 
-      const summary = getBookingSummaryCard(data, lang, false);
+      const tripLabel = tripType === "round_trip"
+        ? (lang === "en" ? "Up & Down (Round Trip)" : "යාමට සහ ඒමට (Up & Down)")
+        : (lang === "en" ? "One Way" : "යාමට පමණක් (One Way)");
+
+      const priceDisplayMsg = lang === "en"
+        ? `😊 *Here are the estimated prices for your trip.*\n🛣️ *Distance:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nPlease select your preferred vehicle:`
+        : `😊 *මෙන්න ඔබේ ගමනට ඇස්තමේන්තුගත මිල ගණන්.*\n🛣️ *දුර:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nඔබට පහසු වාහනය තෝරාගන්න:`;
 
       return {
-        replyText: summary,
-        poll: getBookingConfirmPoll(lang),
+        replyText: priceDisplayMsg,
+        poll: getAllVehiclesPoll(lang, pricingSettings),
         sendTextWithPoll: true,
         nextFlow: "CAB_FLOW",
-        nextStep: "CAB_CONFIRM",
+        nextStep: "CAB_VEHICLE",
         sessionData: data,
       };
     }

@@ -183,34 +183,25 @@ export async function handleDriverHireFlowStep(
   const lower = (trimmed || "").toLowerCase().trim();
 
   switch (step) {
-    // 1. Vehicle / Driver Type Selection
+    // 1. Vehicle / Rider Type Selection (ONLY Motorbike & Three-wheeler)
     case "DRIVER_VEHICLE_TYPE": {
-      let driverType = "Car Driver (කාර් ඩ්‍රයිවර්)";
-      let vehicleName = "Car Driver";
-      let vehicleKey = "car";
-      if (lower === "2" || lower.startsWith("2.") || lower.includes("van") || lower.includes("වෑන්")) {
-        driverType = "Van Driver (වෑන් ඩ්‍රයිවර්)";
-        vehicleName = "Van Driver";
-        vehicleKey = "van";
-      } else if (lower === "3" || lower.startsWith("3.") || lower.includes("three") || lower.includes("tuk") || lower.includes("ත්‍රී")) {
+      let driverType = "";
+      let vehicleName = "";
+      let vehicleKey = "";
+
+      if (lower === "1" || lower.startsWith("1.") || lower.includes("bike") || lower.includes("motor") || lower.includes("බයික්") || lower.includes("මෝටර්")) {
+        driverType = "Motorbike Rider (මෝටර් බයික් රයිඩර්)";
+        vehicleName = "Motorbike Rider";
+        vehicleKey = "motorbike";
+      } else if (lower === "2" || lower.startsWith("2.") || lower.includes("three") || lower.includes("tuk") || lower.includes("ත්‍රී")) {
         driverType = "Three-wheeler Rider (ත්‍රීවීල් රයිඩර්)";
         vehicleName = "Three-wheeler Rider";
         vehicleKey = "three_wheeler";
-      } else if (lower === "4" || lower.startsWith("4.") || lower.includes("bike") || lower.includes("rider") || lower.includes("බයික්") || lower.includes("රයිඩර්")) {
-        driverType = "Bike Rider (බයික් රයිඩර්)";
-        vehicleName = "Bike Rider";
-        vehicleKey = "motorbike";
-      } else if (lower === "5" || lower.startsWith("5.") || lower.includes("lorry") || lower.includes("truck") || lower.includes("ලොරි")) {
-        driverType = "Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)";
-        vehicleName = "Lorry / Heavy Driver";
-        vehicleKey = "lorry";
-      } else if (lower === "1" || lower.startsWith("1.") || lower.includes("car") || lower.includes("කාර්")) {
-        driverType = "Car Driver (කාර් ඩ්‍රයිවර්)";
-        vehicleName = "Car Driver";
-        vehicleKey = "car";
-      } else if (trimmed.length >= 2) {
-        driverType = trimmed;
-        vehicleName = trimmed;
+      } else {
+        const errMsg = lang === "en"
+          ? "⚠️ Rider booking is only available for Motorbike and Three-wheeler. Please select one:"
+          : "⚠️ රයිඩර් කෙනෙක් බුක් කිරීම සඳහා Motorbike හෝ Three-wheeler පමණක් තෝරාගත හැක. කරුණාකර තෝරන්න:";
+        return await invalidFallback(errMsg, getDriverVehicleTypePoll(lang));
       }
 
       data.driver_vehicle_type = driverType;

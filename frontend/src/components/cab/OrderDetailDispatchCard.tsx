@@ -496,6 +496,9 @@ export default function OrderDetailDispatchCard({
   const [fromDate, setFromDate] = useState(initialFromDate);
   const [toDate, setToDate] = useState(initialToDate);
   const [distanceKm, setDistanceKm] = useState<number>(order.distance_km || 0);
+  const [extraKmRateOverride, setExtraKmRateOverride] = useState<number | null>(
+    order.custom_fields?.extra_km_rate ? Number(order.custom_fields.extra_km_rate) : null
+  );
 
   // Checkbox Attributes State
   const [isAc, setIsAc] = useState(false);
@@ -623,6 +626,22 @@ export default function OrderDetailDispatchCard({
   const [categoryVariations, setCategoryVariations] = useState<Record<string, VehicleVariation[]>>({});
   const [selectedVarIds, setSelectedVarIds] = useState<Record<string, string>>({});
   const [categoryPrices, setCategoryPrices] = useState<Record<string, number>>({});
+
+  const activeFareForExtra =
+    categoryPrices[activeVehicleCategory] ||
+    categoryVariations[activeVehicleCategory]?.find((v) => v.id === selectedVarIds[activeVehicleCategory])?.price ||
+    order.total_fare ||
+    0;
+
+  const calculatedExtraKmRate = useMemo(() => {
+    const d = Number(distanceKm) || 0;
+    const f = Number(activeFareForExtra) || 0;
+    if (d > 0 && f > 0) return Math.round(f / d);
+    return Number(order.per_km_rate) || 120;
+  }, [distanceKm, activeFareForExtra, order.per_km_rate]);
+
+  const effectiveExtraKmRate =
+    extraKmRateOverride !== null ? extraKmRateOverride : calculatedExtraKmRate;
 
   // Recalculate variations for distance, pricing, or trip condition changes
   const updateVariationsForDistance = (km: number) => {
@@ -866,6 +885,13 @@ export default function OrderDetailDispatchCard({
     else if (vLower.includes("lorry") || vLower.includes("truck") || vLower.includes("dimo")) vIcon = "🚚";
     else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
 
+    const extraKmVal =
+      extraKmRateOverride !== null
+        ? extraKmRateOverride
+        : Number(distanceKm) > 0 && Number(fare) > 0
+        ? Math.round(Number(fare) / Number(distanceKm))
+        : effectiveExtraKmRate;
+
     return `🚖 *CENTRAL CAB - HIRE ASSIGNMENT*
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
@@ -875,6 +901,7 @@ export default function OrderDetailDispatchCard({
 🛣️ *Distance:* ${distanceKm} KM
 ${vIcon} *Vehicle Required:* ${vehicleCategory} (${variationName})
 💰 *Fare:* Rs ${Number(fare || 0).toLocaleString("en-US")}
+➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
 📋 *Trip Conditions:* ${tripAttributesLabel}
 👤 *Customer:* ${order.customer_name}
 📞 *Contact Hotline:* 0775996191
@@ -910,6 +937,14 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
           distance_km: Number(distanceKm) || 0,
           scheduled_time: combinedScheduledTime,
           total_fare: activeFare,
+          custom_fields: {
+            ...(order.custom_fields || {}),
+            extra_km_rate: effectiveExtraKmRate,
+            is_ac: isAc,
+            is_non_ac: isNonAc,
+            is_highroof: isHighroof,
+            is_flatroof: isFlatroof,
+          },
           updated_at: new Date().toISOString(),
         })
         .eq("id", order.id);
@@ -919,7 +954,7 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
       // Automatically notify customer of updated route & booking details
       const cleanCustomerPhone = (order.whatsapp_phone || order.customer_phone || "").trim();
       if (cleanCustomerPhone) {
-        const updateMessage = `📝 *Central Cab - Booking Details Updated*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n📍 *Pickup Location:*\n${fromLoc}\n🏁 *Drop-off Location:*\n${toLoc}\n📅 *Date / Time:* ${combinedScheduledTime || "Immediate (Now)"}\n🛣️ *Distance:* ${distanceKm} KM\n${order.custom_fields?.assigned_driver_name ? `👨‍✈️ *Assigned Driver:* ${order.custom_fields.assigned_driver_name} (${order.custom_fields.assigned_driver_phone || ""})\n` : ""}💰 *Estimated Fare:* LKR ${Number(activeFare).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}\n━━━━━━━━━━━━━━━━━━━━\nYour booking details have been updated by Central Cab dispatch team.\nHave a safe journey!`;
+        const updateMessage = `📝 *Central Cab - Booking Details Updated*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n📍 *Pickup Location:*\n${fromLoc}\n🏁 *Drop-off Location:*\n${toLoc}\n📅 *Date / Time:* ${combinedScheduledTime || "Immediate (Now)"}\n🛣️ *Distance:* ${distanceKm} KM\n${order.custom_fields?.assigned_driver_name ? `👨‍✈️ *Assigned Driver:* ${order.custom_fields.assigned_driver_name} (${order.custom_fields.assigned_driver_phone || ""})\n` : ""}💰 *Estimated Fare:* LKR ${Number(activeFare).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}\n➕ *Extra per KM:* Rs ${Number(effectiveExtraKmRate).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━\nYour booking details have been updated by Central Cab dispatch team.\nHave a safe journey!`;
 
         supabase.functions
           .invoke("send-whatsapp-central_cab", {
@@ -1004,6 +1039,40 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
         })
         .catch((e) => console.warn("Trigger send-broadcast notice:", e));
 
+      // 2b. Send Admin Copy to configured Admin WhatsApp Numbers
+      try {
+        const { data: sysSetting } = await supabase
+          .schema("central_cab")
+          .from("settings")
+          .select("value")
+          .eq("key", "cab_system_settings")
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const val = sysSetting?.value || {};
+        const adminNumbers = new Set<string>();
+        if (val.admin_phone) adminNumbers.add(String(val.admin_phone).trim());
+        if (Array.isArray(val.admin_whatsapp_numbers)) {
+          val.admin_whatsapp_numbers.forEach((n: any) => {
+            if (n && String(n).trim()) adminNumbers.add(String(n).trim());
+          });
+        }
+
+        const adminCopyMsg = `📋 *[ADMIN COPY - DISPATCHED]*\n${messageText}\n\n📤 *Dispatched to:* ${queueRows.length} Driver Group(s)`;
+        for (const adminNum of adminNumbers) {
+          if (adminNum) {
+            supabase.functions
+              .invoke("send-whatsapp-central_cab", {
+                body: { to: adminNum, message: adminCopyMsg },
+              })
+              .catch((e) => console.warn("Admin copy send warning:", e));
+          }
+        }
+      } catch (adminErr) {
+        console.warn("Failed to send admin copy:", adminErr);
+      }
+
       // 3. Update order status to assigned & record broadcast
       await supabase
         .schema("central_cab")
@@ -1015,6 +1084,10 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
           pickup_address: fromLoc,
           dropoff_address: toLoc,
           distance_km: Number(distanceKm) || 0,
+          custom_fields: {
+            ...(order.custom_fields || {}),
+            extra_km_rate: effectiveExtraKmRate,
+          },
           broadcasted_groups: queueRows.map((q) => ({
             group_name: q.group_name,
             sent_at: new Date().toISOString(),
@@ -1405,50 +1478,102 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="flex items-center gap-2">
-                <Label className="text-xs font-bold text-muted-foreground shrink-0 w-12">From</Label>
-                <Input
-                  value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
-                  placeholder="e.g. Tomorrow 09:00 AM"
-                  className="h-8 text-xs font-medium"
-                />
+                <Label className="text-xs font-bold text-muted-foreground shrink-0 w-10">From</Label>
+                <div className="flex items-center gap-1.5 flex-1">
+                  <Input
+                    type="date"
+                    value={/^\d{4}-\d{2}-\d{2}/.test(fromDate) ? fromDate.slice(0, 10) : ""}
+                    onChange={(e) => {
+                      if (e.target.value) setFromDate(e.target.value);
+                    }}
+                    className="h-8 w-36 text-xs font-medium shrink-0"
+                    title="Select From Date"
+                  />
+                  <Input
+                    value={fromDate}
+                    onChange={(e) => setFromDate(e.target.value)}
+                    placeholder="e.g. 2026-12-01 09:00 AM"
+                    className="h-8 text-xs font-medium flex-1"
+                  />
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-xs font-bold text-muted-foreground shrink-0 w-8">To</Label>
-                <Input
-                  value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
-                  placeholder="e.g. Same Day / Return Date"
-                  className="h-8 text-xs font-medium"
-                />
+                <div className="flex items-center gap-1.5 flex-1">
+                  <Input
+                    type="date"
+                    value={/^\d{4}-\d{2}-\d{2}/.test(toDate) ? toDate.slice(0, 10) : ""}
+                    onChange={(e) => {
+                      if (e.target.value) setToDate(e.target.value);
+                    }}
+                    className="h-8 w-36 text-xs font-medium shrink-0"
+                    title="Select To Date"
+                  />
+                  <Input
+                    value={toDate}
+                    onChange={(e) => setToDate(e.target.value)}
+                    placeholder="e.g. Same Day / Return Date"
+                    className="h-8 text-xs font-medium flex-1"
+                  />
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Large Km Display & Direction Toggle */}
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 pb-1 border-t border-dashed">
-            <div className="flex items-center gap-2">
-              <Input
-                type="number"
-                value={distanceKm || ""}
-                onChange={(e) => handleDistanceChange(Number(e.target.value) || 0)}
-                className="w-28 sm:w-36 h-10 text-center font-black text-xl bg-slate-50 dark:bg-slate-800 border-2"
-                placeholder="0"
-              />
-              <span className="text-2xl sm:text-3xl font-black tracking-tight text-slate-800 dark:text-slate-100">
-                Km
-              </span>
+          {/* Large Km Display, Extra per KM Rate & Direction Toggle */}
+          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 pt-2 pb-1 border-t border-dashed">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  value={distanceKm || ""}
+                  onChange={(e) => handleDistanceChange(Number(e.target.value) || 0)}
+                  className="w-24 sm:w-28 h-10 text-center font-black text-xl bg-slate-50 dark:bg-slate-800 border-2"
+                  placeholder="0"
+                />
+                <span className="text-xl sm:text-2xl font-black tracking-tight text-slate-800 dark:text-slate-100">
+                  Km
+                </span>
+              </div>
+
+              {/* Extra per KM Rate (Auto + Manual Override) */}
+              <div className="flex items-center gap-1.5 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1">
+                <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                  Extra/KM: Rs
+                </span>
+                <Input
+                  type="number"
+                  min="0"
+                  value={effectiveExtraKmRate}
+                  onChange={(e) => setExtraKmRateOverride(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-20 h-7 text-xs font-black text-center bg-white dark:bg-slate-900"
+                  title="Auto-calculated (Fare / Distance). Edit to override manually."
+                />
+                {extraKmRateOverride !== null && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setExtraKmRateOverride(null)}
+                    className="h-6 px-1.5 text-[10px] text-amber-700 hover:text-amber-900"
+                    title="Reset to Auto-calculated Extra KM rate"
+                  >
+                    Auto
+                  </Button>
+                )}
+              </div>
+
               {isCalculatingDistance ? (
-                <div className="flex items-center gap-1 text-xs text-primary font-medium animate-pulse ml-2">
+                <div className="flex items-center gap-1 text-xs text-primary font-medium animate-pulse">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   <span>Calculating...</span>
                 </div>
               ) : calculationSource ? (
-                <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-300 ml-2">
+                <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-300">
                   ✨ {calculationSource}
                 </Badge>
               ) : fromCoords && toCoords ? (
-                <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-200 ml-2">
+                <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-200">
                   ✨ Auto Map Link
                 </Badge>
               ) : null}

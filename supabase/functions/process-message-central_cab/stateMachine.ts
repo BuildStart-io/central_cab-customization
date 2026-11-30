@@ -82,7 +82,13 @@ function isExpectedStepAnswer(
       }
       if (trimmed.length >= 2) return true;
     } else if (step === "CAB_TRIP_TYPE") {
-      if (lower.includes("one-way") || lower.includes("one way") || lower.includes("round") || lower.includes("single")) return true;
+      if (lower.includes("one-way") || lower.includes("one way") || lower.includes("round") || lower.includes("up & down") || lower.includes("single") || lower.includes("යාමට")) return true;
+    } else if (step === "CAB_PRICE_INTEREST") {
+      if (
+        isAffirmativeInput(trimmed) || isNegativeInput(trimmed) ||
+        lower.includes("ඔව්") || lower.includes("වෙන්කරවා") || lower.includes("නැහැ") || lower.includes("මිල") ||
+        lower.includes("book") || lower.includes("checking")
+      ) return true;
     } else if (step === "CAB_CONFIRM") {
       if (
         isAffirmativeInput(trimmed) ||
@@ -671,27 +677,17 @@ export async function processCustomerChatStep(
     }
     const cat = detectServiceCategory(trimmed);
 
-    // 1. Ride Now: immediately enter CAB_FLOW and ask Name directly
-    if (cat === "ride_now") {
+    // 1 & 2. Cab Booking (Short / Long Trip) -> New Price-First 11-Step Cab Flow
+    if (cat === "ride_now" || cat === "ride_schedule") {
       data.service_type = "transport";
-      data.booking_type = "now";
-      data.scheduled_time = "Immediate / Now";
+      data.booking_type = cat === "ride_now" ? "now" : "schedule";
+      const welcomePickupPrompt = lang === "en"
+        ? "Welcome! 😊 Ceylon Central Cabs.\nLet's check the estimated prices for your trip first!\n\n📍 *Where are you starting your trip from?*\n(Please share your Pickup Location / City or Google Maps Link)"
+        : "ආයුබෝවන්! 😊 Ceylon Central Cabs වෙත ඔබව සාදරයෙන් පිළිගනිමු.\nඅපි මුලින්ම ඔබේ ගමනට මිල ගණන් බලාගෙන ඉමුද?\n\n📍 *ඔබ ගමන ආරම්භ කරන්නේ කොහෙන්ද?*\n(කරුණාකර ඔබගේ Pickup Location / නගරය හෝ Google Maps Link එක එවන්න)";
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_NAME", lang),
+        replyText: welcomePickupPrompt,
         nextFlow: "CAB_FLOW",
-        nextStep: "CAB_NAME",
-        sessionData: data,
-      };
-    }
-
-    // 2. Schedule Ride / Long Distance Trip
-    if (cat === "ride_schedule") {
-      data.service_type = "transport";
-      data.booking_type = "schedule";
-      return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_SCHEDULE_DATE", lang),
-        nextFlow: "CAB_FLOW",
-        nextStep: "CAB_SCHEDULE_DATE",
+        nextStep: "CAB_PICKUP",
         sessionData: data,
       };
     }

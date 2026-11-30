@@ -555,7 +555,7 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
         "1. ⚡ Short Distance Trip (Local Ride)",
         "2. 🚗 Long Distance Trip (Outstation)",
         "3. 🔑 Rent a Vehicle (Self-Drive / Rental)",
-        "4. 👨‍✈️ Hire a Rider / Driver",
+        "4. 👨‍✈️ Hire a Rider",
       ],
       multipleAnswers: false,
     };
@@ -567,7 +567,7 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
         "1. ⚡ குறுகிய தூர பயணம் (Local Ride)",
         "2. 🚗 நீண்ட தூர பயணம் (Outstation Trip)",
         "3. 🔑 வாகனம் வாடகைக்கு (Rent a Vehicle)",
-        "4. 👨‍✈️ ரைடர் / சாரதியை அமர்த்த (Hire a Driver)",
+        "4. 👨‍✈️ ரைடரை அமர்த்த (Hire a Rider)",
       ],
       multipleAnswers: false,
     };
@@ -579,7 +579,7 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
       "1. ⚡ ලග ගමනක් යන්න",
       "2. 🚗 දුර ගමනක් යන්න",
       "3. 🔑 කුලියට ගන්න",
-      "4. 👨‍✈️ ඩ්‍රයිවර් / රයිඩර් කෙනෙක් හයර් කරන්න",
+      "4. 👨‍✈️ රයිඩර් කෙනෙක් හයර් කරන්න",
     ],
     multipleAnswers: false,
   };
@@ -780,6 +780,65 @@ export function getVehiclePoll(
   return {
     name: "කරුණාකර දුර ගමනක් සඳහා වාහනය තෝරන්න:",
     options: dynamicOptions,
+    multipleAnswers: false,
+  };
+}
+
+export function getAllVehiclesPoll(
+  lang: SupportedLanguage = "si",
+  pricingSettings?: any
+): PollDefinition {
+  const resetOption = "🔄 Reset / Main Menu (මුල් මෙනුව)";
+  let options: string[] = [];
+
+  if (pricingSettings && typeof pricingSettings === "object") {
+    const keys = Object.keys(pricingSettings).filter(
+      (k) => !k.startsWith("_") && !pricingSettings[k]?.is_delivery
+    );
+    if (keys.length > 0) {
+      options = keys.map((k, idx) => {
+        const item = pricingSettings[k];
+        const label = item?.label || (
+          k === "motorbike" ? "Motorbike" :
+            k === "three_wheeler" ? "Three-Wheel" :
+              k === "car" ? "Car" :
+                k === "van" ? "Van" :
+                  k === "lorry" ? "Lorry" :
+                    k === "bus" ? "Bus" : k
+        );
+        const icon = item?.icon || (
+          k === "motorbike" ? "🏍️" :
+            k === "three_wheeler" ? "🛺" :
+              k === "car" ? "🚗" :
+                k === "van" ? "🚐" :
+                  k === "lorry" ? "🚚" :
+                    k === "bus" ? "🚌" : "🚙"
+        );
+        return `${idx + 1}. ${label} ${icon}`;
+      });
+    }
+  }
+
+  if (options.length === 0) {
+    options = [
+      "1. Motorbike 🏍️",
+      "2. Three-Wheel 🛺",
+      "3. Car 🚗",
+      "4. Van 🚐",
+    ];
+  }
+  options.push(resetOption);
+
+  if (lang === "en") {
+    return {
+      name: "Please select your preferred vehicle:",
+      options,
+      multipleAnswers: false,
+    };
+  }
+  return {
+    name: "ඔබට පහසු වාහනය තෝරාගන්න:",
+    options,
     multipleAnswers: false,
   };
 }
@@ -1126,6 +1185,27 @@ export function getBookingConfirmPoll(lang: SupportedLanguage = "si"): PollDefin
   };
 }
 
+export function getPriceInterestPoll(lang: SupportedLanguage = "si"): PollDefinition {
+  if (lang === "en") {
+    return {
+      name: "Would you like to book a vehicle at these prices?",
+      options: [
+        "1. ✅ Yes, let's book now",
+        "2. ❌ No, just checking prices",
+      ],
+      multipleAnswers: false,
+    };
+  }
+  return {
+    name: "මේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?",
+    options: [
+      "1. ✅ ඔව්, වෙන්කරවා ගනිමු.",
+      "2. ❌ නැහැ, දැනට මිල බැලුවා විතරයි.",
+    ],
+    multipleAnswers: false,
+  };
+}
+
 export function getCancelConfirmPoll(lang: SupportedLanguage = "si"): PollDefinition {
   const resetOption = "🔄 Reset / Main Menu (මුල් මෙනුව)";
   if (lang === "en") {
@@ -1363,38 +1443,29 @@ export function getRentBookingSummaryCard(data: any, lang: SupportedLanguage): s
 export function getDriverVehicleTypePoll(lang?: SupportedLanguage): PollDefinition {
   if (lang === "en") {
     return {
-      name: "Select the vehicle type you need a driver/rider for:",
+      name: "Select the vehicle type you need a Rider for:",
       options: [
-        "1. 🚗 Car Driver (කාර් ඩ්‍රයිවර්)",
-        "2. 🚐 Van Driver (වෑන් ඩ්‍රයිවර්)",
-        "3. 🛺 Three-wheeler Rider (ත්‍රීවීල් රයිඩර්)",
-        "4. 🏍️ Bike Rider (බයික් රයිඩර්)",
-        "5. 🚚 Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)",
+        "1. 🏍️ Motorbike Rider",
+        "2. 🛺 Three-wheeler Rider",
       ],
       multipleAnswers: false,
     };
   }
   if (lang === "ta") {
     return {
-      name: "சாரதி / ரைடர் தேவைப்படும் வாகன வகையைத் தேர்ந்தெடுக்கவும்:",
+      name: "ரைடர் தேவைப்படும் வாகன வகையைத் தேர்ந்தெடுக்கவும்:",
       options: [
-        "1. 🚗 கார் சாரதி (Car Driver)",
-        "2. 🚐 வேன் சாரதி (Van Driver)",
-        "3. 🛺 முச்சக்கர வண்டி ரைடர் (Three-wheeler Rider)",
-        "4. 🏍️ பைக் ரைடர் (Bike Rider)",
-        "5. 🚚 லொறி சாரதி (Lorry Driver)",
+        "1. 🏍️ மோட்டார் பைக் ரைடர் (Motorbike)",
+        "2. 🛺 முச்சக்கர வண்டி ரைடர் (Three-wheeler)",
       ],
       multipleAnswers: false,
     };
   }
   return {
-    name: "ඔබට ඩ්‍රයිවර් / රයිඩර් අවශ්‍ය වාහන වර්ගය තෝරන්න:",
+    name: "ඔබට රයිඩර් අවශ්‍ය වාහන වර්ගය තෝරන්න:",
     options: [
-      "1. 🚗 Car Driver (කාර් ඩ්‍රයිවර්)",
-      "2. 🚐 Van Driver (වෑන් ඩ්‍රයිවර්)",
-      "3. 🛺 Three-wheeler Rider (ත්‍රීවීල් රයිඩර්)",
-      "4. 🏍️ Bike Rider (බයික් රයිඩර්)",
-      "5. 🚚 Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)",
+      "1. 🏍️ මෝටර් බයික් රයිඩර් (Motorbike)",
+      "2. 🛺 ත්‍රීවීල් රයිඩර් (Three-wheeler)",
     ],
     multipleAnswers: false,
   };
