@@ -224,6 +224,7 @@ interface ConditionOptions {
   isHighroof?: boolean;
   isMountainArea?: boolean;
   isCountryArea?: boolean;
+  isPeakSeason?: boolean;
   isDAccommodation?: boolean;
   isDMeals?: boolean;
 }
@@ -290,7 +291,7 @@ function calculateModelFare(
     totalFare = Math.max(0, totalFare - roundTripDiscount);
   }
 
-  // Dynamic Surcharges from Settings:
+  // Dynamic Surcharges (+) & Deductions (-) from Settings:
   if (conditions?.isAc) {
     const fixedAc = Number(surchargesConfig?.ac_extra_charge ?? 1000);
     const perKmAc = Number(surchargesConfig?.ac_rate_per_km ?? 0);
@@ -305,11 +306,15 @@ function calculateModelFare(
   if (conditions?.isCountryArea) {
     totalFare += Number(surchargesConfig?.country_area_extra_charge ?? 1000);
   }
+  if (conditions?.isPeakSeason) {
+    totalFare += Number(surchargesConfig?.peak_season_extra_charge ?? 5000);
+  }
+  // Customer-provided driver accommodation & meals SUBTRACT (-) from fare
   if (conditions?.isDAccommodation) {
-    totalFare += Number(surchargesConfig?.driver_accommodation_per_day ?? 2500);
+    totalFare -= Number(surchargesConfig?.driver_accommodation_per_day ?? 2500);
   }
   if (conditions?.isDMeals) {
-    totalFare += Number(surchargesConfig?.driver_meals_per_day ?? 1500);
+    totalFare -= Number(surchargesConfig?.driver_meals_per_day ?? 1500);
   }
 
   return Math.max(basePrice, Math.round(totalFare));
@@ -502,16 +507,17 @@ export default function OrderDetailDispatchCard({
   );
 
   // Checkbox Attributes State
-  const [isAc, setIsAc] = useState(false);
-  const [isNonAc, setIsNonAc] = useState(false);
-  const [isHighroof, setIsHighroof] = useState(false);
-  const [isFlatroof, setIsFlatroof] = useState(false);
+  const [isAc, setIsAc] = useState(Boolean(order.custom_fields?.is_ac));
+  const [isNonAc, setIsNonAc] = useState(Boolean(order.custom_fields?.is_non_ac));
+  const [isHighroof, setIsHighroof] = useState(Boolean(order.custom_fields?.is_highroof));
+  const [isFlatroof, setIsFlatroof] = useState(Boolean(order.custom_fields?.is_flatroof));
   const [isSingleDay, setIsSingleDay] = useState(!isMultiDayOrder);
   const [isMoreDay, setIsMoreDay] = useState(isMultiDayOrder);
-  const [isMountainArea, setIsMountainArea] = useState(false);
-  const [isCountryArea, setIsCountryArea] = useState(false);
-  const [isDAccommodation, setIsDAccommodation] = useState(false);
-  const [isDMeals, setIsDMeals] = useState(false);
+  const [isMountainArea, setIsMountainArea] = useState(Boolean(order.custom_fields?.is_mountain_area));
+  const [isCountryArea, setIsCountryArea] = useState(Boolean(order.custom_fields?.is_country_area));
+  const [isPeakSeason, setIsPeakSeason] = useState(Boolean(order.custom_fields?.is_peak_season));
+  const [isDAccommodation, setIsDAccommodation] = useState(Boolean(order.custom_fields?.is_d_accommodation));
+  const [isDMeals, setIsDMeals] = useState(Boolean(order.custom_fields?.is_d_meals));
 
   // Driver Assignment & 3-Way Confirmation Modal State
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
@@ -660,6 +666,7 @@ export default function OrderDetailDispatchCard({
           isHighroof,
           isMountainArea,
           isCountryArea,
+          isPeakSeason,
           isDAccommodation,
           isDMeals,
         }
@@ -694,6 +701,7 @@ export default function OrderDetailDispatchCard({
     isFlatroof,
     isMountainArea,
     isCountryArea,
+    isPeakSeason,
     isDAccommodation,
     isDMeals,
     allCategories,
@@ -841,32 +849,15 @@ export default function OrderDetailDispatchCard({
     setSelectedGroupIds(new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean)));
   }, [driverGroups]);
 
-  // Build trip conditions label
+  // Build trip conditions label (strictly AC/Non-AC & Highroof/Flatroof per client rule)
   const tripAttributesLabel = useMemo(() => {
     const list: string[] = [];
     if (isAc) list.push("AC");
     if (isNonAc) list.push("Non-AC");
     if (isHighroof) list.push("High Roof");
     if (isFlatroof) list.push("Flat Roof");
-    if (isSingleDay) list.push("Single-Day");
-    if (isMoreDay) list.push("Multi-Day");
-    if (isMountainArea) list.push("Mountain Area");
-    if (isCountryArea) list.push("Country Area");
-    if (isDAccommodation) list.push("Driver Accomm.");
-    if (isDMeals) list.push("Driver Meals");
-    return list.join(" • ") || "Standard Trip";
-  }, [
-    isAc,
-    isNonAc,
-    isHighroof,
-    isFlatroof,
-    isSingleDay,
-    isMoreDay,
-    isMountainArea,
-    isCountryArea,
-    isDAccommodation,
-    isDMeals,
-  ]);
+    return list.join(" • ") || "Standard";
+  }, [isAc, isNonAc, isHighroof, isFlatroof]);
 
   // Generate Hire Information Message
   const generateHireMessage = (vehicleCategory: string, variationName: string, fare: number) => {
@@ -1598,11 +1589,11 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
             </div>
           </div>
 
-          {/* Two-Row Checkbox Grid Matching PDF */}
-          <div className="pt-2 border-t">
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 text-xs">
+          {/* Color-Coded Checkbox Grid: Surcharges (+) vs Driver Allowance Deductions (−) */}
+          <div className="pt-2 border-t space-y-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 text-xs">
               {/* Row 1 items */}
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
                 <Checkbox
                   checked={isAc}
                   onCheckedChange={(v) => {
@@ -1610,10 +1601,10 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                     if (v) setIsNonAc(false);
                   }}
                 />
-                <span>Ac</span>
+                <span>Ac (+)</span>
               </label>
 
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
                 <Checkbox
                   checked={isHighroof}
                   onCheckedChange={(v) => {
@@ -1621,7 +1612,7 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                     if (v) setIsFlatroof(false);
                   }}
                 />
-                <span>Highroof</span>
+                <span>Highroof (+)</span>
               </label>
 
               <label className="flex items-center gap-2 font-semibold cursor-pointer">
@@ -1635,14 +1626,19 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                 <span>Single-day</span>
               </label>
 
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
                 <Checkbox checked={isMountainArea} onCheckedChange={(v) => setIsMountainArea(!!v)} />
-                <span>Mountain Area</span>
+                <span>Mountain (+)</span>
               </label>
 
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
+                <Checkbox checked={isPeakSeason} onCheckedChange={(v) => setIsPeakSeason(!!v)} />
+                <span>Peak Season (+)</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-1 rounded border border-emerald-200 dark:border-emerald-800/50">
                 <Checkbox checked={isDAccommodation} onCheckedChange={(v) => setIsDAccommodation(!!v)} />
-                <span>D-Accomodation</span>
+                <span>D-Accomm (−)</span>
               </label>
 
               {/* Row 2 items */}
@@ -1679,14 +1675,16 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                 <span>More-day</span>
               </label>
 
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
                 <Checkbox checked={isCountryArea} onCheckedChange={(v) => setIsCountryArea(!!v)} />
-                <span>Country Area</span>
+                <span>Country (+)</span>
               </label>
 
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+              <div className="hidden md:block" />
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-1 rounded border border-emerald-200 dark:border-emerald-800/50">
                 <Checkbox checked={isDMeals} onCheckedChange={(v) => setIsDMeals(!!v)} />
-                <span>D-Meals</span>
+                <span>D-Meals (−)</span>
               </label>
             </div>
           </div>

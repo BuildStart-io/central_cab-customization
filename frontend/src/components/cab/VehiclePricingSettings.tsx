@@ -82,6 +82,7 @@ export interface TripConditionSurcharges {
   highroof_extra_charge: number;
   mountain_area_extra_charge: number;
   country_area_extra_charge: number;
+  peak_season_extra_charge: number;
   driver_accommodation_per_day: number;
   driver_meals_per_day: number;
   round_trip_multiplier: number;
@@ -93,6 +94,7 @@ export const DEFAULT_SURCHARGES: TripConditionSurcharges = {
   highroof_extra_charge: 1500,
   mountain_area_extra_charge: 2000,
   country_area_extra_charge: 1000,
+  peak_season_extra_charge: 5000,
   driver_accommodation_per_day: 2500,
   driver_meals_per_day: 1500,
   round_trip_multiplier: 2.0,
@@ -1611,18 +1613,18 @@ export default function VehiclePricingSettings() {
               </CardContent>
             </Card>
 
-            <Card className="border shadow-sm">
+            <Card className="border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/30 dark:bg-emerald-950/10 shadow-sm">
               <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-bold flex items-center gap-2">
-                  🏨 Driver Daily Allowances
+                <CardTitle className="text-sm font-bold flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+                  🏨 Driver Allowances — Deductions (−)
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Daily boarding and meal stipends for long tours & outstation hires.
+                  Amounts <strong>subtracted (−)</strong> from total fare when the customer provides driver stay or meals.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Driver Accommodation (LKR / Day)</Label>
+                  <Label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Driver Accommodation Deduction (− LKR)</Label>
                   <Input
                     type="number"
                     min="0"
@@ -1638,13 +1640,13 @@ export default function VehiclePricingSettings() {
                         },
                       }))
                     }
-                    className="h-9 text-xs font-medium"
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
                     placeholder="2500"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Driver Meals (LKR / Day)</Label>
+                  <Label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Driver Meals Deduction (− LKR)</Label>
                   <Input
                     type="number"
                     min="0"
@@ -1660,25 +1662,48 @@ export default function VehiclePricingSettings() {
                         },
                       }))
                     }
-                    className="h-9 text-xs font-medium"
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
                     placeholder="1500"
                   />
                 </div>
               </CardContent>
             </Card>
 
-            <Card className="border shadow-sm">
+            <Card className="border border-amber-200 dark:border-amber-800/60 bg-amber-50/30 dark:bg-amber-950/10 shadow-sm">
               <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-bold flex items-center gap-2">
-                  🔄 Round Trip (Up & Down) Multiplier
+                <CardTitle className="text-sm font-bold flex items-center gap-2 text-amber-800 dark:text-amber-300">
+                  📈 Peak Season & Trip Multiplier (+)
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Distance calculation multiplier for two-way bookings.
+                  Busy month / holiday season surcharge (e.g. December) and round-trip distance multiplier.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Distance Multiplier (Default 2.0)</Label>
+                  <Label className="text-xs font-semibold text-amber-900 dark:text-amber-200">Peak Season Surcharge (+ LKR)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="500"
+                    value={pricing._surcharges?.peak_season_extra_charge ?? DEFAULT_SURCHARGES.peak_season_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          peak_season_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
+                    placeholder="5000"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Added (+) to fare when Peak Season is ticked on an order.</p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Round Trip Distance Multiplier (Default 2.0)</Label>
                   <Input
                     type="number"
                     min="1"
@@ -1695,7 +1720,7 @@ export default function VehiclePricingSettings() {
                         },
                       }))
                     }
-                    className="h-9 text-xs font-medium"
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
                     placeholder="2.0"
                   />
                   <p className="text-[11px] text-muted-foreground">e.g. 2.0 doubles distance for return trips.</p>

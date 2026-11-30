@@ -104,6 +104,9 @@ export default function CreateManualOrderModal({
   const [isMoreDay, setIsMoreDay] = useState(false);
   const [isHighroof, setIsHighroof] = useState(false);
   const [isFlatroof, setIsFlatroof] = useState(false);
+  const [isPeakSeason, setIsPeakSeason] = useState(false);
+  const [isDAccommodation, setIsDAccommodation] = useState(false);
+  const [isDMeals, setIsDMeals] = useState(false);
   const [specialInstructions, setSpecialInstructions] = useState("");
 
   // Submitting
@@ -211,9 +214,18 @@ export default function CreateManualOrderModal({
     if (isHighroof) {
       calculated += Number(surcharges?.highroof_extra_charge ?? 1500);
     }
+    if (isPeakSeason) {
+      calculated += Number(surcharges?.peak_season_extra_charge ?? 5000);
+    }
+    if (isDAccommodation) {
+      calculated -= Number(surcharges?.driver_accommodation_per_day ?? 2500);
+    }
+    if (isDMeals) {
+      calculated -= Number(surcharges?.driver_meals_per_day ?? 1500);
+    }
 
     setTotalFare(Math.max(basePrice, Math.round(calculated)));
-  }, [distanceKm, activeModel, currentCategoryConfig, tripType, isFareOverridden, isAc, isHighroof, pricingConfig]);
+  }, [distanceKm, activeModel, currentCategoryConfig, tripType, isFareOverridden, isAc, isHighroof, isPeakSeason, isDAccommodation, isDMeals, pricingConfig]);
 
   // Auto-calculate distance via resolve-location-central_cab
   const handleCalculateDistance = async () => {
@@ -371,6 +383,9 @@ export default function CreateManualOrderModal({
         is_more_day: isMoreDay,
         is_highroof: isHighroof,
         is_flatroof: isFlatroof,
+        is_peak_season: isPeakSeason,
+        is_d_accommodation: isDAccommodation,
+        is_d_meals: isDMeals,
         raw_data: {
           driver_date_duration: isMoreDay ? `${schedTime} for multi-days` : schedTime,
           rent_duration: isMoreDay ? "Multi-day" : "1 Day",
@@ -885,6 +900,18 @@ export default function CreateManualOrderModal({
                   }}
                 />
                 <span>More-day</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-amber-700 dark:text-amber-300">
+                <Checkbox checked={isPeakSeason} onCheckedChange={(v) => setIsPeakSeason(!!v)} />
+                <span>Peak Season (+)</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400">
+                <Checkbox checked={isDAccommodation} onCheckedChange={(v) => setIsDAccommodation(!!v)} />
+                <span>D-Accomm (−)</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400">
+                <Checkbox checked={isDMeals} onCheckedChange={(v) => setIsDMeals(!!v)} />
+                <span>D-Meals (−)</span>
               </label>
             </div>
           </div>
