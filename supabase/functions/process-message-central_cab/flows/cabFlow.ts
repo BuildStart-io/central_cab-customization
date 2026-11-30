@@ -302,6 +302,33 @@ export async function handleCabFlowStep(
       const bookingType = data.booking_type || "now";
       const isRideNow = bookingType === "now";
 
+      // Guard against late/duplicate Trip Type poll votes (e.g. "2. යාමට සහ ඒමට (Up & Down)")
+      // so leading digits "1." or "2." NEVER falsely match a vehicle!
+      const isTripTypePollVote =
+        lower.includes("one-way") ||
+        lower.includes("one way") ||
+        lower.includes("up & down") ||
+        lower.includes("round trip") ||
+        lower.includes("යාමට") ||
+        lower.includes("පමණක්") ||
+        lower.includes("පමණයි");
+
+      if (isTripTypePollVote) {
+        const requestedTripType: "one_way" | "round_trip" =
+          lower.includes("up & down") || lower.includes("round") || lower.includes("ඒමට") || lower.includes("දෙපැත්ත")
+            ? "round_trip"
+            : "one_way";
+        data.trip_type = requestedTripType;
+        return {
+          replyText: lang === "en" ? "Please select your preferred vehicle:" : "කරුණාකර ඔබට පහසු වාහනය තෝරාගන්න:",
+          poll: getVehiclePoll(lang, false, bookingType, pricingSettings),
+          sendTextWithPoll: true,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_VEHICLE",
+          sessionData: data,
+        };
+      }
+
       // Match vehicle from the appropriate tier (Short Trip vs Long Trip)
       const vehicleKey = normalizeVehicleKey(trimmed, bookingType, pricingSettings);
 
@@ -415,6 +442,92 @@ export async function handleCabFlowStep(
     case "CAB_MODEL": {
       const vehicleKey = data.vehicle_key || "car";
       const availableModels: VehicleModel[] = pricingSettings[vehicleKey]?.models || [];
+
+      // 0a. Guard against late/duplicate Trip Type poll votes
+      if (
+        lower.includes("one-way") ||
+        lower.includes("one way") ||
+        lower.includes("up & down") ||
+        lower.includes("round trip") ||
+        lower.includes("යාමට") ||
+        lower.includes("පමණක්") ||
+        lower.includes("පමණයි")
+      ) {
+        return {
+          replyText: lang === "en" ? "Please choose one of the models listed below:" : "කරුණාකර ඔබ කැමති මාදිලිය තෝරන්න:",
+          poll: getVehicleModelPoll(vehicleKey, availableModels, lang, pricingSettings),
+          sendTextWithPoll: true,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_MODEL",
+          sessionData: data,
+        };
+      }
+
+      // 0b. If user tapped a DIFFERENT Vehicle Category from the earlier Vehicle Poll (e.g. "3. Van 🚐" while on Car models)
+      const explicitCategorySwitch =
+        /\b(van|bus|lorry|truck|motorbike|three[\s-]?wheeler)\b/i.test(lower) ||
+        lower.includes("වෑන්") ||
+        lower.includes("බස්") ||
+        lower.includes("ලොරි");
+      if (explicitCategorySwitch && !availableModels.some((m) => lower.includes(m.name.toLowerCase()))) {
+        const bookingType = data.booking_type || "schedule";
+        const switchedKey = normalizeVehicleKey(trimmed, bookingType, pricingSettings);
+        if (switchedKey && switchedKey !== vehicleKey) {
+          data.vehicle_key = switchedKey;
+          delete data.vehicle_model;
+          const switchedModels: VehicleModel[] = pricingSettings[switchedKey]?.models || [];
+          const distKm = data.distance_km || 10;
+          const distText = data.distance_text || "10.0 km";
+          const tripType = data.trip_type || "one_way";
+
+          if (switchedModels.length > 0) {
+            const modelPriceLines = switchedModels.map((m, idx) => {
+              const mf = calculateFare(distKm, distText, switchedKey, tripType, pricingSettings, m);
+              const mExtra = distKm > 0 ? Math.round(mf.totalFare / distKm) : mf.perKmRate;
+              return `${idx + 1}. *${m.name}* – Rs. ${mf.totalFare.toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
+            }).join("\n");
+
+            const modelPoll = getVehicleModelPoll(switchedKey, switchedModels, lang, pricingSettings);
+            const promptText = lang === "en"
+              ? `🚘 *${getVehicleDisplayName(switchedKey, pricingSettings)} Models & Prices:*\n${modelPriceLines}\n\nPlease choose your preferred model:`
+              : `🚘 *${getVehicleDisplayName(switchedKey, pricingSettings)} මාදිලි සහ මිල ගණන්:*\n${modelPriceLines}\n\nකරුණාකර ඔබ කැමති මාදිලිය තෝරන්න:`;
+
+            return {
+              replyText: promptText,
+              poll: modelPoll,
+              sendTextWithPoll: true,
+              nextFlow: "CAB_FLOW",
+              nextStep: "CAB_MODEL",
+              sessionData: data,
+            };
+          } else {
+            data.vehicle_name = getVehicleDisplayName(switchedKey, pricingSettings);
+            const fareResult: FareCalculationResult = calculateFare(distKm, distText, switchedKey, tripType, pricingSettings);
+            data.distance_km = fareResult.distanceKm;
+            data.distance_text = fareResult.distanceText;
+            data.base_price = fareResult.basePrice;
+            data.per_km_rate = fareResult.perKmRate;
+            data.coverage_km = fareResult.coverageKm;
+            data.gross_fare = fareResult.grossFare;
+            data.discount_amount = fareResult.discountAmount;
+            data.total_fare = fareResult.totalFare;
+
+            const extraKmRate = distKm > 0 ? Math.round(fareResult.totalFare / distKm) : fareResult.perKmRate;
+            const interestPrompt = lang === "en"
+              ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
+              : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
+
+            return {
+              replyText: interestPrompt,
+              poll: getPriceInterestPoll(lang),
+              sendTextWithPoll: true,
+              nextFlow: "CAB_FLOW",
+              nextStep: "CAB_PRICE_INTEREST",
+              sessionData: data,
+            };
+          }
+        }
+      }
 
       let matchedModel: VehicleModel | null = null;
 

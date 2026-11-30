@@ -1658,6 +1658,24 @@ export async function runAllAutomatedTests(
       p9Time.replyText.includes("Test Rider");
     record("15.5 Price Interest 'Yes' -> Name -> Phone -> Date -> Time -> CAB_CONFIRM summary", finalSummaryValid, `nextStep=${p9Time.nextStep}`);
 
+    // 15.6 Guard against late Trip Type poll vote at CAB_VEHICLE
+    const lateTripTypeRes = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "2. යාමට සහ ඒමට (Up & Down) 🔄", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_VEHICLE", session_data: { language: "si", booking_type: "schedule", distance_km: 37.9, distance_text: "37.9 km", trip_type: "round_trip" } },
+      defaultPricing, defaultSystemSettings
+    );
+    record("15.6 Late Trip Type poll vote at CAB_VEHICLE does not falsely select Car", lateTripTypeRes.nextStep === "CAB_VEHICLE", `nextStep=${lateTripTypeRes.nextStep}`);
+
+    // 15.7 Vehicle Category switch ("3. Van 🚐") at CAB_MODEL switches to Van instead of Car model #3
+    const vanSwitchAtModelRes = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "3. Van 🚐", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_MODEL", session_data: { language: "si", booking_type: "schedule", vehicle_key: "car", distance_km: 37.9, distance_text: "37.9 km", trip_type: "round_trip" } },
+      defaultPricing, defaultSystemSettings
+    );
+    record("15.7 Selecting '3. Van 🚐' at CAB_MODEL switches to Van instead of Car Sedan", vanSwitchAtModelRes.sessionData?.vehicle_key === "van", `vehicle_key=${vanSwitchAtModelRes.sessionData?.vehicle_key}`);
+
     // Clean up test orders
     await supabase.schema("central_cab").from("orders").delete().in("order_code", ["HIR 991", "Hir 991", "HIRS 991", "Hirs 991", "RNT 991", "Rnt 991", "DEL 991", "Del 991", "DELR 991", "Delr 991", "DEL 992", "Del 992", "DELR 992", "Delr 992"]);
 
