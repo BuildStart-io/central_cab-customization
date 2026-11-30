@@ -25,6 +25,10 @@ import {
   Check,
   RefreshCw,
   UserCheck,
+  Users,
+  Plus,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import { CabOrder } from "./CabOrdersList";
 import { DriverGroup } from "./CabSystemSettings";
@@ -845,9 +849,134 @@ export default function OrderDetailDispatchCard({
     new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean))
   );
 
+  // Driver Group Presets ("All", "My Group", "Second Group", "Third Group", etc.)
+  interface DriverGroupPreset {
+    id: string;
+    name: string;
+    groupIds: string[];
+  }
+  const [groupPresets, setGroupPresets] = useState<DriverGroupPreset[]>([]);
+  const [activePresetId, setActivePresetId] = useState<string>("all");
+  const [isAddingPreset, setIsAddingPreset] = useState(false);
+  const [newPresetName, setNewPresetName] = useState("");
+  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+  const [editingPresetName, setEditingPresetName] = useState("");
+  const [savingPresets, setSavingPresets] = useState(false);
+
   useEffect(() => {
     setSelectedGroupIds(new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean)));
+    setActivePresetId("all");
   }, [driverGroups]);
+
+  // Load saved group presets from central_cab.settings
+  useEffect(() => {
+    async function loadGroupPresets() {
+      try {
+        let query = supabase
+          .schema("central_cab")
+          .from("settings")
+          .select("value")
+          .eq("key", "cab_group_presets");
+
+        if (user?.id) {
+          query = query.eq("user_id", user.id);
+        }
+
+        const { data } = await query
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (Array.isArray(data?.value)) {
+          setGroupPresets(data.value);
+        }
+      } catch (err) {
+        console.warn("Could not load cab_group_presets:", err);
+      }
+    }
+    loadGroupPresets();
+  }, [user]);
+
+  const persistGroupPresets = async (updated: DriverGroupPreset[]) => {
+    setGroupPresets(updated);
+    if (!user?.id) return;
+    try {
+      setSavingPresets(true);
+      await supabase
+        .schema("central_cab")
+        .from("settings")
+        .upsert(
+          {
+            user_id: user.id,
+            key: "cab_group_presets",
+            value: updated,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id,key" }
+        );
+    } catch (err) {
+      console.warn("Failed to persist group presets:", err);
+    } finally {
+      setSavingPresets(false);
+    }
+  };
+
+  const handleSelectAllGroups = () => {
+    setSelectedGroupIds(new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean)));
+    setActivePresetId("all");
+  };
+
+  const handleClearGroups = () => {
+    setSelectedGroupIds(new Set());
+    setActivePresetId("custom");
+  };
+
+  const handleApplyPreset = (preset: DriverGroupPreset) => {
+    const validIds = new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean));
+    const filtered = preset.groupIds.filter((id) => validIds.has(id));
+    setSelectedGroupIds(new Set(filtered));
+    setActivePresetId(preset.id);
+  };
+
+  const handleSaveNewPreset = async () => {
+    const trimmedName = newPresetName.trim();
+    if (!trimmedName) {
+      toast({ title: "Preset Name Required", description: "Please enter a name like My Group or Second Group.", variant: "destructive" });
+      return;
+    }
+    if (selectedGroupIds.size === 0) {
+      toast({ title: "No Groups Selected", description: "Please tick at least one driver group before saving a preset.", variant: "destructive" });
+      return;
+    }
+    const newPreset: DriverGroupPreset = {
+      id: `preset_${Date.now()}`,
+      name: trimmedName,
+      groupIds: Array.from(selectedGroupIds),
+    };
+    const updated = [...groupPresets, newPreset];
+    await persistGroupPresets(updated);
+    setActivePresetId(newPreset.id);
+    setNewPresetName("");
+    setIsAddingPreset(false);
+    toast({ title: "Group Preset Saved!", description: `"${trimmedName}" (${newPreset.groupIds.length} groups) is ready for 1-click dispatch.` });
+  };
+
+  const handleRenamePreset = async (id: string) => {
+    const trimmedName = editingPresetName.trim();
+    if (!trimmedName) return;
+    const updated = groupPresets.map((p) => (p.id === id ? { ...p, name: trimmedName } : p));
+    await persistGroupPresets(updated);
+    setEditingPresetId(null);
+    setEditingPresetName("");
+    toast({ title: "Preset Renamed", description: `Preset updated to "${trimmedName}".` });
+  };
+
+  const handleDeletePreset = async (id: string) => {
+    const updated = groupPresets.filter((p) => p.id !== id);
+    await persistGroupPresets(updated);
+    if (activePresetId === id) setActivePresetId("custom");
+    toast({ title: "Preset Removed" });
+  };
 
   // Build trip conditions label (strictly AC/Non-AC & Highroof/Flatroof per client rule)
   const tripAttributesLabel = useMemo(() => {
@@ -1727,6 +1856,196 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
               </Badge>
             )}
           </div>
+
+          {/* Target Driver Groups & Quick Group Presets Bar */}
+          {driverGroups.length > 0 && (
+            <div className="p-3.5 rounded-xl border bg-slate-50/80 dark:bg-slate-900/60 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-primary" />
+                  <span className="text-xs font-bold">
+                    Target Driver Groups ({selectedGroupIds.size} of {driverGroups.length} selected)
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleClearGroups}
+                    className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    Clear
+                  </Button>
+                  {!isAddingPreset ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setIsAddingPreset(true)}
+                      className="h-6 px-2 text-[11px] gap-1 font-semibold border-primary/30 text-primary hover:bg-primary/5"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Save Preset
+                    </Button>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <Input
+                        value={newPresetName}
+                        onChange={(e) => setNewPresetName(e.target.value)}
+                        placeholder="e.g. My Group"
+                        className="h-6 w-32 text-[11px] px-2"
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleSaveNewPreset();
+                          if (e.key === "Escape") setIsAddingPreset(false);
+                        }}
+                        autoFocus
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleSaveNewPreset}
+                        disabled={savingPresets}
+                        className="h-6 px-2 text-[11px]"
+                      >
+                        Save
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setIsAddingPreset(false)}
+                        className="h-6 px-1.5 text-[11px]"
+                      >
+                        ✕
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Group Checkboxes Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-1">
+                {driverGroups.map((grp) => {
+                  const gId = grp.chat_id || grp.id;
+                  if (!gId) return null;
+                  const isChecked = selectedGroupIds.has(gId);
+                  return (
+                    <label
+                      key={gId}
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                        isChecked
+                          ? "bg-primary/10 border-primary/40 text-foreground font-semibold"
+                          : "bg-white dark:bg-slate-950 border-border text-muted-foreground hover:bg-muted/50"
+                      }`}
+                    >
+                      <Checkbox
+                        checked={isChecked}
+                        onCheckedChange={(checked) => {
+                          setSelectedGroupIds((prev) => {
+                            const next = new Set(prev);
+                            if (checked) next.add(gId);
+                            else next.delete(gId);
+                            return next;
+                          });
+                          setActivePresetId("custom");
+                        }}
+                      />
+                      <span className="truncate">{grp.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* Horizontal Quick-Preset Buttons Bar (All, My Group, Second Group, Third Group...) */}
+              <div className="pt-2 border-t flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold text-muted-foreground mr-1">
+                  Quick Select:
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={activePresetId === "all" ? "default" : "outline"}
+                  onClick={handleSelectAllGroups}
+                  className="h-7 px-3 text-xs font-bold rounded-full"
+                >
+                  All ({driverGroups.length})
+                </Button>
+
+                {groupPresets.map((preset) => {
+                  const isActive = activePresetId === preset.id;
+                  const isEditing = editingPresetId === preset.id;
+
+                  if (isEditing) {
+                    return (
+                      <div key={preset.id} className="flex items-center gap-1 bg-white dark:bg-slate-950 border rounded-full px-2 py-0.5">
+                        <Input
+                          value={editingPresetName}
+                          onChange={(e) => setEditingPresetName(e.target.value)}
+                          className="h-5 w-24 text-[11px] border-0 p-0 focus-visible:ring-0"
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") handleRenamePreset(preset.id);
+                            if (e.key === "Escape") setEditingPresetId(null);
+                          }}
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRenamePreset(preset.id)}
+                          className="text-emerald-600 hover:text-emerald-700 text-[11px] font-bold px-1"
+                        >
+                          ✓
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={preset.id}
+                      className={`inline-flex items-center rounded-full border transition-all ${
+                        isActive
+                          ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                          : "bg-white dark:bg-slate-950 hover:bg-muted border-border"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleApplyPreset(preset)}
+                        className="px-3 py-1 text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <span>{preset.name}</span>
+                        <span className={`text-[10px] ${isActive ? "opacity-85" : "text-muted-foreground"}`}>
+                          ({preset.groupIds.length})
+                        </span>
+                      </button>
+                      <div className={`flex items-center pr-1.5 gap-0.5 border-l pl-1 ${isActive ? "border-primary-foreground/25" : "border-border"}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPresetId(preset.id);
+                            setEditingPresetName(preset.name);
+                          }}
+                          title="Rename preset"
+                          className={`p-0.5 rounded hover:opacity-100 opacity-70 ${isActive ? "text-primary-foreground" : "text-muted-foreground"}`}
+                        >
+                          <Pencil className="h-2.5 w-2.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePreset(preset.id)}
+                          title="Delete preset"
+                          className={`p-0.5 rounded hover:text-red-500 opacity-70 hover:opacity-100 ${isActive ? "text-primary-foreground" : "text-muted-foreground"}`}
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Render ONLY the active vehicle category section */}
           {(() => {
