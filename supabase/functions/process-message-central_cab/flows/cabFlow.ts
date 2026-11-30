@@ -299,31 +299,46 @@ export async function handleCabFlowStep(
     }
 
     case "CAB_VEHICLE": {
-      // Match vehicle from all active categories in pricingSettings
-      let vehicleKey = "";
-      const activeKeys = Object.keys(pricingSettings || {}).filter(
-        (k) => !k.startsWith("_") && !pricingSettings[k]?.is_delivery
-      );
-      const digitMatch = trimmed.match(/^(\d+)(?:\.|\)|\s|$)/);
-      if (digitMatch && activeKeys.length > 0) {
-        const idx = parseInt(digitMatch[1], 10) - 1;
-        if (idx >= 0 && idx < activeKeys.length) {
-          vehicleKey = activeKeys[idx];
-        }
-      }
-      if (!vehicleKey) {
-        vehicleKey = normalizeVehicleKey(trimmed, "schedule", pricingSettings) || normalizeVehicleKey(trimmed, "now", pricingSettings);
-      }
+      const bookingType = data.booking_type || "now";
+      const isRideNow = bookingType === "now";
+
+      // Match vehicle from the appropriate tier (Short Trip vs Long Trip)
+      const vehicleKey = normalizeVehicleKey(trimmed, bookingType, pricingSettings);
 
       if (!vehicleKey) {
         return await invalidFallback(
           lang === "en" ? "Please select your preferred vehicle:" : "කරුණාකර ඔබට පහසු වාහනය තෝරාගන්න:",
-          getAllVehiclesPoll(lang, pricingSettings)
+          getVehiclePoll(lang, false, bookingType, pricingSettings)
+        );
+      }
+
+      const isRideNowVehicle =
+        vehicleKey === "motorbike" ||
+        vehicleKey === "three_wheeler" ||
+        Boolean(pricingSettings[vehicleKey]?.is_ride_now);
+
+      // Keep Short Trip & Long Trip strictly separated per client requirement
+      if (isRideNow && !isRideNowVehicle) {
+        const rideNowErr = lang === "en"
+          ? "⚠️ For Short Distance Trip, only Motorbike or Three-wheeler can be selected. For Car/Van/Lorry/Bus, please go to Main Menu and select Long Distance Trip."
+          : "⚠️ ලග ගමනක් සඳහා Motorbike හෝ Three-wheeler පමණක් තෝරාගත හැක. Car / Van සඳහා මුල් මෙනුවෙන් දුර ගමනක් තෝරන්න.";
+        return await invalidFallback(
+          rideNowErr,
+          getVehiclePoll(lang, false, "now", pricingSettings)
+        );
+      }
+
+      if (!isRideNow && isRideNowVehicle) {
+        const scheduleErr = lang === "en"
+          ? "⚠️ For Long Distance Trip, please select Car, Van, Lorry, Bus or available vehicles. For Bike/Three-wheel, please choose Short Distance Trip."
+          : "⚠️ දුර ගමනක් සඳහා Car, Van, Lorry හෝ Bus වැනි වාහනයක් තෝරාගත හැක. Bike / Three-wheel සඳහා ලග ගමනක් තෝරන්න.";
+        return await invalidFallback(
+          scheduleErr,
+          getVehiclePoll(lang, false, "schedule", pricingSettings)
         );
       }
 
       data.vehicle_key = vehicleKey;
-      data.booking_type = (vehicleKey === "motorbike" || vehicleKey === "three_wheeler") ? "now" : "schedule";
 
       const distKm = data.distance_km || 10;
       const distText = data.distance_text || "10.0 km";
@@ -698,11 +713,24 @@ export async function handleCabFlowStep(
       data.distance_km = distanceKm;
       data.distance_text = distanceText;
 
-      // 05. Price Display: Calculate estimated fare for all active vehicles
-      const activeKeys = Object.keys(pricingSettings || {}).filter(
+      // 05. Price Display: Strictly separate Short Trip (Bike/3-Wheel) vs Long Trip (Car/Van/Lorry/Bus)
+      const isRideNow = (data.booking_type || "now") === "now";
+      const allConfigKeys = Object.keys(pricingSettings || {}).filter(
         (k) => !k.startsWith("_") && !pricingSettings[k]?.is_delivery
       );
-      const displayKeys = activeKeys.length > 0 ? activeKeys : ["motorbike", "three_wheeler", "car", "van"];
+
+      let displayKeys: string[];
+      if (isRideNow) {
+        const filtered = allConfigKeys.filter(
+          (k) => k === "motorbike" || k === "three_wheeler" || Boolean(pricingSettings[k]?.is_ride_now)
+        );
+        displayKeys = filtered.length > 0 ? filtered : ["motorbike", "three_wheeler"];
+      } else {
+        const filtered = allConfigKeys.filter(
+          (k) => k !== "motorbike" && k !== "three_wheeler" && !pricingSettings[k]?.is_ride_now
+        );
+        displayKeys = filtered.length > 0 ? filtered : ["car", "van", "lorry", "bus"];
+      }
 
       const priceLines = displayKeys.map((k, idx) => {
         const vConfig = pricingSettings[k];
@@ -737,7 +765,7 @@ export async function handleCabFlowStep(
 
       return {
         replyText: priceDisplayMsg,
-        poll: getAllVehiclesPoll(lang, pricingSettings),
+        poll: getVehiclePoll(lang, false, isRideNow ? "now" : "schedule", pricingSettings),
         sendTextWithPoll: true,
         nextFlow: "CAB_FLOW",
         nextStep: "CAB_VEHICLE",

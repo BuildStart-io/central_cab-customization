@@ -32,6 +32,7 @@ import {
   isSingleDestinationChoice,
   isMultiDestinationChoice,
   getDriverVehicleTypePoll,
+  getCategoryPoll,
 } from "./i18n.ts";
 import { extractNaturalDate, extractNaturalTime } from "./flows/dateExtractor.ts";
 import {
@@ -1550,11 +1551,17 @@ export async function runAllAutomatedTests(
     );
     record("15.2 Rider flow rejects Car Driver", riderCarRejectRes.nextStep === "DRIVER_VEHICLE_TYPE", riderCarRejectRes.replyText);
 
-    // 15.3 New 11-Step Flow: Pickup -> Dropoff -> TripType -> Price Display (All Vehicles + Extra KM)
+    // 15.3 New 11-Step Flow: Short Trip shows ONLY Bike/3-Wheel; Long Trip shows ONLY Car/Van/Lorry/Bus + Main Menu brackets
+    const mainPollSi = getCategoryPoll("si");
+    const hasMenuBrackets =
+      mainPollSi.options[0].includes("(Bike / Three-Wheel)") &&
+      mainPollSi.options[1].includes("(Car / Van / Lorry / Bus)");
+    record("15.3a Main Menu shows (Bike / Three-Wheel) & (Car / Van / Lorry / Bus) in brackets", hasMenuBrackets, JSON.stringify(mainPollSi.options));
+
     const p1 = await processCustomerChatStep(
       supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
       "https://maps.google.com/?q=6.9271,79.8612", "text", {},
-      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_PICKUP", session_data: { language: "si", service_type: "transport" } },
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_PICKUP", session_data: { language: "si", service_type: "transport", booking_type: "now" } },
       defaultPricing, defaultSystemSettings
     );
     const p2 = await processCustomerChatStep(
@@ -1569,12 +1576,29 @@ export async function runAllAutomatedTests(
       { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: p2.nextStep, session_data: p2.sessionData },
       defaultPricing, defaultSystemSettings
     );
-    const showsAllPricesAndExtraKm =
+    const shortTripOnlyBikeAndThreeWheel =
       p3.nextStep === "CAB_VEHICLE" &&
       p3.replyText.includes("Motorbike") &&
-      p3.replyText.includes("Car") &&
+      p3.replyText.includes("Three-wheel") &&
+      !p3.replyText.includes("Car") &&
+      !p3.replyText.includes("Van") &&
       p3.replyText.includes("Extra per KM");
-    record("15.3 New Cab Flow shows all vehicle prices + Extra per KM before asking Name/Phone", showsAllPricesAndExtraKm, p3.replyText.slice(0, 180));
+    record("15.3b Short Trip Price Display shows ONLY Motorbike & Three-Wheel + Extra per KM", shortTripOnlyBikeAndThreeWheel, p3.replyText.slice(0, 180));
+
+    const p3Long = await processCustomerChatStep(
+      supabase, supabaseUrl, supabaseServiceKey, userId, testPhone,
+      "1. One Way", "text", {},
+      { phone_number: testPhone, user_id: userId, flow_type: "CAB_FLOW", current_step: "CAB_TRIP_TYPE", session_data: { language: "si", service_type: "transport", booking_type: "schedule", pickup_text: "Colombo", dropoff_text: "Kandy" } },
+      defaultPricing, defaultSystemSettings
+    );
+    const longTripOnlyCarVanEtc =
+      p3Long.nextStep === "CAB_VEHICLE" &&
+      p3Long.replyText.includes("Car") &&
+      p3Long.replyText.includes("Van") &&
+      !p3Long.replyText.includes("Motorbike") &&
+      !p3Long.replyText.includes("Three-wheel") &&
+      p3Long.replyText.includes("Extra per KM");
+    record("15.3c Long Trip Price Display shows ONLY Car/Van/Lorry/Bus + Extra per KM", longTripOnlyCarVanEtc, p3Long.replyText.slice(0, 180));
 
     // 15.4 Selecting Vehicle -> CAB_PRICE_INTEREST ("No, just checking" exits cleanly without DB save)
     const p4 = await processCustomerChatStep(

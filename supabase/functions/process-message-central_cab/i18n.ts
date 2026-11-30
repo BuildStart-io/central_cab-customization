@@ -552,8 +552,8 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
     return {
       name: "Central Cabs - Please select the service you need:",
       options: [
-        "1. ⚡ Short Distance Trip (Local Ride)",
-        "2. 🚗 Long Distance Trip (Outstation)",
+        "1. ⚡ Short Distance Trip (Bike / Three-Wheel)",
+        "2. 🚗 Long Distance Trip (Car / Van / Lorry / Bus)",
         "3. 🔑 Rent a Vehicle (Self-Drive / Rental)",
         "4. 👨‍✈️ Hire a Rider",
       ],
@@ -564,8 +564,8 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
     return {
       name: "Central Cabs - உங்களுக்கு தேவையான சேவையைத் தேர்ந்தெடுக்கவும்:",
       options: [
-        "1. ⚡ குறுகிய தூர பயணம் (Local Ride)",
-        "2. 🚗 நீண்ட தூர பயணம் (Outstation Trip)",
+        "1. ⚡ குறுகிய தூர பயணம் (Bike / Three-Wheel)",
+        "2. 🚗 நீண்ட தூர பயணம் (Car / Van / Lorry / Bus)",
         "3. 🔑 வாகனம் வாடகைக்கு (Rent a Vehicle)",
         "4. 👨‍✈️ ரைடரை அமர்த்த (Hire a Rider)",
       ],
@@ -576,8 +576,8 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
   return {
     name: "Central Cabs - ඔබට අවශ්‍ය සේවාව තෝරන්න:",
     options: [
-      "1. ⚡ ලග ගමනක් යන්න",
-      "2. 🚗 දුර ගමනක් යන්න",
+      "1. ⚡ ලග ගමනක් යන්න (Bike / Three-Wheel)",
+      "2. 🚗 දුර ගමනක් යන්න (Car / Van / Lorry / Bus)",
       "3. 🔑 කුලියට ගන්න",
       "4. 👨‍✈️ රයිඩර් කෙනෙක් හයර් කරන්න",
     ],
