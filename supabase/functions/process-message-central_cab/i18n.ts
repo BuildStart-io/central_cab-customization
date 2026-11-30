@@ -1584,9 +1584,10 @@ export function getBookingSummaryCard(data: any, lang: SupportedLanguage, isDeli
     : "";
 
   const distKm = Number(data.distance_km || parseFloat(String(data.distance_text || "0")) || 0);
+  const effectiveDistKm = data.trip_type === "round_trip" ? distKm * 2 : distKm;
   const totalFare = Number(data.total_fare || 0);
-  // Extra KM rate: Audio 2 formula (Total fare / distance km)
-  const extraKmRate = distKm > 0 ? Math.round(totalFare / distKm) : (Number(data.per_km_rate) || 120);
+  // Extra KM rate: Total fare / effective trip distance (2x for Round Trip)
+  const extraKmRate = effectiveDistKm > 0 ? Math.round(totalFare / effectiveDistKm) : (Number(data.per_km_rate) || 120);
 
   if (lang === "en") {
     const timingHeader = isScheduled ? `📅 *Long Distance Trip (Schedule):* ${data.scheduled_time}\n` : `⚡ *Short Distance Trip (Short Trip)*\n`;

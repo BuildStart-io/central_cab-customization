@@ -647,9 +647,11 @@ export default function OrderDetailDispatchCard({
   const calculatedExtraKmRate = useMemo(() => {
     const d = Number(distanceKm) || 0;
     const f = Number(activeFareForExtra) || 0;
-    if (d > 0 && f > 0) return Math.round(f / d);
+    const multiplier = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
+    const effDist = isRoundTrip ? d * multiplier : d;
+    if (effDist > 0 && f > 0) return Math.round(f / effDist);
     return Number(order.per_km_rate) || 120;
-  }, [distanceKm, activeFareForExtra, order.per_km_rate]);
+  }, [distanceKm, activeFareForExtra, isRoundTrip, pricingConfig, order.per_km_rate]);
 
   const effectiveExtraKmRate =
     extraKmRateOverride !== null ? extraKmRateOverride : calculatedExtraKmRate;
@@ -1006,11 +1008,13 @@ export default function OrderDetailDispatchCard({
     else if (vLower.includes("lorry") || vLower.includes("truck") || vLower.includes("dimo")) vIcon = "🚚";
     else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
 
+    const multiplier = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
+    const effDist = isRoundTrip ? Number(distanceKm) * multiplier : Number(distanceKm);
     const extraKmVal =
       extraKmRateOverride !== null
         ? extraKmRateOverride
-        : Number(distanceKm) > 0 && Number(fare) > 0
-        ? Math.round(Number(fare) / Number(distanceKm))
+        : effDist > 0 && Number(fare) > 0
+        ? Math.round(Number(fare) / effDist)
         : effectiveExtraKmRate;
 
     return `🚖 *CENTRAL CAB - HIRE ASSIGNMENT*

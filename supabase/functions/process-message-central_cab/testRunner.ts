@@ -1676,6 +1676,23 @@ export async function runAllAutomatedTests(
     );
     record("15.7 Selecting '3. Van 🚐' at CAB_MODEL switches to Van instead of Car Sedan", vanSwitchAtModelRes.sessionData?.vehicle_key === "van", `vehicle_key=${vanSwitchAtModelRes.sessionData?.vehicle_key}`);
 
+    // 15.8 Round Trip Extra KM divides by (distance * 2), not one-way distance
+    const rtSummary = getBookingSummaryCard({
+      booking_type: "schedule",
+      scheduled_time: "2026/12/25",
+      pickup_text: "Colombo",
+      dropoff_text: "Jaffna",
+      vehicle_key: "van",
+      trip_type: "round_trip",
+      distance_km: 250,
+      distance_text: "250 km",
+      total_fare: 75000,
+      per_km_rate: 150,
+      customer_name: "Test",
+      customer_phone: "0740237915",
+    }, "en", false);
+    record("15.8 Round Trip Extra KM divides total fare by (250 * 2 = 500 km) -> LKR 150.00", rtSummary.includes("1 KM = LKR 150.00") && !rtSummary.includes("300.00"), rtSummary);
+
     // Clean up test orders
     await supabase.schema("central_cab").from("orders").delete().in("order_code", ["HIR 991", "Hir 991", "HIRS 991", "Hirs 991", "RNT 991", "Rnt 991", "DEL 991", "Del 991", "DELR 991", "Delr 991", "DEL 992", "Del 992", "DELR 992", "Delr 992"]);
 

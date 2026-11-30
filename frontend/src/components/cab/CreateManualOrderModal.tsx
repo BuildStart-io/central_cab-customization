@@ -362,11 +362,13 @@ export default function CreateManualOrderModal({
           ? (combinedCalStr || scheduledTime.trim() || "Scheduled")
           : "Immediate (Now)";
 
+      const multiplier = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
+      const effDistForExtra = tripType === "round_trip" ? Number(distanceKm) * multiplier : Number(distanceKm);
       const computedExtraKm =
         extraKmOverride !== null
           ? extraKmOverride
-          : Number(distanceKm) > 0 && Number(totalFare) > 0
-          ? Math.round(Number(totalFare) / Number(distanceKm))
+          : effDistForExtra > 0 && Number(totalFare) > 0
+          ? Math.round(Number(totalFare) / effDistForExtra)
           : Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 120;
 
       // Custom fields payload
@@ -730,9 +732,13 @@ export default function CreateManualOrderModal({
                     value={
                       extraKmOverride !== null
                         ? extraKmOverride
-                        : Number(distanceKm) > 0 && Number(totalFare) > 0
-                        ? Math.round(Number(totalFare) / Number(distanceKm))
-                        : Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 120
+                        : (() => {
+                            const mult = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
+                            const eff = tripType === "round_trip" ? Number(distanceKm) * mult : Number(distanceKm);
+                            return eff > 0 && Number(totalFare) > 0
+                              ? Math.round(Number(totalFare) / eff)
+                              : Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 120;
+                          })()
                     }
                     onChange={(e) => setExtraKmOverride(Math.max(0, Number(e.target.value) || 0))}
                     className="w-20 h-8 font-bold text-xs text-right bg-white dark:bg-slate-900 border"

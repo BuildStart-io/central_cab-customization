@@ -54,6 +54,19 @@ import {
 import { extractNaturalDate, extractNaturalTime } from "./dateExtractor.ts";
 import { StepProcessResult } from "./types.ts";
 
+/**
+ * Computes the per-km extra charge using effective trip distance (2x for round_trip).
+ */
+function computeExtraKmRate(
+  totalFare: number,
+  distanceKm: number,
+  tripType: string,
+  fallbackRate: number
+): number {
+  const effectiveDist = tripType === "round_trip" ? distanceKm * 2 : distanceKm;
+  return effectiveDist > 0 ? Math.round(totalFare / effectiveDist) : fallbackRate;
+}
+
 export async function handleCabFlowStep(
   supabase: any,
   supabaseUrl: string,
@@ -384,7 +397,7 @@ export async function handleCabFlowStep(
           // Calculate price for each model to show in prompt
           const modelPriceLines = availableModels.map((m, idx) => {
             const mf = calculateFare(distKm, distText, vehicleKey, tripType, pricingSettings, m);
-            const mExtra = distKm > 0 ? Math.round(mf.totalFare / distKm) : mf.perKmRate;
+            const mExtra = computeExtraKmRate(mf.totalFare, distKm, tripType, mf.perKmRate);
             return `${idx + 1}. *${m.name}* – Rs. ${mf.totalFare.toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
           }).join("\n");
 
@@ -424,7 +437,7 @@ export async function handleCabFlowStep(
       data.discount_amount = fareResult.discountAmount;
       data.total_fare = fareResult.totalFare;
 
-      const extraKmRate = distKm > 0 ? Math.round(fareResult.totalFare / distKm) : fareResult.perKmRate;
+      const extraKmRate = computeExtraKmRate(fareResult.totalFare, distKm, tripType, fareResult.perKmRate);
       const interestPrompt = lang === "en"
         ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
         : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
@@ -483,7 +496,7 @@ export async function handleCabFlowStep(
           if (switchedModels.length > 0) {
             const modelPriceLines = switchedModels.map((m, idx) => {
               const mf = calculateFare(distKm, distText, switchedKey, tripType, pricingSettings, m);
-              const mExtra = distKm > 0 ? Math.round(mf.totalFare / distKm) : mf.perKmRate;
+              const mExtra = computeExtraKmRate(mf.totalFare, distKm, tripType, mf.perKmRate);
               return `${idx + 1}. *${m.name}* – Rs. ${mf.totalFare.toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
             }).join("\n");
 
@@ -512,7 +525,7 @@ export async function handleCabFlowStep(
             data.discount_amount = fareResult.discountAmount;
             data.total_fare = fareResult.totalFare;
 
-            const extraKmRate = distKm > 0 ? Math.round(fareResult.totalFare / distKm) : fareResult.perKmRate;
+            const extraKmRate = computeExtraKmRate(fareResult.totalFare, distKm, tripType, fareResult.perKmRate);
             const interestPrompt = lang === "en"
               ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
               : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
@@ -582,7 +595,7 @@ export async function handleCabFlowStep(
       data.discount_amount = fareResult.discountAmount;
       data.total_fare = fareResult.totalFare;
 
-      const extraKmRate = distKm > 0 ? Math.round(fareResult.totalFare / distKm) : fareResult.perKmRate;
+      const extraKmRate = computeExtraKmRate(fareResult.totalFare, distKm, tripType, fareResult.perKmRate);
       const interestPrompt = lang === "en"
         ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
         : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
@@ -864,7 +877,7 @@ export async function handleCabFlowStep(
                     k === "bus" ? "🚌" : "🚙"
         );
         const f = calculateFare(distanceKm, distanceText, k, tripType, pricingSettings);
-        const extraKm = distanceKm > 0 ? Math.round(f.totalFare / distanceKm) : f.perKmRate;
+        const extraKm = computeExtraKmRate(f.totalFare, distanceKm, tripType, f.perKmRate);
         return `${idx + 1}. ${icon} *${label}* – Rs. ${f.totalFare.toLocaleString("en-US")} _(Extra per KM - Rs. ${extraKm})_`;
       }).join("\n");
 
