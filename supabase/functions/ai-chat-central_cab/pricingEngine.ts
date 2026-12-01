@@ -1088,30 +1088,50 @@ export function calculateFare(
     totalFare = Math.round(Math.max(0, totalFare - roundTripDiscount) * 100) / 100;
   }
 
-  // 3. Apply Admin Auto-Apply Surcharges / Allowances from Settings (AC & Surcharges tab)
+  // 3. Apply Admin Auto-Apply Surcharges / Allowances from Settings ONLY for matching vehicle categories/models
   if (surcharges && typeof surcharges === "object") {
+    const DEFAULT_SURCHARGE_VEHICLES: Record<string, string[]> = {
+      ac_vehicles: ["car", "van", "bus"],
+      highroof_vehicles: ["van"],
+      mountain_vehicles: ["car", "van", "lorry", "bus"],
+      country_vehicles: ["car", "van", "lorry", "bus"],
+      peak_season_vehicles: ["car", "van", "lorry", "bus"],
+      driver_accommodation_vehicles: ["car", "van", "lorry", "bus"],
+      driver_meals_vehicles: ["car", "van", "lorry", "bus"],
+    };
+
+    const appliesToVehicle = (field: string): boolean => {
+      const allowed: string[] = Array.isArray(surcharges[field])
+        ? surcharges[field]
+        : (DEFAULT_SURCHARGE_VEHICLES[field] || []);
+      if (allowed.length === 0) return false;
+      if (allowed.includes(vehicleKey)) return true;
+      if (customModel?.id && allowed.includes(`${vehicleKey}:${customModel.id}`)) return true;
+      return false;
+    };
+
     let surchargeDelta = 0;
-    if (surcharges.auto_apply_ac) {
+    if (surcharges.auto_apply_ac && appliesToVehicle("ac_vehicles")) {
       const fixedAc = Number(surcharges.ac_extra_charge ?? 1000) || 0;
       const perKmAc = Number(surcharges.ac_rate_per_km ?? 0) || 0;
       surchargeDelta += fixedAc + perKmAc * effectiveDistance;
     }
-    if (surcharges.auto_apply_highroof) {
+    if (surcharges.auto_apply_highroof && appliesToVehicle("highroof_vehicles")) {
       surchargeDelta += Number(surcharges.highroof_extra_charge ?? 1500) || 0;
     }
-    if (surcharges.auto_apply_mountain) {
+    if (surcharges.auto_apply_mountain && appliesToVehicle("mountain_vehicles")) {
       surchargeDelta += Number(surcharges.mountain_area_extra_charge ?? 2000) || 0;
     }
-    if (surcharges.auto_apply_country) {
+    if (surcharges.auto_apply_country && appliesToVehicle("country_vehicles")) {
       surchargeDelta += Number(surcharges.country_area_extra_charge ?? 1000) || 0;
     }
-    if (surcharges.auto_apply_peak_season) {
+    if (surcharges.auto_apply_peak_season && appliesToVehicle("peak_season_vehicles")) {
       surchargeDelta += Number(surcharges.peak_season_extra_charge ?? 5000) || 0;
     }
-    if (surcharges.auto_apply_driver_accommodation) {
+    if (surcharges.auto_apply_driver_accommodation && appliesToVehicle("driver_accommodation_vehicles")) {
       surchargeDelta -= Number(surcharges.driver_accommodation_per_day ?? 2500) || 0;
     }
-    if (surcharges.auto_apply_driver_meals) {
+    if (surcharges.auto_apply_driver_meals && appliesToVehicle("driver_meals_vehicles")) {
       surchargeDelta -= Number(surcharges.driver_meals_per_day ?? 1500) || 0;
     }
     if (surchargeDelta !== 0) {

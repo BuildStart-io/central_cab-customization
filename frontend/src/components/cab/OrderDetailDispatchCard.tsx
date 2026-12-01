@@ -32,7 +32,19 @@ import {
   RotateCcw,
   Search,
   MessageSquare,
+  Lock,
+  Unlock,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { CabOrder } from "./CabOrdersList";
 import { DriverGroup } from "./CabSystemSettings";
 import DriverAssignConfirmModal from "./DriverAssignConfirmModal";
@@ -40,6 +52,7 @@ import CalendarDatePicker, { parseSafeDate } from "./CalendarDatePicker";
 import {
   DEFAULT_PRICING,
   DEFAULT_SURCHARGES,
+  isSurchargeApplicableToVehicle,
   PricingConfigMap,
   VehiclePricing,
   VehicleModel,
@@ -302,14 +315,15 @@ function detectMultiDayNights(fromDateStr: string, toDateStr: string): number | 
   return null;
 }
 
-// Calculate dynamic model fare using base price, coverage km, per-km rate, and progressive slabs + surcharges
+// Calculate dynamic model fare using base price, coverage km, per-km rate, and progressive slabs + vehicle-scoped surcharges
 function calculateModelFare(
   distanceKm: number,
   model: Partial<VehicleModel>,
   categoryConfig: VehiclePricing,
   isRoundTrip: boolean,
   conditions?: ConditionOptions,
-  surchargesConfig?: any
+  surchargesConfig?: any,
+  settingsKey = "car"
 ): number {
   const basePrice = Number(model.base_price ?? categoryConfig.base_price) || 0;
   const perKmRate = Number(model.per_km_rate ?? categoryConfig.per_km_rate) || 0;
@@ -364,27 +378,31 @@ function calculateModelFare(
     totalFare = Math.max(0, totalFare - roundTripDiscount);
   }
 
-  // Dynamic Surcharges (+) & Multi-Day Driver Charges (+) / Facility Deductions (-) from Settings:
-  if (conditions?.isAc) {
+  // Dynamic Surcharges (+) & Multi-Day Driver Charges (+) / Facility Deductions (-) from Settings
+  // Strictly scoped to the vehicles/models configured under each surcharge in Admin Settings!
+  const modelId = model.id;
+  if (conditions?.isAc && isSurchargeApplicableToVehicle(surchargesConfig, "ac_vehicles", settingsKey, modelId)) {
     const fixedAc = Number(surchargesConfig?.ac_extra_charge ?? 1000);
     const perKmAc = Number(surchargesConfig?.ac_rate_per_km ?? 0);
     totalFare += fixedAc + (perKmAc * effectiveDistance);
   }
-  if (conditions?.isHighroof) {
+  if (conditions?.isHighroof && isSurchargeApplicableToVehicle(surchargesConfig, "highroof_vehicles", settingsKey, modelId)) {
     totalFare += Number(surchargesConfig?.highroof_extra_charge ?? 1500);
   }
-  if (conditions?.isMountainArea) {
+  if (conditions?.isMountainArea && isSurchargeApplicableToVehicle(surchargesConfig, "mountain_vehicles", settingsKey, modelId)) {
     totalFare += Number(surchargesConfig?.mountain_area_extra_charge ?? 2000);
   }
-  if (conditions?.isCountryArea) {
+  if (conditions?.isCountryArea && isSurchargeApplicableToVehicle(surchargesConfig, "country_vehicles", settingsKey, modelId)) {
     totalFare += Number(surchargesConfig?.country_area_extra_charge ?? 1000);
   }
-  if (conditions?.isPeakSeason) {
+  if (conditions?.isPeakSeason && isSurchargeApplicableToVehicle(surchargesConfig, "peak_season_vehicles", settingsKey, modelId)) {
     totalFare += Number(surchargesConfig?.peak_season_extra_charge ?? 5000);
   }
 
-  const accommPerNight = Number(surchargesConfig?.driver_accommodation_per_day ?? 2500);
-  const mealsPerNight = Number(surchargesConfig?.driver_meals_per_day ?? 1500);
+  const accommAllowed = isSurchargeApplicableToVehicle(surchargesConfig, "driver_accommodation_vehicles", settingsKey, modelId);
+  const mealsAllowed = isSurchargeApplicableToVehicle(surchargesConfig, "driver_meals_vehicles", settingsKey, modelId);
+  const accommPerNight = accommAllowed ? Number(surchargesConfig?.driver_accommodation_per_day ?? 2500) : 0;
+  const mealsPerNight = mealsAllowed ? Number(surchargesConfig?.driver_meals_per_day ?? 1500) : 0;
   if (conditions?.isMoreDay) {
     const nights = Math.max(1, Number(conditions.multiDayNights) || 1);
     totalFare += nights * (accommPerNight + mealsPerNight);
@@ -453,7 +471,7 @@ function buildVariationsForCategory(
     return models.map((m) => ({
       id: m.id,
       name: `${m.name}${m.description ? ` (${m.description})` : ""}`,
-      price: calculateModelFare(distanceKm, m, config, isRoundTrip, conditions, surcharges),
+      price: calculateModelFare(distanceKm, m, config, isRoundTrip, conditions, surcharges, settingsKey),
     }));
   }
 
@@ -473,7 +491,7 @@ function buildVariationsForCategory(
     {
       id: `${categoryKey}_std`,
       name: displayName,
-      price: calculateModelFare(d, { base_price: base, per_km_rate: rate }, config, isRoundTrip, conditions, surcharges),
+      price: calculateModelFare(d, { base_price: base, per_km_rate: rate }, config, isRoundTrip, conditions, surcharges, settingsKey),
     },
   ];
 }
@@ -605,8 +623,12 @@ export default function OrderDetailDispatchCard({
     order.custom_fields?.manual_extra_km != null ? Number(order.custom_fields.manual_extra_km) : null
   );
 
-  // Send Customer quotation loading state
+  // Send Customer quotation loading state + Edit Lock after Save & Send Customer
   const [isSendingCustomer, setIsSendingCustomer] = useState(false);
+  const [isLockedForEdit, setIsLockedForEdit] = useState<boolean>(
+    Boolean(order.custom_fields?.saved_and_sent_to_customer)
+  );
+  const [showUnlockDialog, setShowUnlockDialog] = useState(false);
 
   // Refs to prevent initial mount / settings load from overwriting saved manual fare or saved distance!
   const hasUserEditedRouteRef = useRef(false);
@@ -621,11 +643,11 @@ export default function OrderDetailDispatchCard({
     return detectMultiDayNights(initialFromDate, initialToDate) || 1;
   }, [order.custom_fields?.multi_day_nights, initialFromDate, initialToDate]);
 
-  // Checkbox Attributes State
+  // Checkbox Attributes State (keep AC/Non-AC and Highroof/Flatroof mutually exclusive)
   const [isAc, setIsAc] = useState(Boolean(order.custom_fields?.is_ac));
-  const [isNonAc, setIsNonAc] = useState(Boolean(order.custom_fields?.is_non_ac));
+  const [isNonAc, setIsNonAc] = useState(Boolean(order.custom_fields?.is_non_ac) && !Boolean(order.custom_fields?.is_ac));
   const [isHighroof, setIsHighroof] = useState(Boolean(order.custom_fields?.is_highroof));
-  const [isFlatroof, setIsFlatroof] = useState(Boolean(order.custom_fields?.is_flatroof));
+  const [isFlatroof, setIsFlatroof] = useState(Boolean(order.custom_fields?.is_flatroof) && !Boolean(order.custom_fields?.is_highroof));
   const initialIsMoreDay =
     order.custom_fields?.is_more_day !== undefined
       ? Boolean(order.custom_fields.is_more_day)
@@ -1313,13 +1335,13 @@ export default function OrderDetailDispatchCard({
     }
   };
 
-  // Build trip conditions label (strictly AC/Non-AC & Highroof/Flatroof per client rule)
+  // Build trip conditions label (strictly AC/Non-AC & Highroof/Flatroof mutually exclusive)
   const tripAttributesLabel = useMemo(() => {
     const list: string[] = [];
     if (isAc) list.push("AC");
-    if (isNonAc) list.push("Non-AC");
+    else if (isNonAc) list.push("Non-AC");
     if (isHighroof) list.push("High Roof");
-    if (isFlatroof) list.push("Flat Roof");
+    else if (isFlatroof) list.push("Flat Roof");
     return list.join(" • ") || "Standard";
   }, [isAc, isNonAc, isHighroof, isFlatroof]);
 
@@ -1360,7 +1382,7 @@ export default function OrderDetailDispatchCard({
 
     const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
 
-    return `🚖 *CEYLON CENTRAL CABS*
+    return `🔴🟠🟢*Ceylon Central Cabs* 🚖
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
 📍 *From:* ${fromLoc || "N/A"}
@@ -1377,7 +1399,7 @@ ${vIcon} *Vehicle Required:* ${vehicleCategory} (${variationName})
 Reply to this message with your Driver Name & Vehicle Number to confirm assignment! ${vIcon}💨`;
   };
 
-  // Send Booking Summary / Quotation directly to Customer on WhatsApp before dispatching to drivers
+  // Save ALL current booking details to DB AND send WhatsApp summary to Customer (locks order against accidental edits)
   const handleSendToCustomer = async (
     vehicleCategory: string,
     variationName: string,
@@ -1421,9 +1443,55 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
           ? extraKmRateOverride
           : calculatedExtraKmRate;
 
+      const combinedScheduledTime =
+        toDate && toDate !== "Same Day" && toDate !== "1 Day"
+          ? fromDate.toLowerCase().includes(toDate.toLowerCase())
+            ? fromDate
+            : `${fromDate} (${toDate})`
+          : fromDate;
+
+      // 1. MANDATORY SAVE to database BEFORE sending to customer
+      const { error: saveErr } = await supabase
+        .schema("central_cab")
+        .from("orders")
+        .update({
+          pickup_address: fromLoc,
+          dropoff_address: toLoc,
+          distance_km: effectiveDist,
+          scheduled_time: combinedScheduledTime,
+          total_fare: effectiveFare,
+          vehicle_type: `${vehicleCategory} (${variationName})`,
+          custom_fields: {
+            ...(order.custom_fields || {}),
+            extra_km_rate: extraKmVal,
+            manual_distance_km: manualDistanceKm,
+            manual_fare: manualFareOverride,
+            manual_extra_km: manualExtraKmOverride,
+            saved_and_sent_to_customer: true,
+            sent_to_customer_at: new Date().toISOString(),
+            is_ac: isAc,
+            is_non_ac: isNonAc,
+            is_highroof: isHighroof,
+            is_flatroof: isFlatroof,
+            is_single_day: isSingleDay,
+            is_more_day: isMoreDay,
+            multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
+            is_mountain_area: isMountainArea,
+            is_country_area: isCountryArea,
+            is_peak_season: isPeakSeason,
+            is_d_accommodation: isDAccommodation,
+            is_d_meals: isDMeals,
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id);
+
+      if (saveErr) throw saveErr;
+
+      // 2. SEND WhatsApp booking summary to customer
       const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
 
-      const customerSummaryMsg = `🚖 *CEYLON CENTRAL CABS*
+      const customerSummaryMsg = `🔴🟠🟢*Ceylon Central Cabs* 🚖
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
 📍 *From:* ${fromLoc || "N/A"}
@@ -1447,14 +1515,18 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
 
       if (error) throw error;
 
+      // 3. LOCK order against accidental edits (requires explicit permission dialog to edit again)
+      setIsLockedForEdit(true);
+
       toast({
-        title: "✅ Summary Sent to Customer!",
-        description: `Booking quotation sent to ${order.customer_name} (${cleanCustomerPhone}) via WhatsApp.`,
+        title: "✅ Saved & Sent to Customer!",
+        description: `Order #${order.order_code} saved to database, sent to ${order.customer_name} (${cleanCustomerPhone}), and locked for editing.`,
       });
+      onOrderUpdated();
     } catch (err: any) {
       toast({
-        title: "Failed to Send to Customer",
-        description: err.message || "Could not send WhatsApp summary to customer.",
+        title: "Failed to Save & Send to Customer",
+        description: err.message || "Could not save order or send WhatsApp summary to customer.",
         variant: "destructive",
       });
     } finally {
@@ -1522,7 +1594,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
       // Automatically notify customer of updated route & booking details
       const cleanCustomerPhone = (order.whatsapp_phone || order.customer_phone || "").trim();
       if (cleanCustomerPhone) {
-        const updateMessage = `🚖 *CEYLON CENTRAL CABS*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n📍 *Pickup Location:*\n${fromLoc}\n🏁 *Drop-off Location:*\n${toLoc}\n📅 *Date / Time:* ${combinedScheduledTime || "Immediate (Now)"}\n🛣️ *Distance:* ${effectiveDist} KM\n${order.custom_fields?.assigned_driver_name ? `👨‍✈️ *Assigned Driver:* ${order.custom_fields.assigned_driver_name} (${order.custom_fields.assigned_driver_phone || ""})\n` : ""}💰 *Estimated Fare:* LKR ${Number(activeFare).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}\n➕ *Extra per KM:* Rs ${Number(effectiveExtraKm).toLocaleString("en-US")}${driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : ""}\n━━━━━━━━━━━━━━━━━━━━\nYour booking details have been updated by Ceylon Central Cabs dispatch team.\nHave a safe journey!`;
+        const updateMessage = `🔴🟠🟢*Ceylon Central Cabs* 🚖\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n📍 *Pickup Location:*\n${fromLoc}\n🏁 *Drop-off Location:*\n${toLoc}\n📅 *Date / Time:* ${combinedScheduledTime || "Immediate (Now)"}\n🛣️ *Distance:* ${effectiveDist} KM\n${order.custom_fields?.assigned_driver_name ? `👨‍✈️ *Assigned Driver:* ${order.custom_fields.assigned_driver_name} (${order.custom_fields.assigned_driver_phone || ""})\n` : ""}💰 *Estimated Fare:* LKR ${Number(activeFare).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}\n➕ *Extra per KM:* Rs ${Number(effectiveExtraKm).toLocaleString("en-US")}${driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : ""}\n━━━━━━━━━━━━━━━━━━━━\nYour booking details have been updated by Ceylon Central Cabs dispatch team.\nHave a safe journey!`;
 
         supabase.functions
           .invoke("send-whatsapp-central_cab", {
@@ -1809,9 +1881,22 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {isLockedForEdit && (
+              <Button
+                type="button"
+                onClick={() => setShowUnlockDialog(true)}
+                size="sm"
+                variant="outline"
+                className="gap-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-400 hover:bg-amber-100"
+                title="This order was saved & sent to customer. Click to request permission to edit."
+              >
+                <Lock className="h-3.5 w-3.5" />
+                Unlock to Edit
+              </Button>
+            )}
             <Button
               type="button"
-              onClick={handleResetForm}
+              onClick={() => (isLockedForEdit ? setShowUnlockDialog(true) : handleResetForm())}
               size="sm"
               variant="outline"
               className="gap-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 border-rose-200 dark:border-rose-900"
@@ -1830,7 +1915,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
               {order.status === "confirmed" ? "Edit Driver" : "Assign Driver & Confirm"}
             </Button>
             <Button
-              onClick={handleSaveDetails}
+              onClick={() => (isLockedForEdit ? setShowUnlockDialog(true) : handleSaveDetails())}
               size="sm"
               variant="outline"
               disabled={isSaving}
@@ -1849,6 +1934,28 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
       </CardHeader>
 
       <CardContent className="p-4 sm:p-6 space-y-6">
+        {/* Saved & Sent to Customer — Edit Lock Banner */}
+        {isLockedForEdit && !isCancelled && (
+          <div className="p-3.5 rounded-xl border-2 border-amber-400 bg-amber-50/90 dark:bg-amber-950/40 text-xs text-amber-950 dark:text-amber-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+              <div>
+                <span className="font-bold">Saved & Sent to Customer (Edit Locked):</span>{" "}
+                Booking details & fare were saved and sent to the customer. To edit any details, please unlock with confirmation first. You can still dispatch to Driver Groups or Assign a Driver below.
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShowUnlockDialog(true)}
+              className="gap-1.5 text-xs font-bold border-amber-500 text-amber-800 dark:text-amber-200 bg-white dark:bg-slate-900 hover:bg-amber-100 shrink-0"
+            >
+              <Unlock className="h-3.5 w-3.5" />
+              Allow Edit
+            </Button>
+          </div>
+        )}
         {/* Cancelled Order Alert Banner */}
         {isCancelled && isBroadcasted && (
           <div className="p-4 rounded-xl border-2 border-red-400 bg-red-50 dark:bg-red-950/40 shadow-xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -1949,7 +2056,23 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
         {/* =========================================================================
             TOP SECTION: ROUTE, DATES, DISTANCE KM, CHECKBOXES (EXACT PDF LAYOUT)
            ========================================================================= */}
-        <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-xl border shadow-xs space-y-4">
+        <div
+          className={`relative bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-xl border shadow-xs space-y-4 ${
+            isLockedForEdit ? "ring-1 ring-amber-300/60" : ""
+          }`}
+        >
+          {isLockedForEdit && (
+            <div
+              onClick={() => setShowUnlockDialog(true)}
+              className="absolute inset-0 z-10 rounded-xl bg-slate-900/5 dark:bg-slate-950/20 cursor-pointer flex items-start justify-end p-2.5"
+              title="Click to unlock and edit this saved order"
+            >
+              <Badge className="bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold gap-1 shadow-sm">
+                <Lock className="h-3 w-3" />
+                Locked — Click to Edit
+              </Badge>
+            </div>
+          )}
           {/* Location Row */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
@@ -2811,10 +2934,49 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 onOpenAssignModal={() => setIsAssignModalOpen(true)}
                 isSending={sendingCategory === activeMeta.label}
                 isCancelled={isCancelled}
+                isLockedForEdit={isLockedForEdit}
+                onRequestUnlock={() => setShowUnlockDialog(true)}
               />
             );
           })()}
         </div>
+
+        {/* Edit Permission Confirmation Dialog (Required before editing a Save & Sent order) */}
+        <AlertDialog open={showUnlockDialog} onOpenChange={setShowUnlockDialog}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
+                <Lock className="h-5 w-5" />
+                Edit Saved Customer Quotation?
+              </AlertDialogTitle>
+              <AlertDialogDescription className="text-xs leading-relaxed">
+                Order <strong>#{order.order_code}</strong> was already saved and sent to the customer (
+                <strong>{order.customer_name}</strong>). Do you give permission to unlock and edit these booking details?
+                <br />
+                <span className="text-muted-foreground mt-1 block">
+                  (මෙම ඇණවුම දැනටමත් Save කර කස්ටමර්ට යවා ඇත. නැවත Edit කිරීමට අවසර දෙනවාද?)
+                </span>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  setIsLockedForEdit(false);
+                  setShowUnlockDialog(false);
+                  toast({
+                    title: "🔓 Unlocked for Editing",
+                    description: "You can now edit the details and click Save & Send Customer again.",
+                  });
+                }}
+                className="bg-amber-600 hover:bg-amber-700 text-white font-bold gap-1.5"
+              >
+                <Unlock className="h-3.5 w-3.5" />
+                Yes, Allow Edit
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {/* 3-Way Driver & Owner Assignment Modal */}
         <DriverAssignConfirmModal
@@ -2865,6 +3027,8 @@ interface VehicleDispatchSectionProps {
   onOpenAssignModal?: () => void;
   isSending: boolean;
   isCancelled?: boolean;
+  isLockedForEdit?: boolean;
+  onRequestUnlock?: () => void;
 }
 
 function VehicleDispatchSection({
@@ -2883,8 +3047,14 @@ function VehicleDispatchSection({
   onOpenAssignModal,
   isSending,
   isCancelled,
+  isLockedForEdit,
+  onRequestUnlock,
 }: VehicleDispatchSectionProps) {
   const handleVariationPriceChange = (id: string, price: number) => {
+    if (isLockedForEdit && onRequestUnlock) {
+      onRequestUnlock();
+      return;
+    }
     setVariations((prev) =>
       prev.map((v) => (v.id === id ? { ...v, price } : v))
     );
@@ -2908,7 +3078,13 @@ function VehicleDispatchSection({
             return (
               <div
                 key={v.id}
-                onClick={() => onSelectVariation(v.id)}
+                onClick={() => {
+                  if (isLockedForEdit && onRequestUnlock) {
+                    onRequestUnlock();
+                    return;
+                  }
+                  onSelectVariation(v.id);
+                }}
                 className={`p-3 rounded-lg border-2 cursor-pointer transition-all flex flex-col justify-between gap-2 shadow-2xs ${
                   isSelected
                     ? "bg-white dark:bg-slate-800 border-primary ring-2 ring-primary/20"
@@ -2935,7 +3111,11 @@ function VehicleDispatchSection({
                   <Input
                     type="number"
                     value={v.price || ""}
-                    onClick={(e) => e.stopPropagation()}
+                    readOnly={isLockedForEdit}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isLockedForEdit && onRequestUnlock) onRequestUnlock();
+                    }}
                     onChange={(e) =>
                       handleVariationPriceChange(v.id, Number(e.target.value) || 0)
                     }
@@ -2960,14 +3140,24 @@ function VehicleDispatchSection({
             </div>
           </div>
 
-          {/* Price & Action Buttons Footer (Send Customer, Assign Driver, Send to Groups) */}
+          {/* Price & Action Buttons Footer (Save & Send Customer, Assign Driver, Send to Groups) */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-blue-200 dark:border-blue-900">
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Rs</span>
               <Input
                 type="number"
                 value={currentPrice || ""}
-                onChange={(e) => onChangePrice(Number(e.target.value) || 0)}
+                readOnly={isLockedForEdit}
+                onClick={() => {
+                  if (isLockedForEdit && onRequestUnlock) onRequestUnlock();
+                }}
+                onChange={(e) => {
+                  if (isLockedForEdit && onRequestUnlock) {
+                    onRequestUnlock();
+                    return;
+                  }
+                  onChangePrice(Number(e.target.value) || 0);
+                }}
                 className="w-24 sm:w-28 h-8 text-xs font-mono font-black bg-white text-black border border-slate-300"
               />
             </div>
@@ -2981,17 +3171,17 @@ function VehicleDispatchSection({
                   variant="outline"
                   className="gap-1.5 text-xs font-bold border-blue-600 text-blue-700 dark:text-blue-300 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/50 shadow-2xs h-8"
                   size="sm"
-                  title="Send booking summary/quotation to customer on WhatsApp first for confirmation"
+                  title="Save order details to database & send booking summary to customer on WhatsApp"
                 >
                   {isSendingCustomer ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Sending...
+                      Saving & Sending...
                     </>
                   ) : (
                     <>
                       <MessageSquare className="h-3.5 w-3.5 text-blue-600" />
-                      Send Customer
+                      Save & Send Customer
                     </>
                   )}
                 </Button>

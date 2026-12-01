@@ -57,14 +57,14 @@ import { StepProcessResult } from "./types.ts";
 /**
  * Computes the per-km extra charge using effective trip distance (2x for round_trip).
  */
+// Return the configured vehicle/model per_km_rate from Settings (never divide surcharge-inflated totalFare by distance)
 function computeExtraKmRate(
-  totalFare: number,
-  distanceKm: number,
-  tripType: string,
-  fallbackRate: number
+  _totalFare: number,
+  _distanceKm: number,
+  _tripType: string,
+  configuredPerKmRate: number
 ): number {
-  const effectiveDist = tripType === "round_trip" ? distanceKm * 2 : distanceKm;
-  return effectiveDist > 0 ? Math.round(totalFare / effectiveDist) : fallbackRate;
+  return configuredPerKmRate > 0 ? Math.round(configuredPerKmRate) : 120;
 }
 
 export async function handleCabFlowStep(

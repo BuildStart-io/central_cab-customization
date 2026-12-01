@@ -36,6 +36,7 @@ import {
 import {
   DEFAULT_PRICING,
   DEFAULT_SURCHARGES,
+  isSurchargeApplicableToVehicle,
   VehiclePricing,
   VehicleModel,
   PricingConfigMap,
@@ -339,28 +340,31 @@ export default function CreateManualOrderModal({
       calculated = Math.max(0, calculated - discount);
     }
 
-    // Condition & Terrain Surcharges (+)
-    if (isAc) {
+    // Condition & Terrain Surcharges (+) — scoped strictly to vehicles/models enabled in Admin Settings
+    const modelId = activeModel?.id;
+    if (isAc && isSurchargeApplicableToVehicle(surcharges, "ac_vehicles", selectedVehicleKey, modelId)) {
       const fixedAc = Number(surcharges?.ac_extra_charge ?? 1000);
       const perKmAc = Number(surcharges?.ac_rate_per_km ?? 0);
       calculated += fixedAc + perKmAc * effectiveDistance;
     }
-    if (isHighroof) {
+    if (isHighroof && isSurchargeApplicableToVehicle(surcharges, "highroof_vehicles", selectedVehicleKey, modelId)) {
       calculated += Number(surcharges?.highroof_extra_charge ?? 1500);
     }
-    if (isMountainArea) {
+    if (isMountainArea && isSurchargeApplicableToVehicle(surcharges, "mountain_vehicles", selectedVehicleKey, modelId)) {
       calculated += Number(surcharges?.mountain_area_extra_charge ?? 2000);
     }
-    if (isCountryArea) {
+    if (isCountryArea && isSurchargeApplicableToVehicle(surcharges, "country_vehicles", selectedVehicleKey, modelId)) {
       calculated += Number(surcharges?.country_area_extra_charge ?? 1000);
     }
-    if (isPeakSeason) {
+    if (isPeakSeason && isSurchargeApplicableToVehicle(surcharges, "peak_season_vehicles", selectedVehicleKey, modelId)) {
       calculated += Number(surcharges?.peak_season_extra_charge ?? 5000);
     }
 
     // Multi-Day Driver Charges (+) & Customer-Provided Facility Deductions (−)
-    const accommPerNight = Number(surcharges?.driver_accommodation_per_day ?? 2500);
-    const mealsPerNight = Number(surcharges?.driver_meals_per_day ?? 1500);
+    const accommAllowed = isSurchargeApplicableToVehicle(surcharges, "driver_accommodation_vehicles", selectedVehicleKey, modelId);
+    const mealsAllowed = isSurchargeApplicableToVehicle(surcharges, "driver_meals_vehicles", selectedVehicleKey, modelId);
+    const accommPerNight = accommAllowed ? Number(surcharges?.driver_accommodation_per_day ?? 2500) : 0;
+    const mealsPerNight = mealsAllowed ? Number(surcharges?.driver_meals_per_day ?? 1500) : 0;
     if (isMoreDay) {
       const nights = Math.max(1, Number(multiDayNights) || 1);
       // Add driver accommodation + meals for all overnight nights (Days - 1)
@@ -388,6 +392,7 @@ export default function CreateManualOrderModal({
     }
   }, [
     distanceKm,
+    selectedVehicleKey,
     activeModel,
     currentCategoryConfig,
     tripType,

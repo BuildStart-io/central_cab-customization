@@ -95,7 +95,24 @@ export interface TripConditionSurcharges {
   auto_apply_peak_season?: boolean;
   auto_apply_driver_accommodation?: boolean;
   auto_apply_driver_meals?: boolean;
+  // Target vehicle categories / models (e.g. "car", "van", "van:kdh_highroof") each surcharge applies to
+  ac_vehicles?: string[];
+  highroof_vehicles?: string[];
+  mountain_vehicles?: string[];
+  country_vehicles?: string[];
+  peak_season_vehicles?: string[];
+  driver_accommodation_vehicles?: string[];
+  driver_meals_vehicles?: string[];
 }
+
+export type SurchargeVehiclesField =
+  | "ac_vehicles"
+  | "highroof_vehicles"
+  | "mountain_vehicles"
+  | "country_vehicles"
+  | "peak_season_vehicles"
+  | "driver_accommodation_vehicles"
+  | "driver_meals_vehicles";
 
 export const DEFAULT_SURCHARGES: TripConditionSurcharges = {
   ac_extra_charge: 1000,
@@ -114,7 +131,31 @@ export const DEFAULT_SURCHARGES: TripConditionSurcharges = {
   auto_apply_peak_season: false,
   auto_apply_driver_accommodation: false,
   auto_apply_driver_meals: false,
+  ac_vehicles: ["car", "van", "bus"],
+  highroof_vehicles: ["van"],
+  mountain_vehicles: ["car", "van", "lorry", "bus"],
+  country_vehicles: ["car", "van", "lorry", "bus"],
+  peak_season_vehicles: ["car", "van", "lorry", "bus"],
+  driver_accommodation_vehicles: ["car", "van", "lorry", "bus"],
+  driver_meals_vehicles: ["car", "van", "lorry", "bus"],
 };
+
+// Shared helper to check if a given surcharge applies to a specific vehicle category / model
+export function isSurchargeApplicableToVehicle(
+  surcharges: Partial<TripConditionSurcharges> | undefined,
+  field: SurchargeVehiclesField,
+  vehicleSettingsKey: string,
+  modelId?: string
+): boolean {
+  const allowed =
+    surcharges && Array.isArray(surcharges[field])
+      ? (surcharges[field] as string[])
+      : (DEFAULT_SURCHARGES[field] as string[]) || [];
+  if (allowed.length === 0) return false;
+  if (allowed.includes(vehicleSettingsKey)) return true;
+  if (modelId && allowed.includes(`${vehicleSettingsKey}:${modelId}`)) return true;
+  return false;
+}
 
 export type PricingConfigMap = Record<string, any>;
 
@@ -1555,6 +1596,16 @@ export default function VehiclePricingSettings() {
                   <p className="text-[11px] text-muted-foreground">Optional additional per-km surcharge (e.g. Rs 10/km).</p>
                 </div>
               </div>
+              <SurchargeVehiclePicker
+                pricing={pricing}
+                selected={pricing._surcharges?.ac_vehicles ?? DEFAULT_SURCHARGES.ac_vehicles ?? []}
+                onChange={(next) =>
+                  setPricing((prev) => ({
+                    ...prev,
+                    _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, ac_vehicles: next },
+                  }))
+                }
+              />
             </CardContent>
           </Card>
 
@@ -1606,6 +1657,16 @@ export default function VehiclePricingSettings() {
                     }
                     className="h-9 text-xs font-medium"
                     placeholder="1500"
+                  />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.highroof_vehicles ?? DEFAULT_SURCHARGES.highroof_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highroof_vehicles: next },
+                      }))
+                    }
                   />
                 </div>
               </CardContent>
@@ -1659,9 +1720,19 @@ export default function VehiclePricingSettings() {
                     className="h-9 text-xs font-medium"
                     placeholder="2000"
                   />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.mountain_vehicles ?? DEFAULT_SURCHARGES.mountain_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, mountain_vehicles: next },
+                      }))
+                    }
+                  />
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 pt-2 border-t">
                   <div className="flex items-center justify-between gap-2">
                     <Label className="text-xs font-semibold">Country / Remote Area Surcharge (LKR)</Label>
                     <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-primary">
@@ -1698,6 +1769,16 @@ export default function VehiclePricingSettings() {
                     }
                     className="h-9 text-xs font-medium"
                     placeholder="1000"
+                  />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.country_vehicles ?? DEFAULT_SURCHARGES.country_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, country_vehicles: next },
+                      }))
+                    }
                   />
                 </div>
               </CardContent>
@@ -1751,9 +1832,19 @@ export default function VehiclePricingSettings() {
                     className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
                     placeholder="2500"
                   />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.driver_accommodation_vehicles ?? DEFAULT_SURCHARGES.driver_accommodation_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, driver_accommodation_vehicles: next },
+                      }))
+                    }
+                  />
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 pt-2 border-t">
                   <div className="flex items-center justify-between gap-2">
                     <Label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Driver Meals per Night (LKR)</Label>
                     <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-emerald-700 dark:text-emerald-300">
@@ -1790,6 +1881,16 @@ export default function VehiclePricingSettings() {
                     }
                     className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
                     placeholder="1500"
+                  />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.driver_meals_vehicles ?? DEFAULT_SURCHARGES.driver_meals_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, driver_meals_vehicles: next },
+                      }))
+                    }
                   />
                 </div>
               </CardContent>
@@ -1843,7 +1944,17 @@ export default function VehiclePricingSettings() {
                     className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
                     placeholder="5000"
                   />
-                  <p className="text-[11px] text-muted-foreground">When "Auto-Apply" is ticked, automatically added to WhatsApp Bot fare calculator & pre-ticked on new bookings.</p>
+                  <p className="text-[11px] text-muted-foreground">When "Auto-Apply" is ticked, automatically added ONLY to the selected vehicles below.</p>
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.peak_season_vehicles ?? DEFAULT_SURCHARGES.peak_season_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, peak_season_vehicles: next },
+                      }))
+                    }
+                  />
                 </div>
 
                 <div className="space-y-1.5">
@@ -1977,6 +2088,152 @@ export default function VehiclePricingSettings() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+// Reusable Per-Surcharge Vehicle Category & Model Selector (Client requested: choose which vehicles/models each surcharge applies to)
+function SurchargeVehiclePicker({
+  pricing,
+  selected,
+  onChange,
+}: {
+  pricing: PricingConfigMap;
+  selected: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const [showModels, setShowModels] = useState(false);
+
+  const vehicleCategories = Object.keys(pricing)
+    .filter(
+      (k) =>
+        k !== "_surcharges" &&
+        !k.startsWith("delivery_") &&
+        k !== "rent_a_car" &&
+        k !== "driver_hire" &&
+        pricing[k] &&
+        typeof pricing[k] === "object"
+    )
+    .map((key) => ({
+      key,
+      label: pricing[key]?.label || key,
+      icon: pricing[key]?.icon || "🚗",
+      models: (Array.isArray(pricing[key]?.models) ? pricing[key].models : []) as VehicleModel[],
+    }));
+
+  const selectedSet = new Set(selected || []);
+
+  const toggleKey = (targetKey: string) => {
+    const next = new Set(selectedSet);
+    if (next.has(targetKey)) next.delete(targetKey);
+    else next.add(targetKey);
+    onChange(Array.from(next));
+  };
+
+  const selectAllCategories = () => {
+    onChange(vehicleCategories.map((c) => c.key));
+  };
+
+  const clearAll = () => {
+    onChange([]);
+  };
+
+  const hasAnyModels = vehicleCategories.some((c) => c.models.length > 0);
+
+  return (
+    <div className="mt-2 p-2.5 rounded-lg border bg-slate-50/90 dark:bg-slate-900/60 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+          🎯 Apply to Vehicles / Models ({selectedSet.size} selected):
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={selectAllCategories}
+            className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20"
+          >
+            All
+          </button>
+          <button
+            type="button"
+            onClick={clearAll}
+            className="text-[10px] font-semibold px-1.5 py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
+          >
+            Clear
+          </button>
+          {hasAnyModels && (
+            <button
+              type="button"
+              onClick={() => setShowModels((v) => !v)}
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-muted"
+            >
+              {showModels ? "Hide Models ▲" : "Models ▾"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Vehicle Category Chips */}
+      <div className="flex flex-wrap gap-1.5">
+        {vehicleCategories.map((cat) => {
+          const isCatSelected = selectedSet.has(cat.key);
+          const hasSelectedChildModel = cat.models.some((m) => selectedSet.has(`${cat.key}:${m.id}`));
+          return (
+            <button
+              key={cat.key}
+              type="button"
+              onClick={() => toggleKey(cat.key)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                isCatSelected
+                  ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                  : hasSelectedChildModel
+                  ? "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-400"
+                  : "bg-white dark:bg-slate-950 text-muted-foreground border-border hover:bg-muted"
+              }`}
+              title={`Toggle ${cat.label} (all models)`}
+            >
+              <span>{cat.icon}</span>
+              <span>{cat.label}</span>
+              {isCatSelected && <span>✓</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Individual Model Chips (Optional Fine-Grained Selection) */}
+      {showModels && hasAnyModels && (
+        <div className="pt-2 border-t border-dashed space-y-1.5">
+          <div className="text-[10px] font-semibold text-muted-foreground">
+            Or pick specific vehicle models (untick the category above if you only want specific models):
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {vehicleCategories.map((cat) =>
+              cat.models.map((m) => {
+                const modelKey = `${cat.key}:${m.id}`;
+                const isSelected = selectedSet.has(modelKey) || selectedSet.has(cat.key);
+                const isDirectlySelected = selectedSet.has(modelKey);
+                return (
+                  <button
+                    key={modelKey}
+                    type="button"
+                    onClick={() => toggleKey(modelKey)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-all ${
+                      isDirectlySelected
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : isSelected
+                        ? "bg-primary/15 text-primary border-primary/40"
+                        : "bg-white dark:bg-slate-950 text-muted-foreground border-border hover:bg-muted"
+                    }`}
+                  >
+                    <span>{cat.icon}</span>
+                    <span>{m.name}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
