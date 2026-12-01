@@ -59,6 +59,42 @@ const VEHICLE_OPTIONS: { key: VehicleKey; label: string; icon: string }[] = [
   { key: "bus", label: "Bus", icon: "🚌" },
 ];
 
+const SRI_LANKA_DISTRICTS = [
+  "Ampara",
+  "Anuradhapura",
+  "Badulla",
+  "Batticaloa",
+  "Colombo",
+  "Galle",
+  "Gampaha",
+  "Hambantota",
+  "Jaffna",
+  "Kalutara",
+  "Kandy",
+  "Kegalle",
+  "Kilinochchi",
+  "Kurunegala",
+  "Mannar",
+  "Matale",
+  "Matara",
+  "Monaragala",
+  "Mullaitivu",
+  "Nuwara Eliya",
+  "Polonnaruwa",
+  "Puttalam",
+  "Ratnapura",
+  "Trincomalee",
+  "Vavuniya",
+];
+
+function buildDistrictVillageLocation(district: string, village: string): string {
+  const d = district.trim();
+  const v = village.trim();
+  if (v && d) return `${v}, ${d}`;
+  if (d) return d;
+  return v;
+}
+
 export default function CreateManualOrderModal({
   isOpen,
   onClose,
@@ -77,6 +113,10 @@ export default function CreateManualOrderModal({
   // Route Details
   const [pickupAddress, setPickupAddress] = useState("");
   const [dropoffAddress, setDropoffAddress] = useState("");
+  const [pickupDistrict, setPickupDistrict] = useState("");
+  const [pickupVillage, setPickupVillage] = useState("");
+  const [dropoffDistrict, setDropoffDistrict] = useState("");
+  const [dropoffVillage, setDropoffVillage] = useState("");
   const [distanceKm, setDistanceKm] = useState<number>(0);
   const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
   const [distanceSource, setDistanceSource] = useState<string | null>(null);
@@ -234,14 +274,37 @@ export default function CreateManualOrderModal({
     }
   }, [distanceKm, activeModel, currentCategoryConfig, tripType, isFareOverridden, isAc, isHighroof, isPeakSeason, isDAccommodation, isDMeals, pricingConfig]);
 
-  // System Extra per KM rate
+  // System Extra per KM rate strictly comes from configured vehicle/model per_km_rate in Settings
+  // (Never inflated by condition/facility surcharges like AC, Highroof, Peak Season, etc.)
   const systemExtraKmRate = useMemo(() => {
-    const mult = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
-    const eff = tripType === "round_trip" ? Number(distanceKm) * mult : Number(distanceKm);
-    return eff > 0 && systemCalculatedFare > 0
-      ? Math.round(systemCalculatedFare / eff)
-      : Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 120;
-  }, [distanceKm, tripType, systemCalculatedFare, pricingConfig, activeModel, currentCategoryConfig]);
+    const configuredRate = Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate);
+    return configuredRate > 0 ? configuredRate : 120;
+  }, [activeModel, currentCategoryConfig]);
+
+  // Auto-calculate distance silently when District / Village selectors populate both Pickup & Drop-off
+  useEffect(() => {
+    if (!pickupDistrict && !pickupVillage && !dropoffDistrict && !dropoffVillage) return;
+    if (!pickupAddress.trim() || !dropoffAddress.trim()) return;
+    const timer = setTimeout(async () => {
+      try {
+        setIsCalculatingDistance(true);
+        const { data, error } = await supabase.functions.invoke("resolve-location-central_cab", {
+          body: { from: pickupAddress.trim(), to: dropoffAddress.trim() },
+        });
+        if (!error && data?.ok && data.distance_km) {
+          const km = Number(data.distance_km);
+          setDistanceKm(km);
+          setIsFareOverridden(false);
+          setDistanceSource(`${data.source || "OSRM Road Routing"} (${km} KM)`);
+        }
+      } catch (e) {
+        console.warn("Auto distance from district/village notice:", e);
+      } finally {
+        setIsCalculatingDistance(false);
+      }
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [pickupDistrict, pickupVillage, dropoffDistrict, dropoffVillage, pickupAddress, dropoffAddress]);
 
   // Auto-calculate distance via resolve-location-central_cab
   const handleCalculateDistance = async () => {
@@ -378,17 +441,13 @@ export default function CreateManualOrderModal({
           ? (combinedCalStr || scheduledTime.trim() || "Scheduled")
           : "Immediate (Now)";
 
-      const multiplier = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
       const effectiveDistance = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
       const effectiveFare = manualTotalFare !== null ? Number(manualTotalFare) : Number(totalFare || systemCalculatedFare || 0);
-      const effDistForExtra = tripType === "round_trip" ? effectiveDistance * multiplier : effectiveDistance;
       const computedExtraKm =
         manualExtraKmRate !== null
           ? Number(manualExtraKmRate)
           : extraKmOverride !== null
           ? extraKmOverride
-          : effDistForExtra > 0 && effectiveFare > 0
-          ? Math.round(effectiveFare / effDistForExtra)
           : systemExtraKmRate;
 
       // Custom fields payload
@@ -511,6 +570,10 @@ export default function CreateManualOrderModal({
     setCustomerPhone("");
     setPickupAddress("");
     setDropoffAddress("");
+    setPickupDistrict("");
+    setPickupVillage("");
+    setDropoffDistrict("");
+    setDropoffVillage("");
     setDistanceKm(0);
     setDistanceSource(null);
     setSelectedVehicleKey("car");
@@ -647,27 +710,91 @@ export default function CreateManualOrderModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
                   Pickup Location (From) *
                 </Label>
                 <Input
                   value={pickupAddress}
                   onChange={(e) => setPickupAddress(e.target.value)}
-                  placeholder="e.g. Colombo Fort or Batticaloa town"
+                  placeholder="Location name or Google Maps link"
                   className="h-8 text-xs"
                 />
+                {/* District + Town/Village (ගම) Underneath Pickup */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={pickupDistrict}
+                    onChange={(e) => {
+                      const d = e.target.value;
+                      setPickupDistrict(d);
+                      const combined = buildDistrictVillageLocation(d, pickupVillage);
+                      if (combined) setPickupAddress(combined);
+                    }}
+                    className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
+                    title="Select Pickup District (works even without village)"
+                  >
+                    <option value="">District (දිස්ත්‍රික්කය)</option>
+                    {SRI_LANKA_DISTRICTS.map((dist) => (
+                      <option key={dist} value={dist}>
+                        {dist}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    value={pickupVillage}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setPickupVillage(v);
+                      const combined = buildDistrictVillageLocation(pickupDistrict, v);
+                      if (combined) setPickupAddress(combined);
+                    }}
+                    placeholder="Town / Village (ගම)"
+                    className="h-7 text-[11px]"
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label className="text-xs text-red-700 dark:text-red-400 font-semibold">
                   Drop-off Location (To) {serviceType === "rent_a_car" ? "(Optional)" : "*"}
                 </Label>
                 <Input
                   value={dropoffAddress}
                   onChange={(e) => setDropoffAddress(e.target.value)}
-                  placeholder="e.g. Kandy Clock Tower"
+                  placeholder="Destination name or Google Maps link"
                   className="h-8 text-xs"
                 />
+                {/* District + Town/Village (ගම) Underneath Drop-off */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={dropoffDistrict}
+                    onChange={(e) => {
+                      const d = e.target.value;
+                      setDropoffDistrict(d);
+                      const combined = buildDistrictVillageLocation(d, dropoffVillage);
+                      if (combined) setDropoffAddress(combined);
+                    }}
+                    className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
+                    title="Select Drop-off District (works even without village)"
+                  >
+                    <option value="">District (දිස්ත්‍රික්කය)</option>
+                    {SRI_LANKA_DISTRICTS.map((dist) => (
+                      <option key={dist} value={dist}>
+                        {dist}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    value={dropoffVillage}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setDropoffVillage(v);
+                      const combined = buildDistrictVillageLocation(dropoffDistrict, v);
+                      if (combined) setDropoffAddress(combined);
+                    }}
+                    placeholder="Town / Village (ගම)"
+                    className="h-7 text-[11px]"
+                  />
+                </div>
               </div>
             </div>
 
@@ -767,33 +894,33 @@ export default function CreateManualOrderModal({
               </div>
             )}
 
-            {/* Dual Fare Summary: System Calculation (Top) vs Manual Calculation (Bottom) */}
-            <div className="rounded-xl border bg-slate-50/80 dark:bg-slate-900/60 p-3.5 space-y-3 mt-2 shadow-xs">
+            {/* Dual Fare Summary: Full Dark Container + High-Contrast White/Black Value Boxes */}
+            <div className="rounded-xl border-2 border-slate-700 bg-slate-900 text-white p-3.5 sm:p-4 space-y-3 mt-2 shadow-md">
               {/* Row 1: System Calculation (Auto Reference) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-700 border-dashed">
                 <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-300 font-bold text-xs px-2.5 py-0.5">
+                  <Badge variant="outline" className="bg-sky-950/80 text-sky-300 border-sky-600 font-bold text-xs px-2.5 py-0.5">
                     🖥️ System Calculation (Auto Reference)
                   </Badge>
-                  <span className="text-[11px] text-muted-foreground font-medium">
+                  <span className="text-[11px] text-slate-300 font-medium">
                     ({tripType === "round_trip" ? "Round Trip" : "One Way"})
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
-                  <div>
-                    <span className="text-muted-foreground mr-1">Distance:</span>
-                    <span className="font-bold font-mono text-slate-800 dark:text-slate-100">{distanceKm} KM</span>
+                <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold">
+                  <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-600">Distance:</span>
+                    <span className="font-black font-mono text-black">{distanceKm} KM</span>
                   </div>
-                  <div>
-                    <span className="text-muted-foreground mr-1">System Fare:</span>
-                    <span className="font-black font-mono text-emerald-700 dark:text-emerald-400">
+                  <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-600">System Fare:</span>
+                    <span className="font-black font-mono text-black">
                       LKR {systemCalculatedFare.toLocaleString("en-US")}
                     </span>
                   </div>
-                  <div>
-                    <span className="text-muted-foreground mr-1">Extra/KM:</span>
-                    <span className="font-bold font-mono text-amber-700 dark:text-amber-400">
+                  <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-600">Extra/KM:</span>
+                    <span className="font-black font-mono text-black">
                       Rs. {systemExtraKmRate}
                     </span>
                   </div>
@@ -804,18 +931,18 @@ export default function CreateManualOrderModal({
               <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-300 font-bold text-xs px-2.5 py-0.5">
+                    <Badge variant="outline" className="bg-amber-950/80 text-amber-300 border-amber-500 font-bold text-xs px-2.5 py-0.5">
                       ✍️ Manual Calculation (Custom Override)
                     </Badge>
                   </div>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-[10px] text-slate-300">
                     Enter custom values below to override system calculations. Leave blank to use System values.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="flex items-center gap-1.5">
-                    <Label className="text-xs font-bold text-muted-foreground">Manual KM:</Label>
+                    <Label className="text-xs font-bold text-slate-200">Manual KM:</Label>
                     <Input
                       type="number"
                       min="0"
@@ -823,34 +950,34 @@ export default function CreateManualOrderModal({
                       placeholder={String(distanceKm)}
                       value={manualDistanceKm !== null ? manualDistanceKm : ""}
                       onChange={(e) => setManualDistanceKm(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
-                      className="w-20 h-8 text-xs font-bold font-mono text-center bg-white dark:bg-slate-900 border"
+                      className="w-20 h-8 text-xs font-black font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
                       title="Enter custom KM to override route distance"
                     />
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <Label className="text-xs font-bold text-muted-foreground">Manual Fare (LKR):</Label>
+                    <Label className="text-xs font-bold text-slate-200">Manual Fare (LKR):</Label>
                     <Input
                       type="number"
                       min="0"
                       placeholder={String(systemCalculatedFare)}
                       value={manualTotalFare !== null ? manualTotalFare : ""}
                       onChange={(e) => setManualTotalFare(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
-                      className="w-28 h-8 font-black text-xs font-mono text-center text-emerald-700 dark:text-emerald-400 bg-white dark:bg-slate-900 border"
+                      className="w-28 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
                       title="Enter custom fare to override system calculated fare"
                     />
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <Label className="text-xs font-bold text-muted-foreground">Extra/KM (Rs):</Label>
+                    <Label className="text-xs font-bold text-slate-200">Extra/KM (Rs):</Label>
                     <Input
                       type="number"
                       min="0"
                       placeholder={String(systemExtraKmRate)}
                       value={manualExtraKmRate !== null ? manualExtraKmRate : ""}
                       onChange={(e) => setManualExtraKmRate(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
-                      className="w-20 h-8 text-xs font-bold font-mono text-center text-amber-700 dark:text-amber-400 bg-white dark:bg-slate-900 border"
-                      title="Enter custom extra per KM rate to override auto rate"
+                      className="w-20 h-8 text-xs font-black font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                      title="Enter custom extra per KM rate to override configured rate"
                     />
                   </div>
 
@@ -864,7 +991,7 @@ export default function CreateManualOrderModal({
                         setManualTotalFare(null);
                         setManualExtraKmRate(null);
                       }}
-                      className="h-8 px-2 text-[11px] text-muted-foreground hover:text-red-500 font-semibold"
+                      className="h-8 px-2 text-[11px] text-rose-300 hover:text-white hover:bg-rose-900/60 font-semibold"
                       title="Reset manual fields back to system values"
                     >
                       Clear Manual

@@ -31,6 +31,7 @@ import {
   Trash2,
   RotateCcw,
   Search,
+  MessageSquare,
 } from "lucide-react";
 import { CabOrder } from "./CabOrdersList";
 import { DriverGroup } from "./CabSystemSettings";
@@ -196,6 +197,42 @@ const BASE_CATEGORIES: CategoryMeta[] = [
   { key: "lorry", label: "Lorry", icon: "🚚", settingsKey: "lorry" },
   { key: "bus", label: "Bus", icon: "🚌", settingsKey: "bus" },
 ];
+
+const SRI_LANKA_DISTRICTS = [
+  "Ampara",
+  "Anuradhapura",
+  "Badulla",
+  "Batticaloa",
+  "Colombo",
+  "Galle",
+  "Gampaha",
+  "Hambantota",
+  "Jaffna",
+  "Kalutara",
+  "Kandy",
+  "Kegalle",
+  "Kilinochchi",
+  "Kurunegala",
+  "Mannar",
+  "Matale",
+  "Matara",
+  "Monaragala",
+  "Mullaitivu",
+  "Nuwara Eliya",
+  "Polonnaruwa",
+  "Puttalam",
+  "Ratnapura",
+  "Trincomalee",
+  "Vavuniya",
+];
+
+function buildDistrictVillageLocation(district: string, village: string): string {
+  const d = district.trim();
+  const v = village.trim();
+  if (v && d) return `${v}, ${d}`;
+  if (d) return d;
+  return v;
+}
 
 function detectVehicleCategory(rawVehicle: string): VehicleCategoryKey {
   const v = (rawVehicle || "").toLowerCase();
@@ -505,17 +542,28 @@ export default function OrderDetailDispatchCard({
   // Route & Date & Distance State
   const [fromLoc, setFromLoc] = useState(order.pickup_address || "");
   const [toLoc, setToLoc] = useState(order.dropoff_address || "");
+  const [fromDistrict, setFromDistrict] = useState("");
+  const [fromVillage, setFromVillage] = useState("");
+  const [toDistrict, setToDistrict] = useState("");
+  const [toVillage, setToVillage] = useState("");
   const [fromDate, setFromDate] = useState(initialFromDate);
   const [toDate, setToDate] = useState(initialToDate);
   const [distanceKm, setDistanceKm] = useState<number>(order.distance_km || 0);
-  const [extraKmRateOverride, setExtraKmRateOverride] = useState<number | null>(
-    order.custom_fields?.extra_km_rate ? Number(order.custom_fields.extra_km_rate) : null
-  );
+  const [extraKmRateOverride, setExtraKmRateOverride] = useState<number | null>(null);
 
   // Dual Fare / Calculation Overrides (Client requested: System Calculation vs Manual Calculation)
-  const [manualDistanceKm, setManualDistanceKm] = useState<number | null>(null);
-  const [manualFareOverride, setManualFareOverride] = useState<number | null>(null);
-  const [manualExtraKmOverride, setManualExtraKmOverride] = useState<number | null>(null);
+  const [manualDistanceKm, setManualDistanceKm] = useState<number | null>(
+    order.custom_fields?.manual_distance_km != null ? Number(order.custom_fields.manual_distance_km) : null
+  );
+  const [manualFareOverride, setManualFareOverride] = useState<number | null>(
+    order.custom_fields?.manual_fare != null ? Number(order.custom_fields.manual_fare) : null
+  );
+  const [manualExtraKmOverride, setManualExtraKmOverride] = useState<number | null>(
+    order.custom_fields?.manual_extra_km != null ? Number(order.custom_fields.manual_extra_km) : null
+  );
+
+  // Send Customer quotation loading state
+  const [isSendingCustomer, setIsSendingCustomer] = useState(false);
 
   // Checkbox Attributes State
   const [isAc, setIsAc] = useState(Boolean(order.custom_fields?.is_ac));
@@ -534,6 +582,10 @@ export default function OrderDetailDispatchCard({
   const handleResetForm = () => {
     setFromLoc("");
     setToLoc("");
+    setFromDistrict("");
+    setFromVillage("");
+    setToDistrict("");
+    setToVillage("");
     setDistanceKm(0);
     setManualDistanceKm(null);
     setManualFareOverride(null);
@@ -683,17 +735,29 @@ export default function OrderDetailDispatchCard({
     order.total_fare ||
     0;
 
+  // Extra/KM rate strictly comes from the configured vehicle/model per_km_rate in Settings
+  // (Never inflated by condition/facility surcharges like AC, Mountain, Peak Season, etc.)
   const calculatedExtraKmRate = useMemo(() => {
-    const d = Number(distanceKm) || 0;
-    const f = Number(activeFareForExtra) || 0;
-    const multiplier = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
-    const effDist = isRoundTrip ? d * multiplier : d;
-    if (effDist > 0 && f > 0) return Math.round(f / effDist);
+    const catMeta = allCategories.find((c) => c.key === activeVehicleCategory) || allCategories[0];
+    const settingsKey = catMeta?.settingsKey || "car";
+    const catConf = pricingConfig[settingsKey] || DEFAULT_PRICING[settingsKey];
+    const models =
+      Array.isArray(catConf?.models) && catConf.models.length > 0
+        ? catConf.models
+        : DEFAULT_PRICING[settingsKey]?.models || [];
+    const selectedId = selectedVarIds[activeVehicleCategory];
+    const matchedModel = models.find((m) => m.id === selectedId) || models[0];
+    const configuredRate = Number(matchedModel?.per_km_rate ?? catConf?.per_km_rate);
+    if (configuredRate > 0) return configuredRate;
     return Number(order.per_km_rate) || 120;
-  }, [distanceKm, activeFareForExtra, isRoundTrip, pricingConfig, order.per_km_rate]);
+  }, [activeVehicleCategory, allCategories, pricingConfig, selectedVarIds, order.per_km_rate]);
 
   const effectiveExtraKmRate =
-    extraKmRateOverride !== null ? extraKmRateOverride : calculatedExtraKmRate;
+    manualExtraKmOverride !== null
+      ? manualExtraKmOverride
+      : extraKmRateOverride !== null
+      ? extraKmRateOverride
+      : calculatedExtraKmRate;
 
   // Recalculate variations for distance, pricing, or trip condition changes
   const updateVariationsForDistance = (km: number) => {
@@ -1154,16 +1218,12 @@ export default function OrderDetailDispatchCard({
 
     const effectiveDist = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
     const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
-    const multiplier = Number(pricingConfig._surcharges?.round_trip_multiplier) || 2;
-    const effDist = isRoundTrip ? effectiveDist * multiplier : effectiveDist;
     const extraKmVal =
       manualExtraKmOverride !== null
         ? manualExtraKmOverride
         : extraKmRateOverride !== null
         ? extraKmRateOverride
-        : effDist > 0 && Number(effectiveFare) > 0
-        ? Math.round(Number(effectiveFare) / effDist)
-        : effectiveExtraKmRate;
+        : calculatedExtraKmRate;
 
     return `🚖 *CENTRAL CAB - HIRE ASSIGNMENT*
 ━━━━━━━━━━━━━━━━━━━━
@@ -1180,6 +1240,89 @@ ${vIcon} *Vehicle Required:* ${vehicleCategory} (${variationName})
 📞 *Contact Hotline:* 0775996191
 ━━━━━━━━━━━━━━━━━━━━
 Reply to this message with your Driver Name & Vehicle Number to confirm assignment! ${vIcon}💨`;
+  };
+
+  // Send Booking Summary / Quotation directly to Customer on WhatsApp before dispatching to drivers
+  const handleSendToCustomer = async (
+    vehicleCategory: string,
+    variationName: string,
+    fare: number
+  ) => {
+    const cleanCustomerPhone = (order.whatsapp_phone || order.customer_phone || "").trim();
+    if (!cleanCustomerPhone) {
+      toast({
+        title: "Customer Phone Missing",
+        description: "No WhatsApp phone number found for this customer.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      setIsSendingCustomer(true);
+
+      const dateStr = fromDate || "Today / Immediate";
+      const dateLine =
+        toDate && toDate !== "Same Day" && toDate !== "1 Day"
+          ? fromDate.toLowerCase().includes(toDate.toLowerCase())
+            ? fromDate
+            : `${dateStr} (${toDate})`
+          : dateStr;
+
+      const vLower = vehicleCategory.toLowerCase();
+      let vIcon = "🚗";
+      if (vLower.includes("bike") || vLower.includes("motor")) vIcon = "🏍️";
+      else if (vLower.includes("three") || vLower.includes("tuk")) vIcon = "🛺";
+      else if (vLower.includes("van")) vIcon = "🚐";
+      else if (vLower.includes("lorry") || vLower.includes("truck") || vLower.includes("dimo")) vIcon = "🚚";
+      else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
+
+      const effectiveDist = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
+      const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
+      const extraKmVal =
+        manualExtraKmOverride !== null
+          ? manualExtraKmOverride
+          : extraKmRateOverride !== null
+          ? extraKmRateOverride
+          : calculatedExtraKmRate;
+
+      const customerSummaryMsg = `🚖 *CENTRAL CAB - BOOKING SUMMARY*
+━━━━━━━━━━━━━━━━━━━━
+📌 *Order Code:* #${order.order_code}
+📍 *From:* ${fromLoc || "N/A"}
+🏁 *To:* ${toLoc || "N/A"}
+📅 *Date / Time:* ${dateLine}
+🛣️ *Distance:* ${effectiveDist} KM
+${vIcon} *Vehicle:* ${vehicleCategory} (${variationName})
+💰 *Estimated Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
+➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
+📋 *Trip Conditions:* ${tripAttributesLabel}
+━━━━━━━━━━━━━━━━━━━━
+Please reply *OK* to confirm this booking summary so we can assign a driver for you! 🙏
+📞 *Hotline:* 0775996191`;
+
+      const { error } = await supabase.functions.invoke("send-whatsapp-central_cab", {
+        body: {
+          to: cleanCustomerPhone,
+          message: customerSummaryMsg,
+        },
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "✅ Summary Sent to Customer!",
+        description: `Booking quotation sent to ${order.customer_name} (${cleanCustomerPhone}) via WhatsApp.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: "Failed to Send to Customer",
+        description: err.message || "Could not send WhatsApp summary to customer.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSendingCustomer(false);
+    }
   };
 
   // Save changes to database and notify customer of the update
@@ -1703,6 +1846,38 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                     className="h-8 text-xs font-medium"
                   />
                 </div>
+                {/* District + Town/Village (ගම) Selector Underneath From */}
+                <div className="grid grid-cols-2 gap-1.5 ml-14 pt-0.5">
+                  <select
+                    value={fromDistrict}
+                    onChange={(e) => {
+                      const d = e.target.value;
+                      setFromDistrict(d);
+                      const combined = buildDistrictVillageLocation(d, fromVillage);
+                      if (combined) handleFromChange(combined);
+                    }}
+                    className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
+                    title="Select Pickup District (works even without village)"
+                  >
+                    <option value="">District (දිස්ත්‍රික්කය)</option>
+                    {SRI_LANKA_DISTRICTS.map((dist) => (
+                      <option key={dist} value={dist}>
+                        {dist}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    value={fromVillage}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setFromVillage(v);
+                      const combined = buildDistrictVillageLocation(fromDistrict, v);
+                      if (combined) handleFromChange(combined);
+                    }}
+                    placeholder="Town / Village (ගම - Optional)"
+                    className="h-7 text-[11px]"
+                  />
+                </div>
                 {fromResolved?.coords ? (
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono ml-14 flex items-center gap-1">
                     <span>📍</span>
@@ -1737,6 +1912,38 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                     onChange={(e) => handleToChange(e.target.value)}
                     placeholder="Dropoff destination name or Google/Apple Maps link"
                     className="h-8 text-xs font-medium"
+                  />
+                </div>
+                {/* District + Town/Village (ගම) Selector Underneath To */}
+                <div className="grid grid-cols-2 gap-1.5 ml-10 pt-0.5">
+                  <select
+                    value={toDistrict}
+                    onChange={(e) => {
+                      const d = e.target.value;
+                      setToDistrict(d);
+                      const combined = buildDistrictVillageLocation(d, toVillage);
+                      if (combined) handleToChange(combined);
+                    }}
+                    className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
+                    title="Select Drop-off District (works even without village)"
+                  >
+                    <option value="">District (දිස්ත්‍රික්කය)</option>
+                    {SRI_LANKA_DISTRICTS.map((dist) => (
+                      <option key={dist} value={dist}>
+                        {dist}
+                      </option>
+                    ))}
+                  </select>
+                  <Input
+                    value={toVillage}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setToVillage(v);
+                      const combined = buildDistrictVillageLocation(toDistrict, v);
+                      if (combined) handleToChange(combined);
+                    }}
+                    placeholder="Town / Village (ගම - Optional)"
+                    className="h-7 text-[11px]"
                   />
                 </div>
                 {toResolved?.coords ? (
@@ -1812,53 +2019,53 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
             </div>
           </div>
 
-          {/* Dual Calculation Card (Client requested: System Calculation vs Manual Calculation) */}
-          <div className="rounded-xl border-2 border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 p-3 sm:p-4 space-y-3">
-            {/* Row 1: System Auto Calculation (Reference) */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pb-2.5 border-b border-dashed">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+          {/* Dual Calculation Card — Full Dark Container + High-Contrast White/Black Value Boxes */}
+          <div className="rounded-xl border-2 border-slate-700 bg-slate-900 text-white p-3.5 sm:p-4 space-y-3 shadow-md">
+            {/* Row 1: System Auto Calculation (Pure Reference — Never Overwritten by Manual Edits) */}
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pb-3 border-b border-slate-700 border-dashed">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
                   🖥️ System Calculation:
                 </span>
-                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border rounded-lg px-2.5 py-1">
-                  <span className="text-[11px] font-bold text-muted-foreground">Dist:</span>
-                  <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{distanceKm} Km</span>
+                <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+                  <span className="text-[11px] font-bold text-slate-600">Dist:</span>
+                  <span className="text-sm font-black font-mono text-black">{distanceKm} Km</span>
                 </div>
-                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border rounded-lg px-2.5 py-1">
-                  <span className="text-[11px] font-bold text-muted-foreground">Fare:</span>
-                  <span className="text-sm font-black font-mono text-emerald-700 dark:text-emerald-400">
+                <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+                  <span className="text-[11px] font-bold text-slate-600">Fare:</span>
+                  <span className="text-sm font-black font-mono text-black">
                     Rs {Number(categoryPrices[activeVehicleCategory] || activeFareForExtra || 0).toLocaleString("en-US")}
                   </span>
                 </div>
-                <div className="flex items-center gap-1 bg-white dark:bg-slate-900 border rounded-lg px-2.5 py-1">
-                  <span className="text-[11px] font-bold text-muted-foreground">Extra/KM:</span>
-                  <span className="text-sm font-black font-mono text-amber-700 dark:text-amber-400">Rs {calculatedExtraKmRate}</span>
+                <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+                  <span className="text-[11px] font-bold text-slate-600">Extra/KM:</span>
+                  <span className="text-sm font-black font-mono text-black">Rs {calculatedExtraKmRate}</span>
                 </div>
 
                 {isCalculatingDistance ? (
-                  <div className="flex items-center gap-1 text-xs text-primary font-medium animate-pulse">
+                  <div className="flex items-center gap-1 text-xs text-sky-300 font-medium animate-pulse">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     <span>Calculating...</span>
                   </div>
                 ) : calculationSource ? (
-                  <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-300">
+                  <Badge variant="outline" className="text-[11px] font-semibold text-emerald-200 bg-emerald-950/70 border-emerald-600">
                     ✨ {calculationSource}
                   </Badge>
                 ) : fromCoords && toCoords ? (
-                  <Badge variant="outline" className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border-emerald-200">
+                  <Badge variant="outline" className="text-[11px] font-semibold text-emerald-200 bg-emerald-950/70 border-emerald-600">
                     ✨ Auto Map Link
                   </Badge>
                 ) : null}
               </div>
 
               {/* Trip Direction: One-Way vs Up & Down (Round Trip) */}
-              <div className="flex items-center gap-1 bg-muted/80 p-1 rounded-lg border shrink-0">
+              <div className="flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 shrink-0">
                 <Button
                   type="button"
                   variant={!isRoundTrip ? "default" : "ghost"}
                   size="sm"
                   onClick={() => setTripTypeOverride("one_way")}
-                  className={`h-7 text-xs font-bold px-3 ${!isRoundTrip ? "shadow-xs" : "text-muted-foreground"}`}
+                  className={`h-7 text-xs font-bold px-3 ${!isRoundTrip ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                 >
                   ➡️ One-Way
                 </Button>
@@ -1867,22 +2074,22 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                   variant={isRoundTrip ? "default" : "ghost"}
                   size="sm"
                   onClick={() => setTripTypeOverride("round_trip")}
-                  className={`h-7 text-xs font-bold px-3 ${isRoundTrip ? "shadow-xs bg-amber-600 text-white hover:bg-amber-700" : "text-muted-foreground"}`}
+                  className={`h-7 text-xs font-bold px-3 ${isRoundTrip ? "shadow-xs bg-amber-500 text-black hover:bg-amber-400" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                 >
                   🔄 Up & Down (Round Trip)
                 </Button>
               </div>
             </div>
 
-            {/* Row 2: Manual Calculation / Custom Override */}
+            {/* Row 2: Manual Calculation / Custom Override (Strictly Isolated from System Row) */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pt-0.5">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs font-black uppercase tracking-wider text-primary flex items-center gap-1.5">
+                <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
                   ✍️ Manual Calculation:
                 </span>
 
                 <div className="flex items-center gap-1.5">
-                  <Label className="text-xs font-bold text-muted-foreground">Manual KM:</Label>
+                  <Label className="text-xs font-bold text-slate-200">Manual KM:</Label>
                   <Input
                     type="number"
                     min="0"
@@ -1891,15 +2098,14 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                     onChange={(e) => {
                       const val = e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0);
                       setManualDistanceKm(val);
-                      if (val !== null) handleDistanceChange(val);
                     }}
-                    className="w-24 h-8 text-xs font-bold font-mono text-center bg-white dark:bg-slate-900 border"
-                    title="Enter custom KM to override route distance"
+                    className="w-24 h-8 text-xs font-black font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                    title="Enter custom KM to override route distance (does not change System Calculation)"
                   />
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <Label className="text-xs font-bold text-muted-foreground">Manual Fare (Rs):</Label>
+                  <Label className="text-xs font-bold text-slate-200">Manual Fare (Rs):</Label>
                   <Input
                     type="number"
                     min="0"
@@ -1908,29 +2114,26 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                     onChange={(e) => {
                       const val = e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0);
                       setManualFareOverride(val);
-                      if (val !== null) {
-                        setCategoryPrices((prev) => ({ ...prev, [activeVehicleCategory]: val }));
-                      }
                     }}
-                    className="w-28 h-8 font-black text-xs font-mono text-center text-emerald-700 dark:text-emerald-400 bg-white dark:bg-slate-900 border"
+                    className="w-28 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
                     title="Enter custom fare to override system calculation"
                   />
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <Label className="text-xs font-bold text-muted-foreground">Extra/KM (Rs):</Label>
+                  <Label className="text-xs font-bold text-slate-200">Extra/KM (Rs):</Label>
                   <Input
                     type="number"
                     min="0"
-                    placeholder={String(effectiveExtraKmRate)}
+                    placeholder={String(calculatedExtraKmRate)}
                     value={manualExtraKmOverride !== null ? manualExtraKmOverride : (extraKmRateOverride !== null ? extraKmRateOverride : "")}
                     onChange={(e) => {
                       const val = e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0);
                       setManualExtraKmOverride(val);
                       setExtraKmRateOverride(val);
                     }}
-                    className="w-20 h-8 text-xs font-bold font-mono text-center text-amber-700 dark:text-amber-400 bg-white dark:bg-slate-900 border"
-                    title="Enter custom extra per KM rate to override auto rate"
+                    className="w-20 h-8 text-xs font-black font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                    title="Enter custom extra per KM rate to override configured rate"
                   />
                 </div>
 
@@ -1945,7 +2148,7 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                       setManualExtraKmOverride(null);
                       setExtraKmRateOverride(null);
                     }}
-                    className="h-8 px-2 text-[11px] text-muted-foreground hover:text-red-500 font-semibold"
+                    className="h-8 px-2 text-[11px] text-rose-300 hover:text-white hover:bg-rose-900/60 font-semibold"
                     title="Reset manual inputs back to system values"
                   >
                     Clear Manual
@@ -1954,7 +2157,7 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
               </div>
 
               {(manualDistanceKm !== null || manualFareOverride !== null || manualExtraKmOverride !== null) && (
-                <Badge variant="outline" className="text-[11px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-950/40 border-amber-300">
+                <Badge variant="outline" className="text-[11px] font-bold text-amber-300 bg-amber-950/70 border-amber-500">
                   ⚡ Manual Override Active
                 </Badge>
               )}
@@ -2356,9 +2559,13 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                     setCategoryPrices((prev) => ({ ...prev, [activeVehicleCategory]: v.price }));
                   }
                 }}
-                currentPrice={currentPrice}
+                currentPrice={manualFareOverride !== null ? manualFareOverride : currentPrice}
                 onChangePrice={(price) => {
-                  setCategoryPrices((prev) => ({ ...prev, [activeVehicleCategory]: price }));
+                  if (manualFareOverride !== null) {
+                    setManualFareOverride(price);
+                  } else {
+                    setCategoryPrices((prev) => ({ ...prev, [activeVehicleCategory]: price }));
+                  }
                 }}
                 hireMessage={generateHireMessage(
                   activeMeta.label,
@@ -2372,6 +2579,14 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
                     currentPrice
                   )
                 }
+                onSendCustomer={() =>
+                  handleSendToCustomer(
+                    activeMeta.label,
+                    currentVariationName,
+                    currentPrice
+                  )
+                }
+                isSendingCustomer={isSendingCustomer}
                 onOpenAssignModal={() => setIsAssignModalOpen(true)}
                 isSending={sendingCategory === activeMeta.label}
                 isCancelled={isCancelled}
@@ -2424,6 +2639,8 @@ interface VehicleDispatchSectionProps {
   onChangePrice: (val: number) => void;
   hireMessage: string;
   onSend: () => void;
+  onSendCustomer?: () => void;
+  isSendingCustomer?: boolean;
   onOpenAssignModal?: () => void;
   isSending: boolean;
   isCancelled?: boolean;
@@ -2440,6 +2657,8 @@ function VehicleDispatchSection({
   onChangePrice,
   hireMessage,
   onSend,
+  onSendCustomer,
+  isSendingCustomer,
   onOpenAssignModal,
   isSending,
   isCancelled,
@@ -2520,19 +2739,43 @@ function VehicleDispatchSection({
             </div>
           </div>
 
-          {/* Price & Send Button Footer Matching PDF */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-blue-200 dark:border-blue-900">
+          {/* Price & Action Buttons Footer (Send Customer, Assign Driver, Send to Groups) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-blue-200 dark:border-blue-900">
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Rs</span>
               <Input
                 type="number"
                 value={currentPrice || ""}
                 onChange={(e) => onChangePrice(Number(e.target.value) || 0)}
-                className="w-24 sm:w-28 h-8 text-xs font-mono font-black bg-white dark:bg-slate-900"
+                className="w-24 sm:w-28 h-8 text-xs font-mono font-black bg-white text-black border border-slate-300"
               />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onSendCustomer && (
+                <Button
+                  onClick={onSendCustomer}
+                  disabled={isSendingCustomer || isCancelled}
+                  type="button"
+                  variant="outline"
+                  className="gap-1.5 text-xs font-bold border-blue-600 text-blue-700 dark:text-blue-300 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/50 shadow-2xs h-8"
+                  size="sm"
+                  title="Send booking summary/quotation to customer on WhatsApp first for confirmation"
+                >
+                  {isSendingCustomer ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Sending...
+                    </>
+                  ) : (
+                    <>
+                      <MessageSquare className="h-3.5 w-3.5 text-blue-600" />
+                      Send Customer
+                    </>
+                  )}
+                </Button>
+              )}
+
               {onOpenAssignModal && (
                 <Button
                   onClick={onOpenAssignModal}
