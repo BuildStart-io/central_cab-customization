@@ -39,6 +39,7 @@ async function expandShortUrl(shortUrl: string): Promise<{ finalUrl: string; red
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         },
+        signal: AbortSignal.timeout(5000),
       });
 
       const location = res.headers.get("location");
@@ -91,14 +92,27 @@ function parseCoordinatesFromUrlOrText(str: string): { coords: { lat: number; ln
     }
   }
 
-  // 4. Query params: q, query, ll, loc, daddr, saddr
-  const qMatch = trimmed.match(/[?&](?:q|query|ll|loc|daddr|saddr)=([+-]?\d+\.?\d*)[,%2C\s]+([+-]?\d+\.?\d*)/i);
+  // 4. Query params: q, query, ll, loc, daddr, saddr, coordinate (Apple Maps)
+  const qMatch = trimmed.match(/[?&](?:q|query|ll|loc|daddr|saddr|coordinate)=([+-]?\d+\.?\d*)[,%2C\s]+([+-]?\d+\.?\d*)/i);
   if (qMatch) {
     const lat = parseFloat(qMatch[1]);
     const lng = parseFloat(qMatch[2]);
     if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
       return { coords: { lat, lng } };
     }
+  }
+
+  // 4b. Apple Maps ?address= or ?q= place text (non-coordinate)
+  try {
+    if (trimmed.includes("http://") || trimmed.includes("https://")) {
+      const parsedUrl = new URL(trimmed);
+      const addrParam = parsedUrl.searchParams.get("address") || parsedUrl.searchParams.get("name");
+      if (addrParam && addrParam.trim().length >= 2) {
+        return { coords: null, placeName: addrParam.trim() };
+      }
+    }
+  } catch {
+    // ignore URL parse error
   }
 
   // 5. Place name in URL: /maps/place/<name>
@@ -369,6 +383,118 @@ serve(async (req: Request) => {
     const query = (body?.query || "").trim();
     const fromQuery = (body?.from || "").trim();
     const toQuery = (body?.to || "").trim();
+    const rawWaypoints = Array.isArray(body?.waypoints) ? body.waypoints : null;
+    const includeReturnLeg = Boolean(body?.include_return_leg);
+
+    // Mode C: Multi-Stop Waypoints calculation ({ waypoints: [...], include_return_leg?: boolean })
+    if (rawWaypoints && rawWaypoints.length >= 2) {
+      const cleanedWaypoints = rawWaypoints
+        .map((w: any) => {
+          if (typeof w === "string") return { text: w.trim(), coords: null };
+          if (w && typeof w === "object") {
+            const c = w.coords && typeof w.coords.lat === "number" && typeof w.coords.lng === "number"
+              ? { lat: Number(w.coords.lat), lng: Number(w.coords.lng) }
+              : null;
+            return { text: String(w.text || w.address || "").trim(), coords: c };
+          }
+          return { text: "", coords: null };
+        })
+        .filter((w: { text: string; coords: { lat: number; lng: number } | null }) => w.text.length > 0 || w.coords !== null)
+        .slice(0, 12);
+
+      if (cleanedWaypoints.length < 2) {
+        return new Response(
+          JSON.stringify({ ok: false, error: "At least 2 valid waypoints are required" }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      console.log(
+        `[resolve-location] Resolving multi-stop route (${cleanedWaypoints.length} points, return=${includeReturnLeg})`
+      );
+
+      const resolvedPoints: (ResolvedLocation | null)[] = await Promise.all(
+        cleanedWaypoints.map(async (wp: { text: string; coords: { lat: number; lng: number } | null }) => {
+          if (wp.coords && isValidLatLng(wp.coords.lat, wp.coords.lng) && isSriLankaCoords(wp.coords.lat, wp.coords.lng)) {
+            return {
+              lat: wp.coords.lat,
+              lng: wp.coords.lng,
+              canonical_name: wp.text || `GPS (${wp.coords.lat.toFixed(4)}, ${wp.coords.lng.toFixed(4)})`,
+              source: "provided_coords",
+              raw_input: wp.text,
+            };
+          }
+          return await resolveLocation(wp.text);
+        })
+      );
+
+      const failedIndices = resolvedPoints
+        .map((p, idx) => (p ? -1 : idx))
+        .filter((idx) => idx >= 0);
+
+      if (failedIndices.length > 0) {
+        const failedNames = failedIndices.map((idx) => cleanedWaypoints[idx]?.text || `Stop ${idx}`);
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: `Could not resolve location(s) in Sri Lanka: ${failedNames.join(", ")}`,
+            failed_indices: failedIndices,
+            waypoints: resolvedPoints,
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const validPoints = resolvedPoints as ResolvedLocation[];
+      const legPairs: { fromIdx: number; toIdx: number; isReturn: boolean }[] = [];
+      for (let i = 0; i < validPoints.length - 1; i++) {
+        legPairs.push({ fromIdx: i, toIdx: i + 1, isReturn: false });
+      }
+      if (includeReturnLeg && validPoints.length >= 2) {
+        legPairs.push({ fromIdx: validPoints.length - 1, toIdx: 0, isReturn: true });
+      }
+
+      const legResults = await Promise.all(
+        legPairs.map(async (pair) => {
+          const pFrom = validPoints[pair.fromIdx];
+          const pTo = validPoints[pair.toIdx];
+          const osrm = await fetchOsrmRoute(pFrom, pTo);
+          const distanceKm = osrm ? osrm.distance_km : haversineCurvatureKm(pFrom, pTo);
+          const durationMins = osrm ? osrm.duration_mins : Math.round(distanceKm * 2.2);
+          return {
+            from: cleanedWaypoints[pair.fromIdx]?.text || pFrom.canonical_name || `Point ${pair.fromIdx}`,
+            to: cleanedWaypoints[pair.toIdx]?.text || pTo.canonical_name || `Point ${pair.toIdx}`,
+            from_canonical: pFrom.canonical_name || cleanedWaypoints[pair.fromIdx]?.text,
+            to_canonical: pTo.canonical_name || cleanedWaypoints[pair.toIdx]?.text,
+            distance_km: distanceKm,
+            duration_mins: durationMins,
+            is_return_leg: pair.isReturn,
+            source: osrm ? "osrm_road_routing" : "haversine_1.3x_factor",
+          };
+        })
+      );
+
+      const oneWayLegs = legResults.filter((l) => !l.is_return_leg);
+      const returnLeg = legResults.find((l) => l.is_return_leg) || null;
+      const oneWayDistanceKm = Math.round(oneWayLegs.reduce((sum, l) => sum + l.distance_km, 0) * 10) / 10;
+      const totalDistanceKm = Math.round(legResults.reduce((sum, l) => sum + l.distance_km, 0) * 10) / 10;
+      const totalDurationMins = legResults.reduce((sum, l) => sum + l.duration_mins, 0);
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          waypoints: validPoints,
+          legs: legResults,
+          one_way_distance_km: oneWayDistanceKm,
+          return_leg: returnLeg,
+          total_distance_km: totalDistanceKm,
+          distance_km: totalDistanceKm,
+          duration_mins: totalDurationMins,
+          include_return_leg: includeReturnLeg,
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
     // Mode A: Pairwise route calculation ({ from, to })
     if (fromQuery && toQuery) {

@@ -59,7 +59,15 @@ function isExpectedStepAnswer(
     if (step === "CAB_DESTINATION_CHOICE") {
       if (
         lower === "1" || lower.startsWith("1.") || lower.includes("single") || lower.includes("එක්") || lower.includes("තනි") || lower.includes("ஒரு") ||
-        lower === "2" || lower.startsWith("2.") || lower.includes("multiple") || lower.includes("කිහිපයක") || lower.includes("பல")
+        lower === "2" || lower.startsWith("2.") || lower.includes("multiple") || lower.includes("multi") || lower.includes("stops") || lower.includes("tour") || lower.includes("කිහිපයක") || lower.includes("பல")
+      ) return true;
+    } else if (step === "CAB_STOP_COUNT") {
+      if (/\d+/.test(trimmed)) return true;
+    } else if (step === "CAB_MULTI_STOP_COLLECT") {
+      if (
+        /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]*/i.test(trimmed) ||
+        lower === "done" || lower === "finish" || lower === "ඉවරයි" || lower === "முடிந்தது" ||
+        trimmed.length >= 2
       ) return true;
     } else if (step === "CAB_VEHICLE") {
       const vKey = normalizeVehicleKey(trimmed, data.booking_type, pricingSettings);
@@ -76,13 +84,19 @@ function isExpectedStepAnswer(
       if (
         lower === "1" || lower.startsWith("1.") || lower.includes("දන්නවා") || lower.includes("direct link") || lower.includes("i know") ||
         lower === "2" || lower.startsWith("2.") || lower.includes("දන්නේ නෑ") || lower.includes("help") || lower.includes("guide") ||
-        /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps)[^\s]*/i.test(trimmed)
+        /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]*/i.test(trimmed)
       ) {
         return true;
       }
       if (trimmed.length >= 2) return true;
     } else if (step === "CAB_TRIP_TYPE") {
-      if (lower.includes("one-way") || lower.includes("one way") || lower.includes("round") || lower.includes("single")) return true;
+      if (lower.includes("one-way") || lower.includes("one way") || lower.includes("round") || lower.includes("up & down") || lower.includes("single") || lower.includes("යාමට")) return true;
+    } else if (step === "CAB_PRICE_INTEREST") {
+      if (
+        isAffirmativeInput(trimmed) || isNegativeInput(trimmed) ||
+        lower.includes("ඔව්") || lower.includes("වෙන්කරවා") || lower.includes("නැහැ") || lower.includes("මිල") ||
+        lower.includes("book") || lower.includes("checking")
+      ) return true;
     } else if (step === "CAB_CONFIRM") {
       if (
         isAffirmativeInput(trimmed) ||
@@ -182,8 +196,9 @@ function isPossibleQuestion(text: string, messageType?: string): boolean {
     return false;
   }
 
-  if (lower.includes("?")) return true;
+  // URLs (Google Maps, Apple Maps, short links with ?ll= / ?q= / ?g_st=ic) are NEVER questions
   if (text.includes("http://") || text.includes("https://")) return false;
+  if (lower.includes("?")) return true;
 
   const engWords = [
     "price", "how much", "rate", "rates", "cost", "charge", "charges", "fare", "estimate", "calculation",
@@ -479,7 +494,7 @@ export async function processCustomerChatStep(
     || lower.startsWith("location:")
     || lower.includes("whatsapp location pin")
     || Boolean(rawPayload?.locationDetails)
-    || /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps)[^\s]*/i.test(trimmed)
+    || /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]*/i.test(trimmed)
     || /[-+]?\d{1,2}\.\d+,\s*[-+]?\d{1,3}\.\d+/.test(trimmed);
 
   const isQuestion = isPossibleQuestion(trimmed, messageType);
@@ -569,9 +584,15 @@ export async function processCustomerChatStep(
       data.language = chosenLang;
       lang = chosenLang;
       console.log(`[stateMachine] Language selected: ${chosenLang} for ${phoneNumber}`);
+      const welcomeGreeting = lang === "en"
+        ? "Welcome! 😊 Ceylon Central Cabs.\nLet's check the estimated prices for your trip first!"
+        : lang === "ta"
+        ? "வணக்கம்! 😊 Ceylon Central Cabs-க்கு அன்புடன் வரவேற்கிறோம்.\nமுதலில் உங்கள் பயணத்திற்கான கட்டணங்களைப் பார்ப்போமா?"
+        : "ආයුබෝවන්! 😊 Ceylon Central Cabs වෙත ඔබව සාදරයෙන් පිළිගනිමු.\nඅපි මුලින්ම ඔබේ ගමනට මිල ගණන් බලාගෙන ඉමුද?";
       return {
-        replyText: "",
+        replyText: welcomeGreeting,
         poll: getCategoryPoll(lang),
+        sendTextWithPoll: true,
         nextFlow: "IDLE",
         nextStep: "CATEGORY_CHOICE",
         sessionData: data,
@@ -658,8 +679,7 @@ export async function processCustomerChatStep(
 
     return {
       replyText: `${reply}${followUpNote}`,
-      poll: getPostBookingPoll(lang),
-      sendTextWithPoll: true,
+      sendTextWithPoll: false,
       nextFlow: "IDLE",
       nextStep: "BOOKING_COMPLETED",
       sessionData: data,
@@ -672,27 +692,38 @@ export async function processCustomerChatStep(
     }
     const cat = detectServiceCategory(trimmed);
 
-    // 1. Ride Now: immediately enter CAB_FLOW and ask Name directly
+    // 1. Short Trip (Ride Now) -> Direct to Pickup (unchanged normal flow)
     if (cat === "ride_now") {
       data.service_type = "transport";
       data.booking_type = "now";
-      data.scheduled_time = "Immediate / Now";
+      data.is_multi_stop = false;
+      const pickupPrompt = lang === "en"
+        ? "📍 *Please enter your starting District and Town/Village* (e.g. Kalutara / Dodangoda)"
+        : (lang === "ta"
+            ? "📍 *நீங்கள் பயணம் தொடங்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - களுத்துறை / தொடன்கொட)"
+            : "📍 *ඔබ ගමන ආරම්භ කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කළුතර / දොඩන්ගොඩ)");
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_NAME", lang),
+        replyText: pickupPrompt,
         nextFlow: "CAB_FLOW",
-        nextStep: "CAB_NAME",
+        nextStep: "CAB_PICKUP",
         sessionData: data,
       };
     }
 
-    // 2. Schedule Ride / Long Distance Trip
+    // 2. Long Distance Trip -> Ask Single Drop vs Multi-Stop Trip Poll first
     if (cat === "ride_schedule") {
       data.service_type = "transport";
       data.booking_type = "schedule";
+      delete data.is_multi_stop;
+      delete data.total_stops;
+      delete data.stops;
+      delete data.route_legs;
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_SCHEDULE_DATE", lang),
+        replyText: getStepPromptText("CAB_FLOW", "CAB_DESTINATION_CHOICE", lang),
+        poll: getDestinationTypePoll(lang),
+        sendTextWithPoll: true,
         nextFlow: "CAB_FLOW",
-        nextStep: "CAB_SCHEDULE_DATE",
+        nextStep: "CAB_DESTINATION_CHOICE",
         sessionData: data,
       };
     }

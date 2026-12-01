@@ -380,7 +380,7 @@ export function formatLocationDisplay(
   }
 
   // If text already has a full maps URL embedded
-  const urlMatch = text.match(/https?:\/\/(?:maps\.google\.com|goo\.gl|maps\.app\.goo\.gl|www\.google\.com\/maps)[^\s]+/i);
+  const urlMatch = text.match(/https?:\/\/(?:maps\.google\.com|goo\.gl|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]+/i);
   if (urlMatch) {
     return text;
   }
@@ -423,7 +423,7 @@ export function isSriLankaCoords(lat: number, lng: number): boolean {
 
 export function isGoogleMapsUrl(str: string): boolean {
   if (!str) return false;
-  return /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps)[^\s]*/i.test(str);
+  return /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]*/i.test(str);
 }
 
 /**
@@ -702,11 +702,28 @@ export async function extractCoordinatesFromTextOrUrl(
     }
   }
 
-  const qMatch = str.match(/[?&](?:q|query|ll|loc)=([+-]?\d+\.?\d*)[,%2C\s]+([+-]?\d+\.?\d*)/i);
+  const qMatch = str.match(/[?&](?:q|query|ll|loc|coordinate)=([+-]?\d+\.?\d*)[,%2C\s]+([+-]?\d+\.?\d*)/i);
   if (qMatch) {
     const lat = parseFloat(qMatch[1]);
     const lng = parseFloat(qMatch[2]);
     if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // Apple Maps ?address= or ?name= parameter (when no numeric ll/coordinate is present)
+  if (/maps\.apple\.com|apple\.com\/maps/i.test(str)) {
+    try {
+      const urlMatch = str.match(/https?:\/\/[^\s]+/i);
+      if (urlMatch) {
+        const parsedApple = new URL(urlMatch[0]);
+        const addrParam = parsedApple.searchParams.get("address") || parsedApple.searchParams.get("q") || parsedApple.searchParams.get("name");
+        if (addrParam && addrParam.trim().length >= 2) {
+          const placeCoords = await geocodeSriLankaPlace(addrParam.trim());
+          if (placeCoords) return placeCoords;
+        }
+      }
+    } catch {
+      // ignore Apple Maps URL parse notice
+    }
   }
 
   const atMatch = str.match(/@([+-]?\d+\.?\d*)[,%2C\s]+([+-]?\d+\.?\d*)/i);
@@ -997,6 +1014,120 @@ export async function getRoutingDistance(
 // Backward-compatible alias for existing imports
 export const getGoogleMapsDistance = getRoutingDistance;
 
+export interface MultiStopLegResult {
+  from: string;
+  to: string;
+  distanceKm: number;
+  durationMinutes?: number;
+  isReturnLeg: boolean;
+}
+
+export interface MultiStopDistanceResult {
+  totalDistanceKm: number;
+  oneWayDistanceKm: number;
+  distanceText: string;
+  legs: MultiStopLegResult[];
+  returnLeg: MultiStopLegResult | null;
+  resolvedCoords: ({ lat: number; lng: number } | null)[];
+  failedIndices: number[];
+}
+
+/**
+ * Calculate chained multi-stop road driving distance across [pickup, stop1, stop2, ..., stopN].
+ * When includeReturnLeg is true (Round Trip / Up & Down), adds the exact return leg
+ * from the final stop back to the pickup point instead of multiplying total by 2.
+ */
+export async function getMultiStopRoutingDistance(
+  points: LocationInput[],
+  includeReturnLeg = false
+): Promise<MultiStopDistanceResult | null> {
+  if (!Array.isArray(points) || points.length < 2) return null;
+
+  try {
+    // 1. Resolve all coordinates in parallel (reusing any cached coords immediately)
+    const resolvedCoords = await Promise.all(
+      points.map(async (pt, idx) => {
+        if (pt.coords && isValidLatLng(pt.coords.lat, pt.coords.lng) && isSriLankaCoords(pt.coords.lat, pt.coords.lng)) {
+          return pt.coords;
+        }
+        return await resolveLocationCoords(pt, idx === 0 ? "pickup" : "dropoff");
+      })
+    );
+
+    const failedIndices = resolvedCoords
+      .map((c, idx) => (c ? -1 : idx))
+      .filter((idx) => idx >= 0);
+
+    if (failedIndices.length > 0) {
+      console.warn("[getMultiStopRoutingDistance] Failed to resolve waypoint indices:", failedIndices);
+      return {
+        totalDistanceKm: 0,
+        oneWayDistanceKm: 0,
+        distanceText: "0 km",
+        legs: [],
+        returnLeg: null,
+        resolvedCoords,
+        failedIndices,
+      };
+    }
+
+    const pairs: { fromIdx: number; toIdx: number; isReturnLeg: boolean }[] = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      pairs.push({ fromIdx: i, toIdx: i + 1, isReturnLeg: false });
+    }
+    if (includeReturnLeg && points.length >= 2) {
+      pairs.push({ fromIdx: points.length - 1, toIdx: 0, isReturnLeg: true });
+    }
+
+    const legs: MultiStopLegResult[] = await Promise.all(
+      pairs.map(async (pair) => {
+        const cFrom = resolvedCoords[pair.fromIdx]!;
+        const cTo = resolvedCoords[pair.toIdx]!;
+        const fromLabel = (points[pair.fromIdx]?.text || `Point ${pair.fromIdx}`).trim();
+        const toLabel = (points[pair.toIdx]?.text || `Point ${pair.toIdx}`).trim();
+
+        const osrm = await getOSRMRouteDistance(cFrom, cTo);
+        if (osrm && osrm.distanceKm > 0) {
+          return {
+            from: fromLabel,
+            to: toLabel,
+            distanceKm: osrm.distanceKm,
+            durationMinutes: osrm.durationMinutes,
+            isReturnLeg: pair.isReturnLeg,
+          };
+        }
+
+        const havKm = Math.max(calculateHaversineDistance(cFrom, cTo), 0.5);
+        return {
+          from: fromLabel,
+          to: toLabel,
+          distanceKm: havKm,
+          durationMinutes: Math.round(havKm * 2.2),
+          isReturnLeg: pair.isReturnLeg,
+        };
+      })
+    );
+
+    const oneWayLegs = legs.filter((l) => !l.isReturnLeg);
+    const returnLeg = legs.find((l) => l.isReturnLeg) || null;
+    const oneWayDistanceKm = Math.round(oneWayLegs.reduce((sum, l) => sum + l.distanceKm, 0) * 10) / 10;
+    const totalDistanceKm = Math.round(legs.reduce((sum, l) => sum + l.distanceKm, 0) * 10) / 10;
+
+    return {
+      totalDistanceKm,
+      oneWayDistanceKm,
+      distanceText: `${totalDistanceKm} km`,
+      legs,
+      returnLeg,
+      resolvedCoords,
+      failedIndices: [],
+    };
+  } catch (err) {
+    console.warn("[getMultiStopRoutingDistance] Error:", err);
+    return null;
+  }
+}
+
 /**
  * Calculate Dynamic Pricing according to the exact business rules
  * 
@@ -1011,7 +1142,8 @@ export function calculateFare(
   vehicleKey: string,
   tripType: "one_way" | "round_trip",
   pricingSettings: PricingSettings,
-  customModel?: VehicleModel
+  customModel?: VehicleModel,
+  skipRoundTripMultiplier = false
 ): FareCalculationResult {
   const categoryConfig = pricingSettings[vehicleKey] || {
     base_price: 500,
@@ -1036,7 +1168,7 @@ export function calculateFare(
   const surcharges: any = (pricingSettings as any)?._surcharges;
   const roundTripMult = Number(surcharges?.round_trip_multiplier) || 2;
 
-  if (isRoundTrip) {
+  if (isRoundTrip && !skipRoundTripMultiplier) {
     effectiveDistance = distanceKm * roundTripMult;
   }
 
@@ -1145,7 +1277,11 @@ export function calculateFare(
 
   return {
     distanceKm: Math.round(effectiveDistance * 10) / 10,
-    distanceText: isRoundTrip ? `${distanceKm} km x ${roundTripMult} (Round Trip = ${effectiveDistance} km)` : distanceText,
+    distanceText: isRoundTrip
+      ? (skipRoundTripMultiplier
+          ? `${Math.round(effectiveDistance * 10) / 10} km (Multi-Stop Round Trip)`
+          : `${distanceKm} km x ${roundTripMult} (Round Trip = ${effectiveDistance} km)`)
+      : distanceText,
     basePrice,
     perKmRate,
     coverageKm,

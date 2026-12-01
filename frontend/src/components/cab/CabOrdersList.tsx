@@ -558,7 +558,23 @@ export default function CabOrdersList() {
                           )}
                         </TableCell>
 
-                        <TableCell className="max-w-[220px]">
+                        <TableCell className="max-w-[240px]">
+                          {Boolean(
+                            order.custom_fields?.is_multi_stop ||
+                              order.custom_fields?.raw_data?.is_multi_stop ||
+                              (Array.isArray(order.custom_fields?.stops) && order.custom_fields.stops.length >= 2)
+                          ) && (
+                            <Badge
+                              variant="outline"
+                              className="mb-1 text-[10px] font-bold bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-700 px-1.5 py-0"
+                            >
+                              🗺️ Multi-Stop (
+                              {(order.custom_fields?.stops?.length ||
+                                order.custom_fields?.raw_data?.stops?.length ||
+                                2)}{" "}
+                              Stops)
+                            </Badge>
+                          )}
                           <div className="text-xs flex items-center gap-1 text-muted-foreground">
                             <MapPin className="h-3 w-3 text-emerald-600 shrink-0" />
                             <span className="truncate" title={order.pickup_address}>

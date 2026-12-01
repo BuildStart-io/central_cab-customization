@@ -454,6 +454,10 @@ export function isMultiDestinationChoice(text: string): boolean {
   if (l === "2" || l.startsWith("2.") || l.startsWith("2 ") || l.startsWith("2)")) return true;
   if (
     l.includes("multiple") ||
+    l.includes("multi-stop") ||
+    l.includes("multi stop") ||
+    l.includes("stops") ||
+    l.includes("tour") ||
     l.includes("කිහිපය") ||
     l.includes("ස්ථාන කිහිපයකට") ||
     l.includes("තැන් කිහිපයකට") ||
@@ -588,30 +592,33 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
 export function getDestinationTypePoll(lang?: SupportedLanguage): PollDefinition {
   if (lang === "en") {
     return {
-      name: "Central Cabs - Select your destination type:",
+      name: "Central Cabs - Select your trip route type:",
       options: [
-        "1. 📍 Single Destination (One location)",
-        "2. 🗺️ Multiple Destinations (Multiple locations)",
+        "1. 📍 Single Drop (Pickup → Drop only)",
+        "2. 🗺️ Multi-Stop Trip (Multiple Stops / Tour)",
+        "🔄 Reset / Main Menu",
       ],
       multipleAnswers: false,
     };
   }
   if (lang === "ta") {
     return {
-      name: "Central Cabs - உங்கள் பயண இலக்கு வகையைத் தேர்ந்தெடுக்கவும்:",
+      name: "Central Cabs - உங்கள் பயண வகையைத் தேர்ந்தெடுக்கவும்:",
       options: [
-        "1. 📍 ஒரு இடத்திற்கு மட்டும் (Single Destination)",
-        "2. 🗺️ பல இடங்களுக்கு (Multiple Destinations)",
+        "1. 📍 ஒரு இடம் மட்டும் (Pickup → Drop)",
+        "2. 🗺️ பல இடங்கள் / Trip (Multi-Stop)",
+        "🔄 Reset / முதன்மை பட்டி",
       ],
       multipleAnswers: false,
     };
   }
   // Default: Sinhala
   return {
-    name: "Central Cabs - ඔබගේ ගමනාන්ත වර්ගය තෝරන්න:",
+    name: "Central Cabs - ඔබගේ ගමන් වර්ගය තෝරන්න:",
     options: [
-      "1. 📍 එක් ස්ථානයකට පමණක් (Single Destination)",
-      "2. 🗺️ ස්ථාන කිහිපයකට (Multiple Destinations)",
+      "1. 📍 එක් ස්ථානයකට පමණක් (Single Drop)",
+      "2. 🗺️ ස්ථාන කිහිපයකට යන ගමනක් (Multi-Stop Trip)",
+      "🔄 Reset / Main Menu (මුල් මෙනුව)",
     ],
     multipleAnswers: false,
   };
@@ -1284,9 +1291,19 @@ export function getStepPromptText(flow: string, step: string, lang: SupportedLan
         return "ඔබට අවශ්‍ය ලග ගමනක්ද නැතහොත් දුර ගමනක්ද?";
 
       case "CAB_DESTINATION_CHOICE":
-        if (lang === "en") return "Please select whether you are travelling to a single destination or multiple destinations:\n\n1️⃣ Single Destination (One location)\n2️⃣ Multiple Destinations (Multiple locations)";
-        if (lang === "ta") return "நீங்கள் ஒரு இடத்திற்கு மட்டும் பயணிக்கிறீர்களா அல்லது பல இடங்களுக்குச் செல்கிறீர்களா என்பதைத் தேர்ந்தெடுக்கவும்:\n\n1️⃣ ஒரு இடத்திற்கு மட்டும் (Single Destination)\n2️⃣ பல இடங்களுக்கு (Multiple Destinations)";
-        return "ඔබ ගමන් කරන්නේ එක් ස්ථානයකට පමණක්ද නැතහොත් ස්ථාන කිහිපයකටදැයි තෝරන්න:\n\n1️⃣ එක් ස්ථානයකට පමණක් (Single Destination)\n2️⃣ ස්ථාන කිහිපයකට (Multiple Destinations)";
+        if (lang === "en") return "🗺️ *Long Distance Trip — Choose Route Type:*\n\n1️⃣ *Single Drop* (Pickup → Drop only)\n2️⃣ *Multi-Stop Trip* (2 or more stops/destinations)";
+        if (lang === "ta") return "🗺️ *நீண்ட தூர பயணம் — பயண வகையைத் தேர்ந்தெடுக்கவும்:*\n\n1️⃣ *ஒரு இடம் மட்டும்* (Pickup → Drop)\n2️⃣ *பல இடங்கள் / Trip* (2 அல்லது அதற்கு மேற்பட்ட இடங்கள்)";
+        return "🗺️ *දුර ගමනක් — ඔබගේ ගමන් වර්ගය තෝරන්න:*\n\n1️⃣ *එක් ස්ථානයකට පමණක්* (Pickup → Drop පමණි)\n2️⃣ *ස්ථාන කිහිපයකට යන ගමනක් / Trip* (නැවතුම් 2ක් හෝ වැඩි ගණනක්)";
+
+      case "CAB_STOP_COUNT":
+        if (lang === "en") return "🔢 *How many stops/destinations will you visit?*\n\nPlease type a number (e.g., *2*, *3*, *4*, up to *10*):";
+        if (lang === "ta") return "🔢 *நீங்கள் எத்தனை இடங்களில் (Stops) நிற்கப் போகிறீர்கள்?*\n\nதயவுசெய்து எண்ணை Type செய்யவும் (எ.கா: *2*, *3*, *4*, அதிகபட்சம் *10*):";
+        return "🔢 *ඔබ ස්ථාන කීයකට (Stops) යාමට බලාපොරොත්තු වෙනවාද?*\n\nකරුණාකර අංකය Type කරන්න (උදා: *2*, *3*, *4*, උපරිම *10*):";
+
+      case "CAB_MULTI_STOP_COLLECT":
+        if (lang === "en") return "📍 *Please enter the next stop location* (District & Town/Village, or share a Google/Apple Maps link or Location Pin):";
+        if (lang === "ta") return "📍 *அடுத்த நிறுத்தும் இடத்தை (Stop) குறிப்பிடவும்* (மாவட்டம் & ஊர், அல்லது Google/Apple Maps Link / Location Pin அனுப்பவும்):";
+        return "📍 *කරුණාකර ඊළඟ ගමනාන්තය (Stop) සඳහන් කරන්න* (දිස්ත්‍රික්කය සහ නගරය/ගම හෝ Google/Apple Maps Link / Location Pin එකක් එවන්න):";
 
       case "CAB_SCHEDULE_DATE":
         if (lang === "en") return "Please specify the date for your ride:\n(e.g., 2026/10/25, Tomorrow, or Friday)";
@@ -1583,23 +1600,32 @@ export function getBookingSummaryCard(data: any, lang: SupportedLanguage, isDeli
     ? `🏘️ *${lang === "en" ? "District & Village" : "දිස්ත්‍රික්කය සහ නගරය"}:* ${data.district_village || data.district}\n`
     : "";
 
-  const distKm = Number(data.distance_km || parseFloat(String(data.distance_text || "0")) || 0);
-  const effectiveDistKm = data.trip_type === "round_trip" ? distKm * 2 : distKm;
   const totalFare = Number(data.total_fare || 0);
-  // Extra KM rate: Total fare / effective trip distance (2x for Round Trip)
-  const extraKmRate = effectiveDistKm > 0 ? Math.round(totalFare / effectiveDistKm) : (Number(data.per_km_rate) || 120);
+  const extraKmRate = Number(data.per_km_rate) > 0 ? Math.round(Number(data.per_km_rate)) : 120;
+
+  let routeBlockEn = `📍 *Pickup Location:*\n${pickup}\n🏁 *Drop-off Location:*\n${dropoff}\n`;
+  let routeBlockSi = `📍 *ආරම්භක ස්ථානය (Pickup):*\n${pickup}\n🏁 *ගමනාන්තය (Drop-off):*\n${dropoff}\n`;
+  if (data.is_multi_stop && Array.isArray(data.route_legs) && data.route_legs.length > 0) {
+    const legLines = data.route_legs.map((l: any, i: number) =>
+      l.isReturnLeg || l.is_return_leg
+        ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distanceKm ?? l.distance_km} km)`
+        : `   ${i + 1}. ${l.from} → ${l.to} (${l.distanceKm ?? l.distance_km} km)`
+    ).join("\n");
+    routeBlockEn = `📍 *Pickup:* ${data.pickup_text || pickup}\n🗺️ *Multi-Stop Route (${(data.stops || []).length} Stops):*\n${legLines}\n`;
+    routeBlockSi = `📍 *ආරම්භක ස්ථානය:* ${data.pickup_text || pickup}\n🗺️ *බහු-නැවතුම් ගමන් මාර්ගය (${(data.stops || []).length} Stops):*\n${legLines}\n`;
+  }
 
   if (lang === "en") {
     const timingHeader = isScheduled ? `📅 *Long Distance Trip (Schedule):* ${data.scheduled_time}\n` : `⚡ *Short Distance Trip (Short Trip)*\n`;
     const extraKmLine = isDelivery ? "" : `➕ *Extra KM Rate:* 1 KM = LKR ${extraKmRate.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n`;
     const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *Important Notice:*\n• The fare stated here is only for the vehicle according to the distance between the cities you provided. If the vehicle is driven beyond the package distance at the destination, Extra KM charges will be applied at the rate above.\n• Expressway toll ticket charges are not included and must be paid by the passenger.\n• If waiting exceeds 1 hour, additional waiting charges apply from the 2nd hour.\n\n👉 *If you agree, please type Yes to confirm.*`;
-    return `📋 *Booking Summary*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Name:* ${data.customer_name}\n📱 *Contact:* ${data.customer_phone}\n🚗 *Vehicle:* ${vehicleText}\n${districtLine}📍 *Pickup Location:*\n${pickup}\n🏁 *Drop-off Location:*\n${dropoff}\n${isDelivery ? `📦 *Items:* ${data.delivery_items}\n` : `🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n`}🛣️ *Distance:* ${data.distance_text}\n💰 *Total Fare:* LKR ${totalFare.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n${extraKmLine}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
+    return `📋 *Booking Summary*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Name:* ${data.customer_name}\n📱 *Contact:* ${data.customer_phone}\n🚗 *Vehicle:* ${vehicleText}\n${districtLine}${routeBlockEn}${isDelivery ? `📦 *Items:* ${data.delivery_items}\n` : `🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n`}🛣️ *Distance:* ${data.distance_text}\n💰 *Total Fare:* LKR ${totalFare.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n${extraKmLine}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
   }
 
   const timingHeader = isScheduled ? `📅 *දුර ගමනක් (Schedule):* ${data.scheduled_time}\n` : `⚡ *ලග ගමනක් (Short Trip)*\n`;
   const extraKmLine = isDelivery ? "" : `➕ *අමතර කි.මී. (Extra KM) ගාස්තුව:* 1 KM = LKR ${extraKmRate.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n`;
   const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *සැලකිය යුතුයි:*\n• මෙහි සදහන් වන්නේ ඔබ ලබාදුන් නගර අතර දුර සදහා වාහනයට අදාල මුදල පමනක් වන අතර පැකේජයේ දුරට වඩා දුරක් ගමනාන්තයේදී වාහනය දාවනයවී ඇත්නම් එම දුරට Extra KM ගාස්තු අයකෙරේ.\n• අධිවේගී මාර්ග (Expressway) භාවිතා කරන්නේ නම්, ටිකට්පත් ගාස්තු මගියා විසින් දැරිය යුතුය.\n• පැය 1කට වඩා රැඳී සිටින්නේ නම්, දෙවන පැයේ සිට අමතර පොරොත්තු ගාස්තු (Waiting Charges) අය කෙරේ.\n\n👉 *එකගනම් Yes ලෙස ටයිප් කර අනුමත කරන්න.*`;
-  return `📋 *වෙන්කිරීමේ විස්තරය (Booking Summary)*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *නම:* ${data.customer_name}\n📱 *දුරකථන:* ${data.customer_phone}\n🚗 *වාහනය:* ${vehicleText}\n${districtLine}📍 *ආරම්භක ස්ථානය (Pickup):*\n${pickup}\n🏁 *ගමනාන්තය (Drop-off):*\n${dropoff}\n${isDelivery ? `📦 *භාණ්ඩ:* ${data.delivery_items}\n` : `🔄 *ගමන් වර්ගය:* ${data.trip_type === "round_trip" ? "යාමට සහ ඒමට (Round Trip)" : "යාමට පමණක් (One-Way)"}\n`}🛣️ *දුර:* ${data.distance_text}\n💰 *ගාස්තුව:* LKR ${totalFare.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n${extraKmLine}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
+  return `📋 *වෙන්කිරීමේ විස්තරය (Booking Summary)*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *නම:* ${data.customer_name}\n📱 *දුරකථන:* ${data.customer_phone}\n🚗 *වාහනය:* ${vehicleText}\n${districtLine}${routeBlockSi}${isDelivery ? `📦 *භාණ්ඩ:* ${data.delivery_items}\n` : `🔄 *ගමන් වර්ගය:* ${data.trip_type === "round_trip" ? "යාමට සහ ඒමට (Round Trip)" : "යාමට පමණක් (One-Way)"}\n`}🛣️ *දුර:* ${data.distance_text}\n💰 *ගාස්තුව:* LKR ${totalFare.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n${extraKmLine}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
 }
 
 export function getBookingSuccessMessage(orderCode: string, lang: SupportedLanguage, category: string = ""): string {

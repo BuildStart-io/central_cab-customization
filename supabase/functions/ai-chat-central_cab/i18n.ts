@@ -454,6 +454,10 @@ export function isMultiDestinationChoice(text: string): boolean {
   if (l === "2" || l.startsWith("2.") || l.startsWith("2 ") || l.startsWith("2)")) return true;
   if (
     l.includes("multiple") ||
+    l.includes("multi-stop") ||
+    l.includes("multi stop") ||
+    l.includes("stops") ||
+    l.includes("tour") ||
     l.includes("කිහිපය") ||
     l.includes("ස්ථාන කිහිපයකට") ||
     l.includes("තැන් කිහිපයකට") ||
@@ -552,10 +556,10 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
     return {
       name: "Central Cabs - Please select the service you need:",
       options: [
-        "1. ⚡ Short Distance Trip (Local Ride)",
-        "2. 🚗 Long Distance Trip (Outstation)",
+        "1. ⚡ Short Distance Trip (Bike / Three-Wheel)",
+        "2. 🚗 Long Distance Trip (Car / Van / Lorry / Bus)",
         "3. 🔑 Rent a Vehicle (Self-Drive / Rental)",
-        "4. 👨‍✈️ Hire a Rider / Driver",
+        "4. 👨‍✈️ Hire a Rider",
       ],
       multipleAnswers: false,
     };
@@ -564,10 +568,10 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
     return {
       name: "Central Cabs - உங்களுக்கு தேவையான சேவையைத் தேர்ந்தெடுக்கவும்:",
       options: [
-        "1. ⚡ குறுகிய தூர பயணம் (Local Ride)",
-        "2. 🚗 நீண்ட தூர பயணம் (Outstation Trip)",
+        "1. ⚡ குறுகிய தூர பயணம் (Bike / Three-Wheel)",
+        "2. 🚗 நீண்ட தூர பயணம் (Car / Van / Lorry / Bus)",
         "3. 🔑 வாகனம் வாடகைக்கு (Rent a Vehicle)",
-        "4. 👨‍✈️ ரைடர் / சாரதியை அமர்த்த (Hire a Driver)",
+        "4. 👨‍✈️ ரைடரை அமர்த்த (Hire a Rider)",
       ],
       multipleAnswers: false,
     };
@@ -576,8 +580,8 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
   return {
     name: "Central Cabs - ඔබට අවශ්‍ය සේවාව තෝරන්න:",
     options: [
-      "1. ⚡ ලග ගමනක් යන්න",
-      "2. 🚗 දුර ගමනක් යන්න",
+      "1. ⚡ ලග ගමනක් යන්න (Bike / Three-Wheel)",
+      "2. 🚗 දුර ගමනක් යන්න (Car / Van / Lorry / Bus)",
       "3. 🔑 කුලියට ගන්න",
       "4. 👨‍✈️ රයිඩර් කෙනෙක් හයර් කරන්න",
     ],
@@ -588,30 +592,33 @@ export function getCategoryPoll(lang?: SupportedLanguage): PollDefinition {
 export function getDestinationTypePoll(lang?: SupportedLanguage): PollDefinition {
   if (lang === "en") {
     return {
-      name: "Central Cabs - Select your destination type:",
+      name: "Central Cabs - Select your trip route type:",
       options: [
-        "1. 📍 Single Destination (One location)",
-        "2. 🗺️ Multiple Destinations (Multiple locations)",
+        "1. 📍 Single Drop (Pickup → Drop only)",
+        "2. 🗺️ Multi-Stop Trip (Multiple Stops / Tour)",
+        "🔄 Reset / Main Menu",
       ],
       multipleAnswers: false,
     };
   }
   if (lang === "ta") {
     return {
-      name: "Central Cabs - உங்கள் பயண இலக்கு வகையைத் தேர்ந்தெடுக்கவும்:",
+      name: "Central Cabs - உங்கள் பயண வகையைத் தேர்ந்தெடுக்கவும்:",
       options: [
-        "1. 📍 ஒரு இடத்திற்கு மட்டும் (Single Destination)",
-        "2. 🗺️ பல இடங்களுக்கு (Multiple Destinations)",
+        "1. 📍 ஒரு இடம் மட்டும் (Pickup → Drop)",
+        "2. 🗺️ பல இடங்கள் / Trip (Multi-Stop)",
+        "🔄 Reset / முதன்மை பட்டி",
       ],
       multipleAnswers: false,
     };
   }
   // Default: Sinhala
   return {
-    name: "Central Cabs - ඔබගේ ගමනාන්ත වර්ගය තෝරන්න:",
+    name: "Central Cabs - ඔබගේ ගමන් වර්ගය තෝරන්න:",
     options: [
-      "1. 📍 එක් ස්ථානයකට පමණක් (Single Destination)",
-      "2. 🗺️ ස්ථාන කිහිපයකට (Multiple Destinations)",
+      "1. 📍 එක් ස්ථානයකට පමණක් (Single Drop)",
+      "2. 🗺️ ස්ථාන කිහිපයකට යන ගමනක් (Multi-Stop Trip)",
+      "🔄 Reset / Main Menu (මුල් මෙනුව)",
     ],
     multipleAnswers: false,
   };
@@ -737,7 +744,13 @@ export function getVehiclePoll(
   let dynamicOptions: string[] = [];
   if (pricingSettings && typeof pricingSettings === "object") {
     const scheduleKeys = Object.keys(pricingSettings).filter(
-      (k) => k !== "motorbike" && k !== "three_wheeler" && !pricingSettings[k]?.is_ride_now
+      (k) =>
+        !k.startsWith("_") &&
+        !pricingSettings[k]?.is_delivery &&
+        !k.toLowerCase().includes("delivery") &&
+        k !== "motorbike" &&
+        k !== "three_wheeler" &&
+        !pricingSettings[k]?.is_ride_now
     );
     if (scheduleKeys.length > 0) {
       dynamicOptions = scheduleKeys.map((k, idx) => {
@@ -780,6 +793,65 @@ export function getVehiclePoll(
   return {
     name: "කරුණාකර දුර ගමනක් සඳහා වාහනය තෝරන්න:",
     options: dynamicOptions,
+    multipleAnswers: false,
+  };
+}
+
+export function getAllVehiclesPoll(
+  lang: SupportedLanguage = "si",
+  pricingSettings?: any
+): PollDefinition {
+  const resetOption = "🔄 Reset / Main Menu (මුල් මෙනුව)";
+  let options: string[] = [];
+
+  if (pricingSettings && typeof pricingSettings === "object") {
+    const keys = Object.keys(pricingSettings).filter(
+      (k) => !k.startsWith("_") && !pricingSettings[k]?.is_delivery
+    );
+    if (keys.length > 0) {
+      options = keys.map((k, idx) => {
+        const item = pricingSettings[k];
+        const label = item?.label || (
+          k === "motorbike" ? "Motorbike" :
+            k === "three_wheeler" ? "Three-Wheel" :
+              k === "car" ? "Car" :
+                k === "van" ? "Van" :
+                  k === "lorry" ? "Lorry" :
+                    k === "bus" ? "Bus" : k
+        );
+        const icon = item?.icon || (
+          k === "motorbike" ? "🏍️" :
+            k === "three_wheeler" ? "🛺" :
+              k === "car" ? "🚗" :
+                k === "van" ? "🚐" :
+                  k === "lorry" ? "🚚" :
+                    k === "bus" ? "🚌" : "🚙"
+        );
+        return `${idx + 1}. ${label} ${icon}`;
+      });
+    }
+  }
+
+  if (options.length === 0) {
+    options = [
+      "1. Motorbike 🏍️",
+      "2. Three-Wheel 🛺",
+      "3. Car 🚗",
+      "4. Van 🚐",
+    ];
+  }
+  options.push(resetOption);
+
+  if (lang === "en") {
+    return {
+      name: "Please select your preferred vehicle:",
+      options,
+      multipleAnswers: false,
+    };
+  }
+  return {
+    name: "ඔබට පහසු වාහනය තෝරාගන්න:",
+    options,
     multipleAnswers: false,
   };
 }
@@ -1126,6 +1198,27 @@ export function getBookingConfirmPoll(lang: SupportedLanguage = "si"): PollDefin
   };
 }
 
+export function getPriceInterestPoll(lang: SupportedLanguage = "si"): PollDefinition {
+  if (lang === "en") {
+    return {
+      name: "Would you like to book a vehicle at these prices?",
+      options: [
+        "1. ✅ Yes, let's book now",
+        "2. ❌ No, just checking prices",
+      ],
+      multipleAnswers: false,
+    };
+  }
+  return {
+    name: "මේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?",
+    options: [
+      "1. ✅ ඔව්, වෙන්කරවා ගනිමු.",
+      "2. ❌ නැහැ, දැනට මිල බැලුවා විතරයි.",
+    ],
+    multipleAnswers: false,
+  };
+}
+
 export function getCancelConfirmPoll(lang: SupportedLanguage = "si"): PollDefinition {
   const resetOption = "🔄 Reset / Main Menu (මුල් මෙනුව)";
   if (lang === "en") {
@@ -1198,9 +1291,19 @@ export function getStepPromptText(flow: string, step: string, lang: SupportedLan
         return "ඔබට අවශ්‍ය ලග ගමනක්ද නැතහොත් දුර ගමනක්ද?";
 
       case "CAB_DESTINATION_CHOICE":
-        if (lang === "en") return "Please select whether you are travelling to a single destination or multiple destinations:\n\n1️⃣ Single Destination (One location)\n2️⃣ Multiple Destinations (Multiple locations)";
-        if (lang === "ta") return "நீங்கள் ஒரு இடத்திற்கு மட்டும் பயணிக்கிறீர்களா அல்லது பல இடங்களுக்குச் செல்கிறீர்களா என்பதைத் தேர்ந்தெடுக்கவும்:\n\n1️⃣ ஒரு இடத்திற்கு மட்டும் (Single Destination)\n2️⃣ பல இடங்களுக்கு (Multiple Destinations)";
-        return "ඔබ ගමන් කරන්නේ එක් ස්ථානයකට පමණක්ද නැතහොත් ස්ථාන කිහිපයකටදැයි තෝරන්න:\n\n1️⃣ එක් ස්ථානයකට පමණක් (Single Destination)\n2️⃣ ස්ථාන කිහිපයකට (Multiple Destinations)";
+        if (lang === "en") return "🗺️ *Long Distance Trip — Choose Route Type:*\n\n1️⃣ *Single Drop* (Pickup → Drop only)\n2️⃣ *Multi-Stop Trip* (2 or more stops/destinations)";
+        if (lang === "ta") return "🗺️ *நீண்ட தூர பயணம் — பயண வகையைத் தேர்ந்தெடுக்கவும்:*\n\n1️⃣ *ஒரு இடம் மட்டும்* (Pickup → Drop)\n2️⃣ *பல இடங்கள் / Trip* (2 அல்லது அதற்கு மேற்பட்ட இடங்கள்)";
+        return "🗺️ *දුර ගමනක් — ඔබගේ ගමන් වර්ගය තෝරන්න:*\n\n1️⃣ *එක් ස්ථානයකට පමණක්* (Pickup → Drop පමණි)\n2️⃣ *ස්ථාන කිහිපයකට යන ගමනක් / Trip* (නැවතුම් 2ක් හෝ වැඩි ගණනක්)";
+
+      case "CAB_STOP_COUNT":
+        if (lang === "en") return "🔢 *How many stops/destinations will you visit?*\n\nPlease type a number (e.g., *2*, *3*, *4*, up to *10*):";
+        if (lang === "ta") return "🔢 *நீங்கள் எத்தனை இடங்களில் (Stops) நிற்கப் போகிறீர்கள்?*\n\nதயவுசெய்து எண்ணை Type செய்யவும் (எ.கா: *2*, *3*, *4*, அதிகபட்சம் *10*):";
+        return "🔢 *ඔබ ස්ථාන කීයකට (Stops) යාමට බලාපොරොත්තු වෙනවාද?*\n\nකරුණාකර අංකය Type කරන්න (උදා: *2*, *3*, *4*, උපරිම *10*):";
+
+      case "CAB_MULTI_STOP_COLLECT":
+        if (lang === "en") return "📍 *Please enter the next stop location* (District & Town/Village, or share a Google/Apple Maps link or Location Pin):";
+        if (lang === "ta") return "📍 *அடுத்த நிறுத்தும் இடத்தை (Stop) குறிப்பிடவும்* (மாவட்டம் & ஊர், அல்லது Google/Apple Maps Link / Location Pin அனுப்பவும்):";
+        return "📍 *කරුණාකර ඊළඟ ගමනාන්තය (Stop) සඳහන් කරන්න* (දිස්ත්‍රික්කය සහ නගරය/ගම හෝ Google/Apple Maps Link / Location Pin එකක් එවන්න):";
 
       case "CAB_SCHEDULE_DATE":
         if (lang === "en") return "Please specify the date for your ride:\n(e.g., 2026/10/25, Tomorrow, or Friday)";
@@ -1228,14 +1331,14 @@ export function getStepPromptText(flow: string, step: string, lang: SupportedLan
         return "📍 *ඔබ පිටත්වන ස්ථානය (Pickup Location):*\n\nකරුණාකර ඔබගේ දිස්ත්‍රික්කය (District) සහ නගරය/ගම (City/Village) යන දෙකම සඳහන් කරන්න (උදා: *Urani, Batticaloa* හෝ *Batticaloa, Urani*):";
 
       case "CAB_PICKUP":
-        if (lang === "en") return "📍 *Pickup Location (Starting Point):*\n\nPlease specify both your District and Town/Village (e.g., *Urani, Batticaloa* or *Batticaloa, Urani*):";
-        if (lang === "ta") return "📍 *புறப்படும் இடம் (Pickup Location):*\n\nதயவுசெய்து உங்கள் மாவட்டம் (District) மற்றும் ஊர்/நகரப் பெயரை (City/Village) சேர்த்து அனுப்பவும் (எ.கா: *Urani, Batticaloa* அல்லது *Batticaloa, Urani*):";
-        return "📍 *ඔබ පිටත්වන ස්ථානය (Pickup Location):*\n\nකරුණාකර ඔබගේ දිස්ත්‍රික්කය (District) සහ නගරය/ගම (City/Village) යන දෙකම සඳහන් කරන්න (උදා: *Urani, Batticaloa* හෝ *Batticaloa, Urani*):";
+        if (lang === "en") return "📍 *Please enter your starting District and Town/Village* (e.g. Kalutara / Dodangoda)";
+        if (lang === "ta") return "📍 *நீங்கள் பயணம் தொடங்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - களுத்துறை / தொடன்கொட)";
+        return "📍 *ඔබ ගමන ආරම්භ කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කළුතර / දොඩන්ගොඩ)";
 
       case "CAB_DROPOFF":
-        if (lang === "en") return "🏁 *Drop-off Location (Destination):*\n\nPlease specify both your Destination District and Town/Village (e.g., *Kaluthavalai, Batticaloa* or *Batticaloa, Kaluthavalai*):";
-        if (lang === "ta") return "🏁 *செல்லும் இடம் (Drop-off Location):*\n\nதயவுசெய்து நீங்கள் செல்ல வேண்டிய மாவட்டம் (District) மற்றும் ஊர்/நகரப் பெயரை (City/Village) சேர்த்து அனுப்பவும் (எ.கா: *Kaluthavalai, Batticaloa* அல்லது *Batticaloa, Kaluthavalai*):";
-        return "🏁 *ගමනාන්තය (Drop-off Location):*\n\nකරුණාකර ඔබ යා යුතු දිස්ත්‍රික්කය (District) සහ නගරය/ගම (City/Village) යන දෙකම සඳහන් කරන්න (උදා: *Kaluthavalai, Batticaloa* හෝ *Batticaloa, Kaluthavalai*):";
+        if (lang === "en") return "📍 *Please enter your destination District and Town/Village* (e.g. Colombo / Maradana)";
+        if (lang === "ta") return "📍 *நீங்கள் பயணம் முடிக்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - கொழும்பு / மருதானை)";
+        return "📍 *ඔබ ගමන අවසන් කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කොලඹ / මරදාන)";
 
       case "CAB_TRIP_TYPE":
         if (lang === "en") return "Is this a One-Way ride or a Round Trip (Up & Down)?";
@@ -1270,14 +1373,14 @@ export function getStepPromptText(flow: string, step: string, lang: SupportedLan
         return "📅 *අවශ්‍ය දිනය සහ දින ගණන:*\n\nඔබට රයිඩර් / ඩ්‍රයිවර් අවශ්‍ය දිනය සහ දින කීයකටද යන්න සඳහන් කරන්න (උදා: හෙට සිට දින 2ක් / 1 Day):";
 
       case "DRIVER_PICKUP":
-        if (lang === "en") return "📍 *Pickup / Start Location (From):*\n\nPlease specify your departure location and district (e.g., *Urani, Batticaloa*):";
-        if (lang === "ta") return "📍 *புறப்படும் இடம் (From):*\n\nநீங்கள் புறப்படும் இடம் மற்றும் மாவட்டத்தைக் குறிப்பிடவும் (எ.கா: *Urani, Batticaloa*):";
-        return "📍 *ආරම්භක ස්ථානය (From):*\n\nඔබ ගමන ආරම්භ කරන ස්ථානය සහ දිස්ත්‍රික්කය සඳහන් කරන්න (උදා: *Urani, Batticaloa*):";
+        if (lang === "en") return "📍 *Please enter your starting District and Town/Village* (e.g. Kalutara / Dodangoda)";
+        if (lang === "ta") return "📍 *நீங்கள் பயணம் தொடங்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - களுத்துறை / தொடன்கொட)";
+        return "📍 *ඔබ ගමන ආරම්භ කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කළුතර / දොඩන්ගොඩ)";
 
       case "DRIVER_DROPOFF":
-        if (lang === "en") return "🏁 *Destination / Drop-off Location (To):*\n\nPlease specify your destination location (and any via stops if applicable, e.g., *Kandy to Jaffna* or *Kaluthavalai, Batticaloa*):";
-        if (lang === "ta") return "🏁 *செல்லும் இடம் (To):*\n\nநீங்கள் செல்லும் இடம் அல்லது வழியில் செல்ல வேண்டிய இடங்களைக் குறிப்பிடவும் (எ.கா: *Kandy to Jaffna* அல்லது *Kaluthavalai, Batticaloa*):";
-        return "🏁 *ගමනාන්තය (To):*\n\nඔබ ළඟාවන ස්ථානය (හෝ අතරමග නැවතුම් තිබේ නම් ඒවාද සමග) සඳහන් කරන්න (උදා: *Kandy to Jaffna* හෝ *Kaluthavalai, Batticaloa*):";
+        if (lang === "en") return "📍 *Please enter your destination District and Town/Village* (e.g. Colombo / Maradana)";
+        if (lang === "ta") return "📍 *நீங்கள் பயணம் முடிக்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - கொழும்பு / மருதானை)";
+        return "📍 *ඔබ ගමන අවසන් කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කොලඹ / මරදාන)";
 
       case "DRIVER_ROUTE":
         if (lang === "en") return "📍 *Route / From-To:*\n\nPlease specify District and Town for both From and To (e.g., *Urani, Batticaloa to Kaluthavalai, Batticaloa*):";
@@ -1363,35 +1466,29 @@ export function getRentBookingSummaryCard(data: any, lang: SupportedLanguage): s
 export function getDriverVehicleTypePoll(lang?: SupportedLanguage): PollDefinition {
   if (lang === "en") {
     return {
-      name: "Select the vehicle type you need a driver/rider for:",
+      name: "Select the vehicle type you need a Rider for:",
       options: [
-        "1. 🚗 Car Driver (කාර් ඩ්‍රයිවර්)",
-        "2. 🚐 Van Driver (වෑන් ඩ්‍රයිවර්)",
-        "3. 🏍️ Bike Rider (බයික් රයිඩර්)",
-        "4. 🚚 Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)",
+        "1. 🏍️ Motorbike Rider",
+        "2. 🛺 Three-wheeler Rider",
       ],
       multipleAnswers: false,
     };
   }
   if (lang === "ta") {
     return {
-      name: "சாரதி / ரைடர் தேவைப்படும் வாகன வகையைத் தேர்ந்தெடுக்கவும்:",
+      name: "ரைடர் தேவைப்படும் வாகன வகையைத் தேர்ந்தெடுக்கவும்:",
       options: [
-        "1. 🚗 கார் சாரதி (Car Driver)",
-        "2. 🚐 வேன் சாரதி (Van Driver)",
-        "3. 🏍️ பைக் ரைடர் (Bike Rider)",
-        "4. 🚚 லொறி சாரதி (Lorry Driver)",
+        "1. 🏍️ மோட்டார் பைக் ரைடர் (Motorbike)",
+        "2. 🛺 முச்சக்கர வண்டி ரைடர் (Three-wheeler)",
       ],
       multipleAnswers: false,
     };
   }
   return {
-    name: "ඔබට ඩ්‍රයිවර් / රයිඩර් අවශ්‍ය වාහන වර්ගය තෝරන්න:",
+    name: "ඔබට රයිඩර් අවශ්‍ය වාහන වර්ගය තෝරන්න:",
     options: [
-      "1. 🚗 Car Driver (කාර් ඩ්‍රයිවර්)",
-      "2. 🚐 Van Driver (වෑන් ඩ්‍රයිවර්)",
-      "3. 🏍️ Bike Rider (බයික් රයිඩර්)",
-      "4. 🚚 Lorry / Heavy Driver (ලොරි ඩ්‍රයිවර්)",
+      "1. 🏍️ මෝටර් බයික් රයිඩර් (Motorbike)",
+      "2. 🛺 ත්‍රීවීල් රයිඩර් (Three-wheeler)",
     ],
     multipleAnswers: false,
   };
@@ -1503,15 +1600,32 @@ export function getBookingSummaryCard(data: any, lang: SupportedLanguage, isDeli
     ? `🏘️ *${lang === "en" ? "District & Village" : "දිස්ත්‍රික්කය සහ නගරය"}:* ${data.district_village || data.district}\n`
     : "";
 
+  const totalFare = Number(data.total_fare || 0);
+  const extraKmRate = Number(data.per_km_rate) > 0 ? Math.round(Number(data.per_km_rate)) : 120;
+
+  let routeBlockEn = `📍 *Pickup Location:*\n${pickup}\n🏁 *Drop-off Location:*\n${dropoff}\n`;
+  let routeBlockSi = `📍 *ආරම්භක ස්ථානය (Pickup):*\n${pickup}\n🏁 *ගමනාන්තය (Drop-off):*\n${dropoff}\n`;
+  if (data.is_multi_stop && Array.isArray(data.route_legs) && data.route_legs.length > 0) {
+    const legLines = data.route_legs.map((l: any, i: number) =>
+      l.isReturnLeg || l.is_return_leg
+        ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distanceKm ?? l.distance_km} km)`
+        : `   ${i + 1}. ${l.from} → ${l.to} (${l.distanceKm ?? l.distance_km} km)`
+    ).join("\n");
+    routeBlockEn = `📍 *Pickup:* ${data.pickup_text || pickup}\n🗺️ *Multi-Stop Route (${(data.stops || []).length} Stops):*\n${legLines}\n`;
+    routeBlockSi = `📍 *ආරම්භක ස්ථානය:* ${data.pickup_text || pickup}\n🗺️ *බහු-නැවතුම් ගමන් මාර්ගය (${(data.stops || []).length} Stops):*\n${legLines}\n`;
+  }
+
   if (lang === "en") {
     const timingHeader = isScheduled ? `📅 *Long Distance Trip (Schedule):* ${data.scheduled_time}\n` : `⚡ *Short Distance Trip (Short Trip)*\n`;
-    const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *Important Notice:*\n• The above fare is for the trip only.\n• Expressway toll ticket charges are not included and must be paid by the passenger.\n• If waiting exceeds 1 hour, additional waiting charges apply from the 2nd hour.\n_(By confirming, you agree to these terms)_`;
-    return `📋 *Booking Summary*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Name:* ${data.customer_name}\n📱 *Contact:* ${data.customer_phone}\n🚗 *Vehicle:* ${vehicleText}\n${districtLine}📍 *Pickup Location:*\n${pickup}\n🏁 *Drop-off Location:*\n${dropoff}\n${isDelivery ? `📦 *Items:* ${data.delivery_items}\n` : `🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n`}🛣️ *Distance:* ${data.distance_text}\n💰 *Total Fare:* LKR ${Number(data.total_fare || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
+    const extraKmLine = isDelivery ? "" : `➕ *Extra KM Rate:* 1 KM = LKR ${extraKmRate.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n`;
+    const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *Important Notice:*\n• The fare stated here is only for the vehicle according to the distance between the cities you provided. If the vehicle is driven beyond the package distance at the destination, Extra KM charges will be applied at the rate above.\n• Expressway toll ticket charges are not included and must be paid by the passenger.\n• If waiting exceeds 1 hour, additional waiting charges apply from the 2nd hour.\n\n👉 *If you agree, please type Yes to confirm.*`;
+    return `📋 *Booking Summary*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Name:* ${data.customer_name}\n📱 *Contact:* ${data.customer_phone}\n🚗 *Vehicle:* ${vehicleText}\n${districtLine}${routeBlockEn}${isDelivery ? `📦 *Items:* ${data.delivery_items}\n` : `🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n`}🛣️ *Distance:* ${data.distance_text}\n💰 *Total Fare:* LKR ${totalFare.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n${extraKmLine}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
   }
 
   const timingHeader = isScheduled ? `📅 *දුර ගමනක් (Schedule):* ${data.scheduled_time}\n` : `⚡ *ලග ගමනක් (Short Trip)*\n`;
-  const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *සැලකිය යුතුයි:*\n• ඉහත සඳහන් මිල ගමන් වාරය සඳහා පමණි.\n• අධිවේගී මාර්ග (Expressway) භාවිතා කරන්නේ නම්, ටිකට්පත් ගාස්තු මගියා විසින් දැරිය යුතුය.\n• පැය 1කට වඩා රැඳී සිටින්නේ නම්, දෙවන පැයේ සිට අමතර පොරොත්තු ගාස්තු (Waiting Charges) අය කෙරේ.\n_(Booking එක Confirm කිරීමෙන් ඔබ ඉහත කොන්දේසි වලට එකඟ වේ)_`;
-  return `📋 *වෙන්කිරීමේ විස්තරය (Booking Summary)*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *නම:* ${data.customer_name}\n📱 *දුරකථන:* ${data.customer_phone}\n🚗 *වාහනය:* ${vehicleText}\n${districtLine}📍 *ආරම්භක ස්ථානය (Pickup):*\n${pickup}\n🏁 *ගමනාන්තය (Drop-off):*\n${dropoff}\n${isDelivery ? `📦 *භාණ්ඩ:* ${data.delivery_items}\n` : `🔄 *ගමන් වර්ගය:* ${data.trip_type === "round_trip" ? "යාමට සහ ඒමට (Round Trip)" : "යාමට පමණක් (One-Way)"}\n`}🛣️ *දුර:* ${data.distance_text}\n💰 *ගාස්තුව:* LKR ${Number(data.total_fare || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
+  const extraKmLine = isDelivery ? "" : `➕ *අමතර කි.මී. (Extra KM) ගාස්තුව:* 1 KM = LKR ${extraKmRate.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n`;
+  const disclaimer = isDelivery ? "" : `\n──────────────────────\n⚠️ *සැලකිය යුතුයි:*\n• මෙහි සදහන් වන්නේ ඔබ ලබාදුන් නගර අතර දුර සදහා වාහනයට අදාල මුදල පමනක් වන අතර පැකේජයේ දුරට වඩා දුරක් ගමනාන්තයේදී වාහනය දාවනයවී ඇත්නම් එම දුරට Extra KM ගාස්තු අයකෙරේ.\n• අධිවේගී මාර්ග (Expressway) භාවිතා කරන්නේ නම්, ටිකට්පත් ගාස්තු මගියා විසින් දැරිය යුතුය.\n• පැය 1කට වඩා රැඳී සිටින්නේ නම්, දෙවන පැයේ සිට අමතර පොරොත්තු ගාස්තු (Waiting Charges) අය කෙරේ.\n\n👉 *එකගනම් Yes ලෙස ටයිප් කර අනුමත කරන්න.*`;
+  return `📋 *වෙන්කිරීමේ විස්තරය (Booking Summary)*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *නම:* ${data.customer_name}\n📱 *දුරකථන:* ${data.customer_phone}\n🚗 *වාහනය:* ${vehicleText}\n${districtLine}${routeBlockSi}${isDelivery ? `📦 *භාණ්ඩ:* ${data.delivery_items}\n` : `🔄 *ගමන් වර්ගය:* ${data.trip_type === "round_trip" ? "යාමට සහ ඒමට (Round Trip)" : "යාමට පමණක් (One-Way)"}\n`}🛣️ *දුර:* ${data.distance_text}\n💰 *ගාස්තුව:* LKR ${totalFare.toLocaleString("en-US", { minimumFractionDigits: 2 })}\n${extraKmLine}${disclaimer}\n━━━━━━━━━━━━━━━━━━━━`;
 }
 
 export function getBookingSuccessMessage(orderCode: string, lang: SupportedLanguage, category: string = ""): string {
@@ -1522,22 +1636,22 @@ export function getBookingSuccessMessage(orderCode: string, lang: SupportedLangu
 
   if (isRent) {
     if (lang === "en") {
-      return `✅ *Your booking has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur agent will contact you shortly with the vehicle photos and pricing details. If you have any questions, type *Help*, or type *Cancel* to cancel at any time.\n\nThank you! We are very glad you chose our service. 🚗`;
+      return `✅ *Your booking has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur agent will contact you shortly with the vehicle photos and pricing details.\n• To return to Main Menu at any time, type *Menu*\n• To cancel, type *Cancel*\n\nThank you! We are very glad you chose our service. 🚗`;
     }
-    return `✅ *ඔබගේ Booking එක සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nඅපගේ නියෝජිතයෙකු (Agent) ඉක්මනින් ඔබව සම්බන්ධ කරගෙන, වාහනයේ ඡායාරූප සහ මිල ගණන් පිළිබඳ විස්තර ලබා දෙනු ඇත. Cancel කිරීමට අවශ්‍ය නම් ඕනෑම වේලාවක *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! අපගේ සේවාව තෝරා ගැනීම පිළිබඳව ඉතාමත් සතුටුයි. 🚗`;
+    return `✅ *ඔබගේ Booking එක සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nඅපගේ නියෝජිතයෙකු (Agent) ඉක්මනින් ඔබව සම්බන්ධ කරගෙන, වාහනයේ ඡායාරූප සහ මිල ගණන් පිළිබඳ විස්තර ලබා දෙනු ඇත.\n• මුල් මෙනුවට යාමට *Menu* ලෙස Type කරන්න.\n• Cancel කිරීමට අවශ්‍ය නම් *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! අපගේ සේවාව තෝරා ගැනීම පිළිබඳව ඉතාමත් සතුටුයි. 🚗`;
   }
 
   if (isDelivery) {
     if (lang === "en") {
-      return `✅ *Your delivery order has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur delivery driver will contact you shortly. If you wish to cancel at any time, simply type *Cancel*.\n\nThank you for choosing Central Delivery! 📦`;
+      return `✅ *Your delivery order has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur delivery driver will contact you shortly.\n• To return to Main Menu, type *Menu*\n• To cancel, type *Cancel*\n\nThank you for choosing Central Delivery! 📦`;
     }
-    return `✅ *ඔබගේ Delivery ඇණවුම සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nඅපගේ ඩිලිවරි රියදුරු ඔබව ඉක්මනින් සම්බන්ධ කරගනු ඇත. Cancel කිරීමට අවශ්‍ය නම් ඕනෑම වේලාවක *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! 📦`;
+    return `✅ *ඔබගේ Delivery ඇණවුම සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nඅපගේ ඩිලිවරි රියදුරු ඔබව ඉක්මනින් සම්බන්ධ කරගනු ඇත.\n• මුල් මෙනුවට යාමට *Menu* ලෙස Type කරන්න.\n• Cancel කිරීමට අවශ්‍ය නම් *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! 📦`;
   }
 
   if (lang === "en") {
-    return `✅ *Your booking has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur driver/provider will contact you shortly. If you wish to cancel at any time before arrival, simply type *Cancel*.\n\nThank you for choosing Central Cabs & Services! 🚕`;
+    return `✅ *Your booking has been successfully confirmed!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nOur driver/provider will contact you shortly.\n• To return to Main Menu at any time, type *Menu*\n• To cancel, type *Cancel*\n\nThank you for choosing Central Cabs & Services! 🚕`;
   }
-  return `✅ *ඔබගේ Booking එක සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nළඟම සිටින රියදුරු මහතා ඔබව ඉක්මනින් සම්බන්ධ කරගනු ඇත. ගමන Cancel කිරීමට අවශ්‍ය නම් ඕනෑම වේලාවක *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! අපගේ සේවාව තෝරා ගැනීම පිළිබඳව ඉතාමත් සතුටුයි. 🚕`;
+  return `✅ *ඔබගේ Booking එක සාර්ථකව තහවුරු කරන ලදී!*\n\n🏷️ *Order Code:* *${orderCode}*\n\nළඟම සිටින රියදුරු මහතා ඔබව ඉක්මනින් සම්බන්ධ කරගනු ඇත.\n• මුල් මෙනුවට යාමට ඕනෑම වේලාවක *Menu* ලෙස Type කරන්න.\n• ගමන Cancel කිරීමට අවශ්‍ය නම් *Cancel* ලෙස Type කරන්න.\n\nස්තූතියි! අපගේ සේවාව තෝරා ගැනීම පිළිබඳව ඉතාමත් සතුටුයි. 🚕`;
 }
 
 export function getCancellationSuccessMessage(orderCode: string, lang: SupportedLanguage): string {

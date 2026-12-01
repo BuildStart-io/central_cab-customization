@@ -32,6 +32,10 @@ import {
   Truck,
   Bus,
   RotateCcw,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Route,
 } from "lucide-react";
 import {
   DEFAULT_PRICING,
@@ -51,6 +55,20 @@ interface CreateManualOrderModalProps {
 
 type ServiceCategoryType = "transport" | "rent_a_car" | "driver_hire" | "delivery";
 type VehicleKey = "car" | "van" | "three_wheeler" | "motorbike" | "lorry" | "bus";
+
+interface ManualStopItem {
+  id: string;
+  address: string;
+  district: string;
+  village: string;
+}
+
+interface RouteLegItem {
+  from: string;
+  to: string;
+  distance_km: number;
+  is_return_leg?: boolean;
+}
 
 const VEHICLE_OPTIONS: { key: VehicleKey; label: string; icon: string }[] = [
   { key: "car", label: "Car", icon: "🚗" },
@@ -113,12 +131,18 @@ export default function CreateManualOrderModal({
   const [customerPhone, setCustomerPhone] = useState("");
 
   // Route Details
+  const [isMultiStop, setIsMultiStop] = useState(false);
   const [pickupAddress, setPickupAddress] = useState("");
   const [dropoffAddress, setDropoffAddress] = useState("");
   const [pickupDistrict, setPickupDistrict] = useState("");
   const [pickupVillage, setPickupVillage] = useState("");
   const [dropoffDistrict, setDropoffDistrict] = useState("");
   const [dropoffVillage, setDropoffVillage] = useState("");
+  const [stops, setStops] = useState<ManualStopItem[]>([
+    { id: "stop-1", address: "", district: "", village: "" },
+    { id: "stop-2", address: "", district: "", village: "" },
+  ]);
+  const [routeLegs, setRouteLegs] = useState<RouteLegItem[]>([]);
   const [distanceKm, setDistanceKm] = useState<number>(0);
   const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
   const [distanceSource, setDistanceSource] = useState<string | null>(null);
@@ -302,7 +326,8 @@ export default function CreateManualOrderModal({
 
     const surcharges = pricingConfig._surcharges || DEFAULT_SURCHARGES;
     const multiplier = Number(surcharges?.round_trip_multiplier) || 2;
-    const effectiveDistance = tripType === "round_trip" ? distanceKm * multiplier : distanceKm;
+    // Multi-Stop Round Trip already sums exact return leg (Last Stop -> Pickup) into distanceKm — NEVER multiply by 2
+    const effectiveDistance = tripType === "round_trip" && !isMultiStop ? distanceKm * multiplier : distanceKm;
     const chargeableKm = Math.max(0, effectiveDistance - coverageKm);
     let calculated = basePrice + chargeableKm * perKmRate;
 
@@ -407,6 +432,7 @@ export default function CreateManualOrderModal({
     isDAccommodation,
     isDMeals,
     pricingConfig,
+    isMultiStop,
   ]);
 
   // System Extra per KM rate strictly comes from configured vehicle/model per_km_rate in Settings
@@ -416,8 +442,9 @@ export default function CreateManualOrderModal({
     return configuredRate > 0 ? configuredRate : 120;
   }, [activeModel, currentCategoryConfig]);
 
-  // Auto-calculate distance silently when District / Village selectors populate both Pickup & Drop-off
+  // Auto-calculate distance silently when District / Village selectors populate both Pickup & Drop-off (Single Drop only)
   useEffect(() => {
+    if (isMultiStop) return;
     if (!pickupDistrict && !pickupVillage && !dropoffDistrict && !dropoffVillage) return;
     if (!pickupAddress.trim() || !dropoffAddress.trim()) return;
     const timer = setTimeout(async () => {
@@ -429,6 +456,7 @@ export default function CreateManualOrderModal({
         if (!error && data?.ok && data.distance_km) {
           const km = Number(data.distance_km);
           setDistanceKm(km);
+          setRouteLegs([]);
           setIsFareOverridden(false);
           setDistanceSource(`${data.source || "OSRM Road Routing"} (${km} KM)`);
         }
@@ -439,10 +467,110 @@ export default function CreateManualOrderModal({
       }
     }, 700);
     return () => clearTimeout(timer);
-  }, [pickupDistrict, pickupVillage, dropoffDistrict, dropoffVillage, pickupAddress, dropoffAddress]);
+  }, [isMultiStop, pickupDistrict, pickupVillage, dropoffDistrict, dropoffVillage, pickupAddress, dropoffAddress]);
 
-  // Auto-calculate distance via resolve-location-central_cab
-  const handleCalculateDistance = async () => {
+  // Multi-Stop helpers
+  const handleAddStop = () => {
+    if (stops.length >= 10) return;
+    setStops((prev) => [...prev, { id: `stop-${Date.now()}-${prev.length + 1}`, address: "", district: "", village: "" }]);
+  };
+
+  const handleRemoveStop = (id: string) => {
+    setStops((prev) => (prev.length <= 2 ? prev : prev.filter((s) => s.id !== id)));
+    setRouteLegs([]);
+  };
+
+  const handleMoveStop = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= stops.length) return;
+    setStops((prev) => {
+      const next = [...prev];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+    setRouteLegs([]);
+  };
+
+  const handleUpdateStop = (id: string, patch: Partial<ManualStopItem>) => {
+    setStops((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  };
+
+  // Auto-recalculate Multi-Stop distance when toggling One-Way vs Round-Trip if route was already calculated
+  useEffect(() => {
+    if (!isMultiStop || routeLegs.length === 0) return;
+    const validStops = stops.map((s) => s.address.trim()).filter(Boolean);
+    if (!pickupAddress.trim() || validStops.length < 2) return;
+    const hasReturnNow = routeLegs.some((l) => l.is_return_leg);
+    const shouldHaveReturn = tripType === "round_trip";
+    if (hasReturnNow !== shouldHaveReturn) {
+      handleCalculateDistance(shouldHaveReturn);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tripType, isMultiStop]);
+
+  // Auto-calculate distance via resolve-location-central_cab (supports both Single Drop & Multi-Stop Waypoints)
+  const handleCalculateDistance = async (overrideIncludeReturn?: boolean) => {
+    if (isMultiStop) {
+      const validStops = stops.map((s) => s.address.trim()).filter(Boolean);
+      if (!pickupAddress.trim() || validStops.length < 2) {
+        toast({
+          title: "Pickup & At Least 2 Stops Required",
+          description: "Please enter Pickup and at least 2 stop locations to calculate multi-stop distance.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      try {
+        setIsCalculatingDistance(true);
+        setDistanceSource(null);
+        const includeReturn = overrideIncludeReturn !== undefined ? overrideIncludeReturn : tripType === "round_trip";
+        const waypoints = [pickupAddress.trim(), ...validStops];
+        const { data, error } = await supabase.functions.invoke("resolve-location-central_cab", {
+          body: { waypoints, include_return_leg: includeReturn },
+        });
+
+        if (!error && data?.ok && data.total_distance_km) {
+          const totalKm = Number(data.total_distance_km);
+          const legs: RouteLegItem[] = Array.isArray(data.legs)
+            ? data.legs.map((l: any) => ({
+                from: l.from,
+                to: l.to,
+                distance_km: Number(l.distance_km),
+                is_return_leg: Boolean(l.is_return_leg),
+              }))
+            : [];
+          setRouteLegs(legs);
+          setDistanceKm(totalKm);
+          setDropoffAddress(validStops.join(" → "));
+          setIsFareOverridden(false);
+          setDistanceSource(
+            `Multi-Stop (${validStops.length} Stops${includeReturn ? " + Return Leg" : ""}) = ${totalKm} KM`
+          );
+          toast({
+            title: "Multi-Stop Distance Calculated",
+            description: `Total chained route distance: ${totalKm} KM across ${legs.length} legs.`,
+          });
+        } else {
+          toast({
+            title: "Route Notice",
+            description: data?.error || "Could not auto-calculate one or more stop locations. Check spelling or enter KM manually.",
+            variant: "destructive",
+          });
+        }
+      } catch (err: any) {
+        console.warn("Multi-stop distance calculate error:", err);
+        toast({
+          title: "Distance Error",
+          description: "Failed to calculate multi-stop route. You can manually enter the total KM.",
+          variant: "destructive",
+        });
+      } finally {
+        setIsCalculatingDistance(false);
+      }
+      return;
+    }
+
     if (!pickupAddress.trim() || !dropoffAddress.trim()) {
       toast({
         title: "Pickup & Drop-off Required",
@@ -463,6 +591,7 @@ export default function CreateManualOrderModal({
       if (!error && data?.ok && data.distance_km) {
         const km = Number(data.distance_km);
         setDistanceKm(km);
+        setRouteLegs([]);
         setIsFareOverridden(false);
         setDistanceSource(`${data.source || "OSRM Road Routing"} (${km} KM)`);
         toast({
@@ -549,10 +678,24 @@ export default function CreateManualOrderModal({
       return;
     }
 
-    if (serviceType !== "rent_a_car" && !dropoffAddress.trim()) {
+    const validMultiStops = stops.filter((s) => s.address.trim().length > 0);
+    if (isMultiStop) {
+      if (validMultiStops.length < 2) {
+        toast({
+          title: "At Least 2 Stops Required",
+          description: "Please enter at least 2 stop locations for a Multi-Stop Trip.",
+          variant: "destructive",
+        });
+        return;
+      }
+    } else if (serviceType !== "rent_a_car" && !dropoffAddress.trim()) {
       toast({ title: "Drop-off Location Required", description: "Please provide a drop-off location.", variant: "destructive" });
       return;
     }
+
+    const finalDropoffAddress = isMultiStop
+      ? validMultiStops.map((s) => s.address.trim()).join(" → ")
+      : dropoffAddress.trim() || pickupAddress.trim();
 
     try {
       setIsSubmitting(true);
@@ -615,6 +758,19 @@ export default function CreateManualOrderModal({
         is_peak_season: isPeakSeason,
         is_d_accommodation: isDAccommodation,
         is_d_meals: isDMeals,
+        is_multi_stop: isMultiStop,
+        stops: isMultiStop
+          ? validMultiStops.map((s) => ({
+              text: s.address.trim(),
+              district: s.district,
+              village: s.village,
+            }))
+          : [],
+        route_legs: isMultiStop ? routeLegs : [],
+        one_way_distance_km: isMultiStop
+          ? Math.round(routeLegs.filter((l) => !l.is_return_leg).reduce((sum, l) => sum + l.distance_km, 0) * 10) / 10
+          : null,
+        return_leg: isMultiStop ? routeLegs.find((l) => l.is_return_leg) || null : null,
         raw_data: {
           driver_date_duration: isMoreDay
             ? `${schedTime} (${Math.max(1, Number(multiDayNights) || 1) + 1} Days / ${Math.max(1, Number(multiDayNights) || 1)} Nights)`
@@ -635,7 +791,7 @@ export default function CreateManualOrderModal({
             customer_phone: formattedPhone,
             whatsapp_phone: formattedPhone,
             pickup_address: pickupAddress.trim(),
-            dropoff_address: dropoffAddress.trim() || pickupAddress.trim(),
+            dropoff_address: finalDropoffAddress,
             distance_km: effectiveDistance,
             base_price: Number(activeModel?.base_price ?? currentCategoryConfig.base_price) || 0,
             per_km_rate: Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 0,
@@ -681,7 +837,11 @@ export default function CreateManualOrderModal({
           });
         }
 
-        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${customerName.trim()} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n📍 *From:* ${pickupAddress.trim()}\n🏁 *To:* ${dropoffAddress.trim() || pickupAddress.trim()}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━`;
+        const routeSummaryAdmin = isMultiStop && routeLegs.length > 0
+          ? `📍 *From:* ${pickupAddress.trim()}\n🗺️ *Multi-Stop Route (${validMultiStops.length} Stops):*\n${routeLegs.map((l, i) => (l.is_return_leg ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distance_km} km)` : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`)).join("\n")}`
+          : `📍 *From:* ${pickupAddress.trim()}\n🏁 *To:* ${finalDropoffAddress}`;
+
+        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${customerName.trim()} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━`;
         for (const adminNum of adminNumbers) {
           if (adminNum) {
             supabase.functions
@@ -718,12 +878,18 @@ export default function CreateManualOrderModal({
   const handleResetForm = () => {
     setCustomerName("");
     setCustomerPhone("");
+    setIsMultiStop(false);
     setPickupAddress("");
     setDropoffAddress("");
     setPickupDistrict("");
     setPickupVillage("");
     setDropoffDistrict("");
     setDropoffVillage("");
+    setStops([
+      { id: "stop-1", address: "", district: "", village: "" },
+      { id: "stop-2", address: "", district: "", village: "" },
+    ]);
+    setRouteLegs([]);
     setDistanceKm(0);
     setDistanceSource(null);
     setSelectedVehicleKey("car");
@@ -842,17 +1008,53 @@ export default function CreateManualOrderModal({
 
           {/* 3. Route & Distance Calculation */}
           <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="font-bold text-foreground flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-foreground flex items-center gap-2 flex-wrap">
                 <MapPin className="h-4 w-4 text-emerald-600" />
                 <span>Route & Distance</span>
+                {/* Single Drop vs Multi-Stop Trip Mode Toggle */}
+                <div className="inline-flex items-center rounded-lg border bg-background p-0.5 ml-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMultiStop(false);
+                      setRouteLegs([]);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all ${
+                      !isMultiStop
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    📍 Single Drop
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMultiStop(true);
+                      setRouteLegs([]);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                      isMultiStop
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Route className="h-3 w-3" />
+                    Multi-Stop Trip
+                  </button>
+                </div>
               </div>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={handleCalculateDistance}
-                disabled={isCalculatingDistance || !pickupAddress.trim() || !dropoffAddress.trim()}
+                onClick={() => handleCalculateDistance()}
+                disabled={
+                  isCalculatingDistance ||
+                  !pickupAddress.trim() ||
+                  (!isMultiStop ? !dropoffAddress.trim() : stops.filter((s) => s.address.trim()).length < 2)
+                }
                 className="h-7 text-xs gap-1.5 border-primary/30 text-primary hover:bg-primary/10"
               >
                 {isCalculatingDistance ? (
@@ -860,98 +1062,295 @@ export default function CreateManualOrderModal({
                 ) : (
                   <Sparkles className="h-3.5 w-3.5 text-amber-500" />
                 )}
-                <span>Auto-Calculate Road Distance</span>
+                <span>{isMultiStop ? "Calculate Chained Distance" : "Auto-Calculate Road Distance"}</span>
               </Button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
-                  Pickup Location (From) *
-                </Label>
-                <Input
-                  value={pickupAddress}
-                  onChange={(e) => setPickupAddress(e.target.value)}
-                  placeholder="Location name or Google Maps link"
-                  className="h-8 text-xs"
-                />
-                {/* District + Town/Village (ගම) Underneath Pickup */}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <select
-                    value={pickupDistrict}
-                    onChange={(e) => {
-                      const d = e.target.value;
-                      setPickupDistrict(d);
-                      const combined = buildDistrictVillageLocation(d, pickupVillage);
-                      if (combined) setPickupAddress(combined);
-                    }}
-                    className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                    title="Select Pickup District (works even without village)"
-                  >
-                    <option value="">District (දිස්ත්‍රික්කය)</option>
-                    {SRI_LANKA_DISTRICTS.map((dist) => (
-                      <option key={dist} value={dist}>
-                        {dist}
-                      </option>
-                    ))}
-                  </select>
+            {!isMultiStop ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
+                    Pickup Location (From) *
+                  </Label>
                   <Input
-                    value={pickupVillage}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setPickupVillage(v);
-                      const combined = buildDistrictVillageLocation(pickupDistrict, v);
-                      if (combined) setPickupAddress(combined);
-                    }}
-                    placeholder="Town / Village (ගම)"
-                    className="h-7 text-[11px]"
+                    value={pickupAddress}
+                    onChange={(e) => setPickupAddress(e.target.value)}
+                    placeholder="Location name or Google/Apple Maps link"
+                    className="h-8 text-xs"
                   />
+                  {/* District + Town/Village (ගම) Underneath Pickup */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={pickupDistrict}
+                      onChange={(e) => {
+                        const d = e.target.value;
+                        setPickupDistrict(d);
+                        const combined = buildDistrictVillageLocation(d, pickupVillage);
+                        if (combined) setPickupAddress(combined);
+                      }}
+                      className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
+                      title="Select Pickup District (works even without village)"
+                    >
+                      <option value="">District (දිස්ත්‍රික්කය)</option>
+                      {SRI_LANKA_DISTRICTS.map((dist) => (
+                        <option key={dist} value={dist}>
+                          {dist}
+                        </option>
+                      ))}
+                    </select>
+                    <Input
+                      value={pickupVillage}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setPickupVillage(v);
+                        const combined = buildDistrictVillageLocation(pickupDistrict, v);
+                        if (combined) setPickupAddress(combined);
+                      }}
+                      placeholder="Town / Village (ගම)"
+                      className="h-7 text-[11px]"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-red-700 dark:text-red-400 font-semibold">
+                    Drop-off Location (To) {serviceType === "rent_a_car" ? "(Optional)" : "*"}
+                  </Label>
+                  <Input
+                    value={dropoffAddress}
+                    onChange={(e) => setDropoffAddress(e.target.value)}
+                    placeholder="Destination name or Google/Apple Maps link"
+                    className="h-8 text-xs"
+                  />
+                  {/* District + Town/Village (ගම) Underneath Drop-off */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={dropoffDistrict}
+                      onChange={(e) => {
+                        const d = e.target.value;
+                        setDropoffDistrict(d);
+                        const combined = buildDistrictVillageLocation(d, dropoffVillage);
+                        if (combined) setDropoffAddress(combined);
+                      }}
+                      className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
+                      title="Select Drop-off District (works even without village)"
+                    >
+                      <option value="">District (දිස්ත්‍රික්කය)</option>
+                      {SRI_LANKA_DISTRICTS.map((dist) => (
+                        <option key={dist} value={dist}>
+                          {dist}
+                        </option>
+                      ))}
+                    </select>
+                    <Input
+                      value={dropoffVillage}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setDropoffVillage(v);
+                        const combined = buildDistrictVillageLocation(dropoffDistrict, v);
+                        if (combined) setDropoffAddress(combined);
+                      }}
+                      placeholder="Town / Village (ගම)"
+                      className="h-7 text-[11px]"
+                    />
+                  </div>
                 </div>
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-red-700 dark:text-red-400 font-semibold">
-                  Drop-off Location (To) {serviceType === "rent_a_car" ? "(Optional)" : "*"}
-                </Label>
-                <Input
-                  value={dropoffAddress}
-                  onChange={(e) => setDropoffAddress(e.target.value)}
-                  placeholder="Destination name or Google Maps link"
-                  className="h-8 text-xs"
-                />
-                {/* District + Town/Village (ගම) Underneath Drop-off */}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <select
-                    value={dropoffDistrict}
-                    onChange={(e) => {
-                      const d = e.target.value;
-                      setDropoffDistrict(d);
-                      const combined = buildDistrictVillageLocation(d, dropoffVillage);
-                      if (combined) setDropoffAddress(combined);
-                    }}
-                    className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                    title="Select Drop-off District (works even without village)"
-                  >
-                    <option value="">District (දිස්ත්‍රික්කය)</option>
-                    {SRI_LANKA_DISTRICTS.map((dist) => (
-                      <option key={dist} value={dist}>
-                        {dist}
-                      </option>
-                    ))}
-                  </select>
-                  <Input
-                    value={dropoffVillage}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setDropoffVillage(v);
-                      const combined = buildDistrictVillageLocation(dropoffDistrict, v);
-                      if (combined) setDropoffAddress(combined);
-                    }}
-                    placeholder="Town / Village (ගම)"
-                    className="h-7 text-[11px]"
-                  />
+            ) : (
+              <div className="space-y-2.5">
+                {/* Pickup Point */}
+                <div className="p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-1.5">
+                  <Label className="text-xs text-emerald-700 dark:text-emerald-400 font-bold flex items-center gap-1.5">
+                    <span>🟢 Pickup Location (Start) *</span>
+                  </Label>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    <Input
+                      value={pickupAddress}
+                      onChange={(e) => setPickupAddress(e.target.value)}
+                      placeholder="Starting location or Maps link (e.g. Urani, Batticaloa)"
+                      className="h-8 text-xs md:col-span-1"
+                    />
+                    <select
+                      value={pickupDistrict}
+                      onChange={(e) => {
+                        const d = e.target.value;
+                        setPickupDistrict(d);
+                        const combined = buildDistrictVillageLocation(d, pickupVillage);
+                        if (combined) setPickupAddress(combined);
+                      }}
+                      className="h-8 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
+                    >
+                      <option value="">District (දිස්ත්‍රික්කය)</option>
+                      {SRI_LANKA_DISTRICTS.map((dist) => (
+                        <option key={dist} value={dist}>
+                          {dist}
+                        </option>
+                      ))}
+                    </select>
+                    <Input
+                      value={pickupVillage}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setPickupVillage(v);
+                        const combined = buildDistrictVillageLocation(pickupDistrict, v);
+                        if (combined) setPickupAddress(combined);
+                      }}
+                      placeholder="Town / Village (ගම)"
+                      className="h-8 text-[11px]"
+                    />
+                  </div>
                 </div>
+
+                {/* Ordered Multi-Stop Rows */}
+                <div className="space-y-2">
+                  {stops.map((stop, idx) => {
+                    const isFinal = idx === stops.length - 1;
+                    const legForStop = routeLegs.find((l, lIdx) => !l.is_return_leg && lIdx === idx);
+                    return (
+                      <div
+                        key={stop.id}
+                        className={`p-2.5 rounded-lg border space-y-1.5 ${
+                          isFinal
+                            ? "border-red-200 dark:border-red-800/60 bg-red-50/40 dark:bg-red-950/20"
+                            : "border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/30 dark:bg-indigo-950/20"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <Label
+                            className={`text-xs font-bold flex items-center gap-1.5 ${
+                              isFinal ? "text-red-700 dark:text-red-400" : "text-indigo-700 dark:text-indigo-300"
+                            }`}
+                          >
+                            <span>{isFinal ? `🏁 Stop ${idx + 1} (Final Drop) *` : `🔵 Stop ${idx + 1} *`}</span>
+                            {legForStop && (
+                              <Badge variant="outline" className="text-[10px] font-mono bg-background px-1.5 py-0">
+                                +{legForStop.distance_km} km
+                              </Badge>
+                            )}
+                          </Label>
+                          <div className="flex items-center gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleMoveStop(idx, -1)}
+                              disabled={idx === 0}
+                              className="h-6 w-6"
+                              title="Move Up"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleMoveStop(idx, 1)}
+                              disabled={idx === stops.length - 1}
+                              className="h-6 w-6"
+                              title="Move Down"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleRemoveStop(stop.id)}
+                              disabled={stops.length <= 2}
+                              className="h-6 w-6 text-destructive hover:text-destructive"
+                              title="Remove Stop"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                          <Input
+                            value={stop.address}
+                            onChange={(e) => handleUpdateStop(stop.id, { address: e.target.value })}
+                            placeholder={`Stop ${idx + 1} location or Maps link`}
+                            className="h-8 text-xs md:col-span-1"
+                          />
+                          <select
+                            value={stop.district}
+                            onChange={(e) => {
+                              const d = e.target.value;
+                              const combined = buildDistrictVillageLocation(d, stop.village);
+                              handleUpdateStop(stop.id, {
+                                district: d,
+                                ...(combined ? { address: combined } : {}),
+                              });
+                            }}
+                            className="h-8 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
+                          >
+                            <option value="">District (දිස්ත්‍රික්කය)</option>
+                            {SRI_LANKA_DISTRICTS.map((dist) => (
+                              <option key={dist} value={dist}>
+                                {dist}
+                              </option>
+                            ))}
+                          </select>
+                          <Input
+                            value={stop.village}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              const combined = buildDistrictVillageLocation(stop.district, v);
+                              handleUpdateStop(stop.id, {
+                                village: v,
+                                ...(combined ? { address: combined } : {}),
+                              });
+                            }}
+                            placeholder="Town / Village (ගම)"
+                            className="h-8 text-[11px]"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Add Stop Button */}
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleAddStop}
+                    disabled={stops.length >= 10}
+                    className="h-7 text-xs gap-1 border-dashed border-indigo-400 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                  >
+                    <PlusCircle className="h-3.5 w-3.5" />
+                    <span>Add Stop ({stops.length}/10)</span>
+                  </Button>
+                  <span className="text-[11px] text-muted-foreground">
+                    {tripType === "round_trip"
+                      ? "Round Trip adds exact return leg (Final Stop → Pickup), NOT ×2"
+                      : "Calculates chained leg-by-leg distance"}
+                  </span>
+                </div>
+
+                {/* Chained Leg Breakdown Summary Box */}
+                {routeLegs.length > 0 && (
+                  <div className="p-2.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-background space-y-1">
+                    <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center justify-between">
+                      <span>🗺️ Chained Route Breakdown</span>
+                      <span className="font-mono">Total: {distanceKm} KM</span>
+                    </div>
+                    <div className="space-y-0.5 text-[11px]">
+                      {routeLegs.map((leg, i) => (
+                        <div key={i} className="flex items-center justify-between gap-2 text-muted-foreground">
+                          <span className="truncate">
+                            {leg.is_return_leg ? "↩️ Return: " : `${i + 1}. `}
+                            <span className="text-foreground font-medium">{leg.from}</span> →{" "}
+                            <span className="text-foreground font-medium">{leg.to}</span>
+                          </span>
+                          <span className="font-mono font-semibold text-foreground shrink-0">{leg.distance_km} km</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-3 pt-1 border-t">
               <div className="flex items-center gap-2">

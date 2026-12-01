@@ -6,6 +6,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   getGoogleMapsDistance,
+  getMultiStopRoutingDistance,
   calculateFare,
   normalizeVehicleKey,
   getVehicleDisplayName,
@@ -117,20 +118,36 @@ export async function handleCabFlowStep(
     case "CAB_DESTINATION_CHOICE": {
       if (isSingleDestinationChoice(trimmed)) {
         data.destination_type = "single";
+        data.is_multi_stop = false;
+        delete data.total_stops;
+        delete data.stops;
+        delete data.route_legs;
+        const pickupPrompt = lang === "en"
+          ? "📍 *Please enter your starting District and Town/Village* (e.g. Kalutara / Dodangoda)\n💡 You can also share a Google Maps / Apple Maps link or Location Pin."
+          : (lang === "ta"
+              ? "📍 *நீங்கள் பயணம் தொடங்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - களுத்துறை / தொடன்கொட)\n💡 Google Maps / Apple Maps Link அல்லது Location Pin-உம் அனுப்பலாம்."
+              : "📍 *ඔබ ගමන ආරම්භ කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කළුතර / දොඩන්ගොඩ)\n💡 Google Maps / Apple Maps Link හෝ Location Pin එකක් වුවද එවිය හැක.");
         return {
-          replyText: getStepPromptText("CAB_FLOW", "CAB_SCHEDULE_DATE", lang),
+          replyText: pickupPrompt,
           nextFlow: "CAB_FLOW",
-          nextStep: "CAB_SCHEDULE_DATE",
+          nextStep: "CAB_PICKUP",
           sessionData: data,
         };
       } else if (isMultiDestinationChoice(trimmed)) {
         data.destination_type = "multiple";
+        data.is_multi_stop = true;
+        data.stops = [];
+        delete data.total_stops;
+        delete data.route_legs;
+        const pickupPrompt = lang === "en"
+          ? "🗺️ *Multi-Stop Trip Selected!*\n\n📍 *Please enter your starting (Pickup) District and Town/Village* (e.g. Urani, Batticaloa)\n💡 You can also share a Google Maps / Apple Maps link or Location Pin."
+          : (lang === "ta"
+              ? "🗺️ *பல இடங்கள் (Multi-Stop Trip) தேர்ந்தெடுக்கப்பட்டது!*\n\n📍 *நீங்கள் பயணம் தொடங்கும் (Pickup) மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - Urani, Batticaloa)\n💡 Google Maps / Apple Maps Link அல்லது Location Pin-உம் அனுப்பலாம்."
+              : "🗺️ *ස්ථාන කිහිපයකට යන ගමනක් (Multi-Stop Trip) තෝරාගන්නා ලදී!*\n\n📍 *ඔබ ගමන ආරම්භ කරන (Pickup) දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කළුතර / දොඩන්ගොඩ)\n💡 Google Maps / Apple Maps Link හෝ Location Pin එකක් වුවද එවිය හැක.");
         return {
-          replyText: getMultiDestinationNotice(lang),
-          poll: getReturnToMenuPoll(lang),
-          sendTextWithPoll: true,
+          replyText: pickupPrompt,
           nextFlow: "CAB_FLOW",
-          nextStep: "CAB_MULTI_DEST_INFO",
+          nextStep: "CAB_PICKUP",
           sessionData: data,
         };
       } else {
@@ -139,6 +156,180 @@ export async function handleCabFlowStep(
           getDestinationTypePoll(lang)
         );
       }
+    }
+
+    case "CAB_STOP_COUNT": {
+      const numMatch = trimmed.match(/\d+/);
+      const count = numMatch ? parseInt(numMatch[0], 10) : NaN;
+
+      if (count === 1) {
+        data.is_multi_stop = false;
+        data.destination_type = "single";
+        delete data.total_stops;
+        delete data.stops;
+        const toPrompt = lang === "en"
+          ? "📍 *Please enter your destination District and Town/Village* (e.g. Colombo / Maradana)"
+          : (lang === "ta"
+              ? "📍 *நீங்கள் பயணம் முடிக்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - கொழும்பு / மருதானை)"
+              : "📍 *ඔබ ගමන අවසන් කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කොලඹ / මරදාන)");
+        return {
+          replyText: toPrompt,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_DROPOFF",
+          sessionData: data,
+        };
+      }
+
+      if (isNaN(count) || count < 2 || count > 10) {
+        const retryMsg = lang === "en"
+          ? "⚠️ Please type a valid number of stops between *2* and *10* (e.g., *2*, *3*, or *4*):"
+          : (lang === "ta"
+              ? "⚠️ தயவுசெய்து *2* முதல் *10* வரை சரியான எண்ணை Type செய்யவும் (எ.கா: *2*, *3*, *4*):"
+              : "⚠️ කරුණාකර *2* සිට *10* දක්වා නිවැරදි ස්ථාන ගණන Type කරන්න (උදා: *2*, *3*, *4*):");
+        return {
+          replyText: retryMsg,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_STOP_COUNT",
+          sessionData: data,
+        };
+      }
+
+      data.total_stops = count;
+      data.stops = [];
+      data.current_stop_index = 0;
+
+      const stop1Prompt = lang === "en"
+        ? `✅ Great! *${count} stops* noted.\n\n📍 *Please enter Stop 1 of ${count}* (District & Town/Village, or share a Google/Apple Maps link or Location Pin):`
+        : (lang === "ta"
+            ? `✅ சரி! *${count} இடங்கள்* குறிக்கப்பட்டது.\n\n📍 *1-வது நிறுத்தும் இடத்தை (Stop 1 of ${count}) குறிப்பிடவும்* (மாவட்டம் & ஊர், அல்லது Google/Apple Maps Link / Pin):`
+            : `✅ හොඳයි! *ස්ථාන ${count}ක්* සටහන් කරගත්තා.\n\n📍 *පළමු ගමනාන්තය (Stop 1 of ${count}) සඳහන් කරන්න* (දිස්ත්‍රික්කය සහ නගරය/ගම හෝ Maps Link / Pin):`);
+
+      return {
+        replyText: stop1Prompt,
+        nextFlow: "CAB_FLOW",
+        nextStep: "CAB_MULTI_STOP_COLLECT",
+        sessionData: data,
+      };
+    }
+
+    case "CAB_MULTI_STOP_COLLECT": {
+      if (!Array.isArray(data.stops)) data.stops = [];
+      const totalStops = Number(data.total_stops) || 2;
+
+      // Allow early completion if at least 2 stops have already been entered
+      const isDoneCmd =
+        lower === "done" || lower === "finish" || lower === "ඉවරයි" || lower === "முடிந்தது";
+      if (isDoneCmd && data.stops.length >= 2) {
+        data.total_stops = data.stops.length;
+        data.dropoff_text = data.stops.map((s: any) => s.text).join(" → ");
+        data.dropoff_coords = data.stops[data.stops.length - 1]?.coords || null;
+
+        const routePreview = [data.pickup_text, ...data.stops.map((s: any) => s.text)].join(" → ");
+        const tripTypePrompt = lang === "en"
+          ? `✅ *Route Confirmed:*\n🗺️ ${routePreview}\n\n🔄 *Are you going One Way only, or returning back to Pickup (Up & Down)?*`
+          : (lang === "ta"
+              ? `✅ *பயணப் பாதை உறுதி செய்யப்பட்டது:*\n🗺️ ${routePreview}\n\n🔄 *நீங்கள் ஒரு வழி மட்டும் (One Way) செல்கிறீர்களா அல்லது மீண்டும் புறப்பட்ட இடத்திற்கு திரும்புகிறீர்களா (Up & Down)?*`
+              : `✅ *ගමන් මාර්ගය සටහන් විය:*\n🗺️ ${routePreview}\n\n🔄 *ඔබ යන්නේ එක් පැත්තකට විතරද? නැත්නම් නැවත ආරම්භක ස්ථානයට එන්නත් බලාපොරොත්තු වෙනවද (Up & Down)?*`);
+
+        return {
+          replyText: tripTypePrompt,
+          poll: getTripTypePoll(lang),
+          sendTextWithPoll: true,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_TRIP_TYPE",
+          sessionData: data,
+        };
+      }
+
+      if (!trimmed || trimmed.length < 2) {
+        return await invalidFallback(getStepPromptText("CAB_FLOW", "CAB_MULTI_STOP_COLLECT", lang));
+      }
+
+      let locText = trimmed;
+      let locCoords: any = null;
+      if (isValidLocationInput(trimmed, rawPayload)) {
+        const loc = extractLocation(trimmed, rawPayload);
+        locText = loc.text || trimmed;
+        locCoords = loc.coords || null;
+      }
+
+      // Eagerly resolve & cache coordinates right when stop is entered (prevents timeout/freeze on multi-link trips)
+      if (!locCoords) {
+        try {
+          const resolved = await resolveLocationCoords({ text: locText }, "dropoff");
+          if (resolved) {
+            locCoords = resolved;
+          } else if (locText.includes("http://") || locText.includes("https://")) {
+            // Link couldn't be resolved to Sri Lanka coordinates — politely ask for town/district or pin
+            const linkErr = lang === "en"
+              ? `⚠️ We couldn't read coordinates from that link for *Stop ${data.stops.length + 1}*. Please type the District & Town name (e.g. *Kandy*) or share a WhatsApp Location Pin:`
+              : (lang === "ta"
+                  ? `⚠️ *Stop ${data.stops.length + 1}* Link-இல் உள்ள இடத்தை அடையாளம் காண முடியவில்லை. தயவுசெய்து மாவட்டம் மற்றும் ஊர் பெயரை (எ.கா: *Kandy*) Type செய்யவும் அல்லது WhatsApp Location Pin அனுப்பவும்:`
+                  : `⚠️ *Stop ${data.stops.length + 1}* සඳහා එවූ Link එක හඳුනාගත නොහැකි විය. කරුණාකර නගරය සහ දිස්ත්‍රික්කය Type කරන්න (උදා: *මහනුවර*) හෝ WhatsApp Location Pin එකක් එවන්න:`);
+            return {
+              replyText: linkErr,
+              nextFlow: "CAB_FLOW",
+              nextStep: "CAB_MULTI_STOP_COLLECT",
+              sessionData: data,
+            };
+          }
+        } catch (err) {
+          console.warn("[CAB_MULTI_STOP_COLLECT] Eager resolve notice:", err);
+        }
+      }
+
+      // Clean display name if raw URL was pasted
+      const stopDisplayText = (locText.includes("http://") || locText.includes("https://"))
+        ? `Stop ${data.stops.length + 1} (Map Link)`
+        : locText;
+
+      data.stops.push({
+        text: stopDisplayText,
+        raw_input: locText,
+        coords: locCoords,
+      });
+      data.current_stop_index = data.stops.length;
+
+      if (data.stops.length < totalStops) {
+        const nextNum = data.stops.length + 1;
+        const isFinalNext = nextNum === totalStops;
+        const doneHintEn = data.stops.length >= 2 ? "\n_(Or type *Done* if no more stops)_" : "";
+        const doneHintSi = data.stops.length >= 2 ? "\n_(තවත් ස්ථාන නැත්නම් *Done* ලෙස Type කරන්න)_" : "";
+        const doneHintTa = data.stops.length >= 2 ? "\n_(மேலும் இடங்கள் இல்லையெனில் *Done* என Type செய்யவும்)_" : "";
+
+        const nextPrompt = lang === "en"
+          ? `✅ *Stop ${data.stops.length}:* ${stopDisplayText}\n\n📍 *Please enter Stop ${nextNum} of ${totalStops}${isFinalNext ? " (Final Drop)" : ""}:*${doneHintEn}`
+          : (lang === "ta"
+              ? `✅ *Stop ${data.stops.length}:* ${stopDisplayText}\n\n📍 *${nextNum}-வது இடத்தை (Stop ${nextNum} of ${totalStops}${isFinalNext ? " - இறுதி இடம்" : ""}) குறிப்பிடவும்:*${doneHintTa}`
+              : `✅ *Stop ${data.stops.length}:* ${stopDisplayText}\n\n📍 *කරුණාකර Stop ${nextNum} of ${totalStops}${isFinalNext ? " (අවසාන ගමනාන්තය)" : ""} සඳහන් කරන්න:*${doneHintSi}`);
+
+        return {
+          replyText: nextPrompt,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_MULTI_STOP_COLLECT",
+          sessionData: data,
+        };
+      }
+
+      // All stops collected -> show route preview & ask Trip Type (One Way vs Round Trip)
+      data.dropoff_text = data.stops.map((s: any) => s.text).join(" → ");
+      data.dropoff_coords = data.stops[data.stops.length - 1]?.coords || null;
+
+      const routePreview = [data.pickup_text, ...data.stops.map((s: any) => s.text)].join(" → ");
+      const tripTypePrompt = lang === "en"
+        ? `✅ *All ${totalStops} stops saved!*\n🗺️ *Route:* ${routePreview}\n\n🔄 *Are you going One Way only, or returning back to Pickup (Up & Down)?*`
+        : (lang === "ta"
+            ? `✅ *அனைத்து ${totalStops} இடங்களும் சேமிக்கப்பட்டது!*\n🗺️ *பாதை:* ${routePreview}\n\n🔄 *நீங்கள் ஒரு வழி மட்டும் (One Way) செல்கிறீர்களா அல்லது மீண்டும் புறப்பட்ட இடத்திற்கு திரும்புகிறீர்களா (Up & Down)?*`
+            : `✅ *ස්ථාන ${totalStops}ම සටහන් විය!*\n🗺️ *ගමන් මාර්ගය:* ${routePreview}\n\n🔄 *ඔබ යන්නේ එක් පැත්තකට විතරද? නැත්නම් නැවත ආරම්භක ස්ථානයට එන්නත් බලාපොරොත්තු වෙනවද (Up & Down)?*`);
+
+      return {
+        replyText: tripTypePrompt,
+        poll: getTripTypePoll(lang),
+        sendTextWithPoll: true,
+        nextFlow: "CAB_FLOW",
+        nextStep: "CAB_TRIP_TYPE",
+        sessionData: data,
+      };
     }
 
     case "CAB_MULTI_DEST_INFO": {
@@ -395,8 +586,9 @@ export async function handleCabFlowStep(
           data.vehicle_name = `${getVehicleDisplayName(vehicleKey, pricingSettings)} (${directModelMatch.name}${directModelMatch.description ? ` - ${directModelMatch.description}` : ""})`;
         } else {
           // Calculate price for each model to show in prompt
+          const skipRtMult = Boolean(data.is_multi_stop);
           const modelPriceLines = availableModels.map((m, idx) => {
-            const mf = calculateFare(distKm, distText, vehicleKey, tripType, pricingSettings, m);
+            const mf = calculateFare(distKm, distText, vehicleKey, tripType, pricingSettings, m, skipRtMult);
             const mExtra = computeExtraKmRate(mf.totalFare, distKm, tripType, mf.perKmRate);
             return `${idx + 1}. *${m.name}* – Rs. ${mf.totalFare.toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
           }).join("\n");
@@ -426,7 +618,8 @@ export async function handleCabFlowStep(
         vehicleKey,
         tripType,
         pricingSettings,
-        data.vehicle_model
+        data.vehicle_model,
+        Boolean(data.is_multi_stop)
       );
       data.distance_km = fareResult.distanceKm;
       data.distance_text = fareResult.distanceText;
@@ -494,8 +687,9 @@ export async function handleCabFlowStep(
           const tripType = data.trip_type || "one_way";
 
           if (switchedModels.length > 0) {
+            const skipRtMult = Boolean(data.is_multi_stop);
             const modelPriceLines = switchedModels.map((m, idx) => {
-              const mf = calculateFare(distKm, distText, switchedKey, tripType, pricingSettings, m);
+              const mf = calculateFare(distKm, distText, switchedKey, tripType, pricingSettings, m, skipRtMult);
               const mExtra = computeExtraKmRate(mf.totalFare, distKm, tripType, mf.perKmRate);
               return `${idx + 1}. *${m.name}* – Rs. ${mf.totalFare.toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
             }).join("\n");
@@ -515,7 +709,7 @@ export async function handleCabFlowStep(
             };
           } else {
             data.vehicle_name = getVehicleDisplayName(switchedKey, pricingSettings);
-            const fareResult: FareCalculationResult = calculateFare(distKm, distText, switchedKey, tripType, pricingSettings);
+            const fareResult: FareCalculationResult = calculateFare(distKm, distText, switchedKey, tripType, pricingSettings, undefined, Boolean(data.is_multi_stop));
             data.distance_km = fareResult.distanceKm;
             data.distance_text = fareResult.distanceText;
             data.base_price = fareResult.basePrice;
@@ -584,7 +778,8 @@ export async function handleCabFlowStep(
         vehicleKey,
         tripType,
         pricingSettings,
-        matchedModel
+        matchedModel,
+        Boolean(data.is_multi_stop)
       );
       data.distance_km = fareResult.distanceKm;
       data.distance_text = fareResult.distanceText;
@@ -676,37 +871,41 @@ export async function handleCabFlowStep(
         return await invalidFallback(getStepPromptText("CAB_FLOW", "CAB_PICKUP", lang));
       }
 
-      // Check if user gave both From and To in one message (e.g. "Kandy to Colombo" or "Kandy -> Colombo" or "Kandy සිට Colombo")
-      const lowerText = trimmed.toLowerCase();
-      let routeSplit: string[] | null = null;
-      if (lowerText.includes(" to ")) {
-        routeSplit = trimmed.split(/ to /i);
-      } else if (lowerText.includes(" -> ")) {
-        routeSplit = trimmed.split(/ -> /);
-      } else if (lowerText.includes(" - ")) {
-        routeSplit = trimmed.split(/ - /);
-      } else if (lowerText.includes(" සිට ")) {
-        routeSplit = trimmed.split(/ සිට /);
-      } else if (lowerText.includes(" දක්වා ")) {
-        routeSplit = trimmed.split(/ දක්වා /);
-      } else if (lowerText.includes(" லிருந்து ")) {
-        routeSplit = trimmed.split(/ லிருந்து /);
-      } else if (lowerText.includes(" இருந்து ")) {
-        routeSplit = trimmed.split(/ இருந்து /);
-      }
+      const hasUrl = trimmed.includes("http://") || trimmed.includes("https://");
 
-      if (routeSplit && routeSplit.length >= 2 && routeSplit[0].trim() && routeSplit[1].trim()) {
-        data.pickup_text = routeSplit[0].trim();
-        data.dropoff_text = routeSplit[1].trim();
+      // Only split single-message routes for Single Drop trips AND never when a URL is present (prevents splitting "Dropped pin - https://...")
+      if (!data.is_multi_stop && !hasUrl) {
+        const lowerText = trimmed.toLowerCase();
+        let routeSplit: string[] | null = null;
+        if (lowerText.includes(" to ")) {
+          routeSplit = trimmed.split(/ to /i);
+        } else if (lowerText.includes(" -> ")) {
+          routeSplit = trimmed.split(/ -> /);
+        } else if (lowerText.includes(" - ")) {
+          routeSplit = trimmed.split(/ - /);
+        } else if (lowerText.includes(" සිට ")) {
+          routeSplit = trimmed.split(/ සිට /);
+        } else if (lowerText.includes(" දක්වා ")) {
+          routeSplit = trimmed.split(/ දක්වා /);
+        } else if (lowerText.includes(" லிருந்து ")) {
+          routeSplit = trimmed.split(/ லிருந்து /);
+        } else if (lowerText.includes(" இருந்து ")) {
+          routeSplit = trimmed.split(/ இருந்து /);
+        }
 
-        return {
-          replyText: getStepPromptText("CAB_FLOW", "CAB_TRIP_TYPE", lang),
-          poll: getTripTypePoll(lang),
-          sendTextWithPoll: true,
-          nextFlow: "CAB_FLOW",
-          nextStep: "CAB_TRIP_TYPE",
-          sessionData: data,
-        };
+        if (routeSplit && routeSplit.length >= 2 && routeSplit[0].trim() && routeSplit[1].trim()) {
+          data.pickup_text = routeSplit[0].trim();
+          data.dropoff_text = routeSplit[1].trim();
+
+          return {
+            replyText: getStepPromptText("CAB_FLOW", "CAB_TRIP_TYPE", lang),
+            poll: getTripTypePoll(lang),
+            sendTextWithPoll: true,
+            nextFlow: "CAB_FLOW",
+            nextStep: "CAB_TRIP_TYPE",
+            sessionData: data,
+          };
+        }
       }
 
       let locText = trimmed;
@@ -717,12 +916,49 @@ export async function handleCabFlowStep(
         locCoords = loc.coords;
       }
 
-      data.pickup_text = locText;
+      // Eagerly resolve & cache pickup coords for Multi-Stop (and Maps URLs) so multi-link routes never freeze
+      if (!locCoords && (data.is_multi_stop || hasUrl)) {
+        try {
+          const resolved = await resolveLocationCoords({ text: locText }, "pickup");
+          if (resolved) {
+            locCoords = resolved;
+          } else if (hasUrl) {
+            const linkErr = lang === "en"
+              ? "⚠️ We couldn't read coordinates from that map link. Please type your starting District & Town/Village (e.g. *Urani, Batticaloa*) or share a WhatsApp Location Pin:"
+              : (lang === "ta"
+                  ? "⚠️ அந்த Map Link-இல் உள்ள இடத்தை அடையாளம் காண முடியவில்லை. தயவுசெய்து புறப்படும் மாவட்டம் மற்றும் ஊர் பெயரை (எ.கா: *Urani, Batticaloa*) Type செய்யவும் அல்லது WhatsApp Location Pin அனுப்பவும்:"
+                  : "⚠️ එවූ Map Link එක හඳුනාගත නොහැකි විය. කරුණාකර ආරම්භක දිස්ත්‍රික්කය සහ නගරය Type කරන්න (උදා: *කළුතර / දොඩන්ගොඩ*) හෝ WhatsApp Location Pin එකක් එවන්න:");
+            return {
+              replyText: linkErr,
+              nextFlow: "CAB_FLOW",
+              nextStep: "CAB_PICKUP",
+              sessionData: data,
+            };
+          }
+        } catch (err) {
+          console.warn("[CAB_PICKUP] Eager resolve notice:", err);
+        }
+      }
+
+      data.pickup_text = hasUrl ? "Pickup (Map Link)" : locText;
+      data.pickup_raw_input = locText;
       data.pickup_coords = locCoords;
+
+      // Multi-Stop Trip -> ask straight number of stops (2-10)
+      if (data.is_multi_stop) {
+        return {
+          replyText: getStepPromptText("CAB_FLOW", "CAB_STOP_COUNT", lang),
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_STOP_COUNT",
+          sessionData: data,
+        };
+      }
 
       const toPrompt = lang === "en"
         ? "📍 *Please enter your destination District and Town/Village* (e.g. Colombo / Maradana)"
-        : "📍 *ඔබ ගමන අවසන් කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කොලඹ / මරදාන)";
+        : (lang === "ta"
+            ? "📍 *நீங்கள் பயணம் முடிக்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - கொழும்பு / மருதானை)"
+            : "📍 *ඔබ ගමන අවසන් කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කොලඹ / මරදාන)");
 
       return {
         replyText: toPrompt,
@@ -739,13 +975,38 @@ export async function handleCabFlowStep(
 
       let locText = trimmed;
       let locCoords: any = null;
+      const hasUrl = trimmed.includes("http://") || trimmed.includes("https://");
       if (isValidLocationInput(trimmed, rawPayload)) {
         const loc = extractLocation(trimmed, rawPayload);
         locText = loc.text || trimmed;
         locCoords = loc.coords;
       }
 
-      data.dropoff_text = locText;
+      if (!locCoords && hasUrl) {
+        try {
+          const resolved = await resolveLocationCoords({ text: locText }, "dropoff");
+          if (resolved) {
+            locCoords = resolved;
+          } else {
+            const linkErr = lang === "en"
+              ? "⚠️ We couldn't read coordinates from that map link. Please type your destination District & Town/Village (e.g. *Colombo / Maradana*) or share a WhatsApp Location Pin:"
+              : (lang === "ta"
+                  ? "⚠️ அந்த Map Link-இல் உள்ள இடத்தை அடையாளம் காண முடியவில்லை. தயவுசெய்து செல்ல வேண்டிய மாவட்டம் மற்றும் ஊர் பெயரை Type செய்யவும் அல்லது WhatsApp Location Pin அனுப்பவும்:"
+                  : "⚠️ එවූ Map Link එක හඳුනාගත නොහැකි විය. කරුණාකර ගමනාන්ත දිස්ත්‍රික්කය සහ නගරය Type කරන්න (උදා: *කොළඹ / මරදාන*) හෝ WhatsApp Location Pin එකක් එවන්න:");
+            return {
+              replyText: linkErr,
+              nextFlow: "CAB_FLOW",
+              nextStep: "CAB_DROPOFF",
+              sessionData: data,
+            };
+          }
+        } catch (err) {
+          console.warn("[CAB_DROPOFF] Eager resolve notice:", err);
+        }
+      }
+
+      data.dropoff_text = hasUrl ? "Drop-off (Map Link)" : locText;
+      data.dropoff_raw_input = locText;
       data.dropoff_coords = locCoords;
 
       const tripTypePrompt = lang === "en"
@@ -800,40 +1061,90 @@ export async function handleCabFlowStep(
 
       data.trip_type = tripType;
 
-      // Distance via Google Maps API
+      // Distance Calculation: Multi-Stop Chained Routing vs Single-Leg Routing
       let distanceKm = 10;
       let distanceText = "10.0 km";
-      try {
-        const pickupLoc: LocationInput = { text: data.pickup_text, coords: data.pickup_coords };
-        const dropoffLoc: LocationInput = { text: data.dropoff_text, coords: data.dropoff_coords };
-        if (!data.pickup_coords) {
-          const resolvedPickup = await resolveLocationCoords(pickupLoc, "pickup");
-          if (resolvedPickup) {
-            data.pickup_coords = resolvedPickup;
-            pickupLoc.coords = resolvedPickup;
+      const isMultiStop = Boolean(data.is_multi_stop && Array.isArray(data.stops) && data.stops.length >= 2);
+      let legBreakdownBlock = "";
+
+      if (isMultiStop) {
+        try {
+          const waypoints: LocationInput[] = [
+            { text: data.pickup_text, coords: data.pickup_coords },
+            ...data.stops.map((s: any) => ({
+              text: s.text,
+              coords: s.coords || undefined,
+            })),
+          ];
+          const includeReturn = tripType === "round_trip";
+          const multiResult = await getMultiStopRoutingDistance(waypoints, includeReturn);
+
+          if (multiResult && multiResult.totalDistanceKm > 0 && multiResult.legs.length > 0) {
+            distanceKm = multiResult.totalDistanceKm;
+            distanceText = `${multiResult.totalDistanceKm} km`;
+            data.route_legs = multiResult.legs;
+            data.one_way_distance_km = multiResult.oneWayDistanceKm;
+            data.return_leg = multiResult.returnLeg;
+            // Cache any freshly resolved coords back to pickup/stops
+            if (multiResult.resolvedCoords[0]) data.pickup_coords = multiResult.resolvedCoords[0];
+            data.stops = data.stops.map((s: any, i: number) => ({
+              ...s,
+              coords: multiResult.resolvedCoords[i + 1] || s.coords || null,
+            }));
+
+            const legLines = multiResult.legs.map((leg, i) => {
+              if (leg.isReturnLeg) {
+                return `↩️ *Return:* ${leg.from} → ${leg.to} (*${leg.distanceKm} km*)`;
+              }
+              return `${i + 1}. ${leg.from} → ${leg.to} (*${leg.distanceKm} km*)`;
+            }).join("\n");
+
+            const routeHeader = lang === "en"
+              ? "🗺️ *Multi-Stop Route Breakdown:*"
+              : (lang === "ta"
+                  ? "🗺️ *பல-நிறுத்த தூர விபரம்:*"
+                  : "🗺️ *බහු-නැවතුම් ගමන් දුර විස්තරය:*");
+            legBreakdownBlock = `\n${routeHeader}\n${legLines}\n`;
+          } else {
+            distanceKm = 10;
+            distanceText = "10 KM (Approx)";
           }
-        }
-        if (!data.dropoff_coords) {
-          const resolvedDropoff = await resolveLocationCoords(dropoffLoc, "dropoff");
-          if (resolvedDropoff) {
-            data.dropoff_coords = resolvedDropoff;
-            dropoffLoc.coords = resolvedDropoff;
-          }
-        }
-        const distResult = await getGoogleMapsDistance(pickupLoc, dropoffLoc);
-        if (distResult && distResult.distanceKm > 0) {
-          distanceKm = distResult.distanceKm;
-          distanceText = distResult.distanceText;
-        } else {
-          // If distance calculation could not automatically map coordinates, provide an approximate base distance
-          // Admin can review and refine exact Km and fare in dashboard before dispatching
+        } catch (err) {
+          console.warn("Multi-stop distance calculation notice:", err);
           distanceKm = 10;
           distanceText = "10 KM (Approx)";
         }
-      } catch (err) {
-        console.warn("Distance Matrix calculation notice:", err);
-        distanceKm = 10;
-        distanceText = "10 KM (Approx)";
+      } else {
+        try {
+          const pickupLoc: LocationInput = { text: data.pickup_text, coords: data.pickup_coords };
+          const dropoffLoc: LocationInput = { text: data.dropoff_text, coords: data.dropoff_coords };
+          if (!data.pickup_coords) {
+            const resolvedPickup = await resolveLocationCoords(pickupLoc, "pickup");
+            if (resolvedPickup) {
+              data.pickup_coords = resolvedPickup;
+              pickupLoc.coords = resolvedPickup;
+            }
+          }
+          if (!data.dropoff_coords) {
+            const resolvedDropoff = await resolveLocationCoords(dropoffLoc, "dropoff");
+            if (resolvedDropoff) {
+              data.dropoff_coords = resolvedDropoff;
+              dropoffLoc.coords = resolvedDropoff;
+            }
+          }
+          const distResult = await getGoogleMapsDistance(pickupLoc, dropoffLoc);
+          if (distResult && distResult.distanceKm > 0) {
+            distanceKm = distResult.distanceKm;
+            distanceText = distResult.distanceText;
+          } else {
+            distanceKm = 10;
+            distanceText = "10 KM (Approx)";
+          }
+        } catch (err) {
+          console.warn("Distance Matrix calculation notice:", err);
+          distanceKm = 10;
+          distanceText = "10 KM (Approx)";
+        }
       }
 
       data.distance_km = distanceKm;
@@ -876,18 +1187,20 @@ export async function handleCabFlowStep(
                   k === "lorry" ? "🚚" :
                     k === "bus" ? "🚌" : "🚙"
         );
-        const f = calculateFare(distanceKm, distanceText, k, tripType, pricingSettings);
+        const f = calculateFare(distanceKm, distanceText, k, tripType, pricingSettings, undefined, isMultiStop);
         const extraKm = computeExtraKmRate(f.totalFare, distanceKm, tripType, f.perKmRate);
         return `${idx + 1}. ${icon} *${label}* – Rs. ${f.totalFare.toLocaleString("en-US")} _(Extra per KM - Rs. ${extraKm})_`;
       }).join("\n");
 
       const tripLabel = tripType === "round_trip"
-        ? (lang === "en" ? "Up & Down (Round Trip)" : "යාමට සහ ඒමට (Up & Down)")
-        : (lang === "en" ? "One Way" : "යාමට පමණක් (One Way)");
+        ? (lang === "en" ? "Up & Down (Round Trip)" : (lang === "ta" ? "போய் வர (Up & Down)" : "යාමට සහ ඒමට (Up & Down)"))
+        : (lang === "en" ? "One Way" : (lang === "ta" ? "ஒரு வழி (One Way)" : "යාමට පමණක් (One Way)"));
 
       const priceDisplayMsg = lang === "en"
-        ? `😊 *Here are the estimated prices for your trip.*\n🛣️ *Distance:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nPlease select your preferred vehicle:`
-        : `😊 *මෙන්න ඔබේ ගමනට ඇස්තමේන්තුගත මිල ගණන්.*\n🛣️ *දුර:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nඔබට පහසු වාහනය තෝරාගන්න:`;
+        ? `😊 *Here are the estimated prices for your trip.*${legBreakdownBlock}\n🛣️ *Total Distance:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nPlease select your preferred vehicle:`
+        : (lang === "ta"
+            ? `😊 *உங்கள் பயணத்திற்கான மதிப்பிடப்பட்ட கட்டண விபரங்கள்.*${legBreakdownBlock}\n🛣️ *மொத்த தூரம்:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nஉங்களுக்கு விருப்பமான வாகனத்தைத் தேர்ந்தெடுக்கவும்:`
+            : `😊 *මෙන්න ඔබේ ගමනට ඇස්තමේන්තුගත මිල ගණන්.*${legBreakdownBlock}\n🛣️ *මුළු දුර:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nඔබට පහසු වාහනය තෝරාගන්න:`);
 
       return {
         replyText: priceDisplayMsg,
@@ -922,14 +1235,34 @@ export async function handleCabFlowStep(
         if (data.trip_type !== newTripType) {
           data.trip_type = newTripType;
 
+          const isMultiStop = Boolean(data.is_multi_stop && Array.isArray(data.stops) && data.stops.length >= 2);
+          let baseDistKm = data.distance_km || 10;
+          let baseDistText = data.distance_text || "10.0 km";
+
+          if (isMultiStop) {
+            const waypoints: LocationInput[] = [
+              { text: data.pickup_text, coords: data.pickup_coords },
+              ...data.stops.map((s: any) => ({ text: s.text, coords: s.coords || undefined })),
+            ];
+            const multiRes = await getMultiStopRoutingDistance(waypoints, newTripType === "round_trip");
+            if (multiRes && multiRes.totalDistanceKm > 0) {
+              baseDistKm = multiRes.totalDistanceKm;
+              baseDistText = multiRes.distanceText;
+              data.route_legs = multiRes.legs;
+              data.one_way_distance_km = multiRes.oneWayDistanceKm;
+              data.return_leg = multiRes.returnLeg;
+            }
+          }
+
           // Recalculate Fare with new trip type
           const fareResult: FareCalculationResult = calculateFare(
-            data.distance_km || 10,
-            data.distance_text || "10.0 km",
+            baseDistKm,
+            baseDistText,
             data.vehicle_key || "car",
             newTripType,
             pricingSettings,
-            data.vehicle_model
+            data.vehicle_model,
+            isMultiStop
           );
 
           data.distance_km = fareResult.distanceKm;
@@ -1059,7 +1392,7 @@ export function extractLocation(
   }
 
   const cleanText = (text || "").trim();
-  const urlMatch = cleanText.match(/https?:\/\/(?:maps\.google\.com|goo\.gl|maps\.app\.goo\.gl)\/[^\s]+/i);
+  const urlMatch = cleanText.match(/https?:\/\/(?:maps\.google\.com|goo\.gl|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]+/i);
   if (urlMatch) {
     return { text: cleanText };
   }
@@ -1179,6 +1512,11 @@ export async function saveOrderToDatabase(
           language: data.language || "si",
           created_via: "whatsapp_bot",
           district_village: data.district_village || data.district || null,
+          is_multi_stop: Boolean(data.is_multi_stop),
+          stops: Array.isArray(data.stops) ? data.stops : [],
+          route_legs: Array.isArray(data.route_legs) ? data.route_legs : [],
+          one_way_distance_km: data.one_way_distance_km ?? null,
+          return_leg: data.return_leg ?? null,
         },
       });
 
@@ -1330,7 +1668,12 @@ export async function broadcastBooking(
       ).trim() || "Admin Office";
       const groupContactLine = `📞 *කාර්යාල දුරකථන:* ${transportAdminPhone}`;
 
-      groupBroadcastText = `🚖 *නව ප්‍රවාහන වෙන්කිරීමක්: ${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *පාරිභෝගිකයා:* ${data.customer_name}\n🚗 *වාහනය:* ${data.vehicle_name}\n${districtGroupLine}📍 *ආරම්භක ස්ථානය (Pickup):*\n${pickupDisplay}\n🏁 *ගමනාන්තය (Drop-off):*\n${dropoffDisplay}\n🔄 *ගමන් වර්ගය:* ${data.trip_type === "round_trip" ? "දෙපැත්තම (Round Trip)" : "එක් පැත්තක් (One-Way)"}\n🛣️ *දුර:* ${data.distance_text}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* ${formatLKR(data.total_fare)}\n━━━━━━━━━━━━━━━━━━━━\n${groupContactLine}\n📌 මෙම සවාරිය සඳහා 10% ක කොමිස් මුදලක් අය කෙරේ.`;
+      const isMultiStopOrder = Boolean(data.is_multi_stop && Array.isArray(data.route_legs) && data.route_legs.length > 0);
+      const multiStopGroupBlock = isMultiStopOrder
+        ? `📍 *ආරම්භක ස්ථානය (Pickup):* ${data.pickup_text || pickupDisplay}\n🗺️ *බහු-නැවතුම් මාර්ගය (${(data.stops || []).length} Stops):*\n${data.route_legs.map((l: any, i: number) => (l.isReturnLeg || l.is_return_leg) ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distanceKm ?? l.distance_km} km)` : `   ${i + 1}. ${l.from} → ${l.to} (${l.distanceKm ?? l.distance_km} km)`).join("\n")}`
+        : `📍 *ආරම්භක ස්ථානය (Pickup):*\n${pickupDisplay}\n🏁 *ගමනාන්තය (Drop-off):*\n${dropoffDisplay}`;
+
+      groupBroadcastText = `🚖 *නව ප්‍රවාහන වෙන්කිරීමක්: ${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *පාරිභෝගිකයා:* ${data.customer_name}\n🚗 *වාහනය:* ${data.vehicle_name}\n${districtGroupLine}${multiStopGroupBlock}\n🔄 *ගමන් වර්ගය:* ${data.trip_type === "round_trip" ? "දෙපැත්තම (Round Trip)" : "එක් පැත්තක් (One-Way)"}\n🛣️ *දුර:* ${data.distance_text}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* ${formatLKR(data.total_fare)}\n━━━━━━━━━━━━━━━━━━━━\n${groupContactLine}\n📌 මෙම සවාරිය සඳහා 10% ක කොමිස් මුදලක් අය කෙරේ.`;
     }
 
     // Admin broadcast text (Includes customer phone for direct follow-up)
@@ -1348,7 +1691,12 @@ export async function broadcastBooking(
       adminBroadcastText = `🛵 *NEW SHORT TRIP BOOKING: #${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${data.customer_name}\n${contactLine}\n🛵 *Vehicle:* ${data.vehicle_name}\n${districtAdminLine}📍 *Pickup Location:*\n${pickupDisplay}\n🏁 *Drop-off Location:*\n${dropoffDisplay}\n🛣️ *Distance:* ${data.distance_text}\n💰 *Estimated Fare:* ${formatLKR(data.total_fare)}\n━━━━━━━━━━━━━━━━━━━━\n👉 *Review & Confirm on Dashboard:*\nhttp://localhost:8080/dashboard/orders`;
     } else {
       // Transport: Admin receives full customer phone and whatsapp details
-      adminBroadcastText = `🚖 *NEW TRANSPORT BOOKING: #${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Customer:* ${data.customer_name}\n${contactLine}\n🚗 *Vehicle:* ${data.vehicle_name}\n${districtAdminLine}📍 *Pickup Location:*\n${pickupDisplay}\n🏁 *Drop-off Location:*\n${dropoffDisplay}\n🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n🛣️ *Distance:* ${data.distance_text}\n💰 *Estimated Fare:* ${formatLKR(data.total_fare)}\n━━━━━━━━━━━━━━━━━━━━\n👉 *Review & Confirm on Dashboard:*\nhttp://localhost:8080/dashboard/orders`;
+      const isMultiStopAdmin = Boolean(data.is_multi_stop && Array.isArray(data.route_legs) && data.route_legs.length > 0);
+      const multiStopAdminBlock = isMultiStopAdmin
+        ? `📍 *Pickup:* ${data.pickup_text || pickupDisplay}\n🗺️ *Multi-Stop Route (${(data.stops || []).length} Stops):*\n${data.route_legs.map((l: any, i: number) => (l.isReturnLeg || l.is_return_leg) ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distanceKm ?? l.distance_km} km)` : `   ${i + 1}. ${l.from} → ${l.to} (${l.distanceKm ?? l.distance_km} km)`).join("\n")}`
+        : `📍 *Pickup Location:*\n${pickupDisplay}\n🏁 *Drop-off Location:*\n${dropoffDisplay}`;
+
+      adminBroadcastText = `🚖 *NEW TRANSPORT BOOKING: #${orderCode}*\n━━━━━━━━━━━━━━━━━━━━\n${timingHeader}👤 *Customer:* ${data.customer_name}\n${contactLine}\n🚗 *Vehicle:* ${data.vehicle_name}\n${districtAdminLine}${multiStopAdminBlock}\n🔄 *Trip Type:* ${data.trip_type === "round_trip" ? "Round Trip (Up & Down)" : "One-Way"}\n🛣️ *Distance:* ${data.distance_text}\n💰 *Estimated Fare:* ${formatLKR(data.total_fare)}\n━━━━━━━━━━━━━━━━━━━━\n👉 *Review & Confirm on Dashboard:*\nhttp://localhost:8080/dashboard/orders`;
     }
 
     // 1. Send strictly to Dedicated Service Admin WhatsApp Number (No leaking across services)
