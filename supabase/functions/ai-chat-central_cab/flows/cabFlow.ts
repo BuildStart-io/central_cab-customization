@@ -283,6 +283,33 @@ export async function handleCabFlowStep(
         ? `Stop ${data.stops.length + 1} (Map Link)`
         : locText;
 
+      // Prevent consecutive duplicate stops (e.g. Galle -> Galle adding a phantom 0.5 km leg)
+      const prevPointText = data.stops.length > 0
+        ? String(data.stops[data.stops.length - 1]?.text || "")
+        : String(data.pickup_text || "");
+      const normNew = stopDisplayText.toLowerCase().replace(/\s+/g, " ").trim();
+      const normPrev = prevPointText.toLowerCase().replace(/\s+/g, " ").trim();
+      if (normNew && normPrev && normNew === normPrev && !locText.includes("http://") && !locText.includes("https://")) {
+        const doneHint = data.stops.length >= 2
+          ? (lang === "en"
+              ? "\n_(Or type *Done* if you have no more stops)_"
+              : lang === "ta"
+              ? "\n_(மேலும் இடங்கள் இல்லையெனில் *Done* என Type செய்யவும்)_"
+              : "\n_(තවත් ස්ථාන නැත්නම් *Done* ලෙස Type කරන්න)_")
+          : "";
+        const dupMsg = lang === "en"
+          ? `⚠️ *${stopDisplayText}* is the same as the previous location. Please enter a different location for *Stop ${data.stops.length + 1}*:${doneHint}`
+          : lang === "ta"
+          ? `⚠️ *${stopDisplayText}* முந்தைய இடத்தைப் போலவே உள்ளது. *Stop ${data.stops.length + 1}*-க்கு வேறு இடத்தைக் குறிப்பிடவும்:${doneHint}`
+          : `⚠️ *${stopDisplayText}* යනු පෙර සඳහන් කළ ස්ථානයම වේ. කරුණාකර *Stop ${data.stops.length + 1}* සඳහා වෙනත් ස්ථානයක් සඳහන් කරන්න:${doneHint}`;
+        return {
+          replyText: dupMsg,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_MULTI_STOP_COLLECT",
+          sessionData: data,
+        };
+      }
+
       data.stops.push({
         text: stopDisplayText,
         raw_input: locText,
@@ -590,7 +617,7 @@ export async function handleCabFlowStep(
           const modelPriceLines = availableModels.map((m, idx) => {
             const mf = calculateFare(distKm, distText, vehicleKey, tripType, pricingSettings, m, skipRtMult);
             const mExtra = computeExtraKmRate(mf.totalFare, distKm, tripType, mf.perKmRate);
-            return `${idx + 1}. *${m.name}* – Rs. ${mf.totalFare.toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
+            return `${idx + 1}. *${m.name}* – Rs. ${Math.round(mf.totalFare).toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
           }).join("\n");
 
           const modelPoll = getVehicleModelPoll(vehicleKey, availableModels, lang, pricingSettings);
@@ -631,9 +658,21 @@ export async function handleCabFlowStep(
       data.total_fare = fareResult.totalFare;
 
       const extraKmRate = computeExtraKmRate(fareResult.totalFare, distKm, tripType, fareResult.perKmRate);
+      if (data.price_interest_confirmed) {
+        const proceedNameMsg = lang === "en"
+          ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nGreat! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:`
+          : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nහරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:`;
+        return {
+          replyText: proceedNameMsg,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_NAME",
+          sessionData: data,
+        };
+      }
+
       const interestPrompt = lang === "en"
-        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
-        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
+        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
+        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
 
       return {
         replyText: interestPrompt,
@@ -691,7 +730,7 @@ export async function handleCabFlowStep(
             const modelPriceLines = switchedModels.map((m, idx) => {
               const mf = calculateFare(distKm, distText, switchedKey, tripType, pricingSettings, m, skipRtMult);
               const mExtra = computeExtraKmRate(mf.totalFare, distKm, tripType, mf.perKmRate);
-              return `${idx + 1}. *${m.name}* – Rs. ${mf.totalFare.toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
+              return `${idx + 1}. *${m.name}* – Rs. ${Math.round(mf.totalFare).toLocaleString("en-US")} (Extra per KM - Rs. ${mExtra})`;
             }).join("\n");
 
             const modelPoll = getVehicleModelPoll(switchedKey, switchedModels, lang, pricingSettings);
@@ -720,9 +759,21 @@ export async function handleCabFlowStep(
             data.total_fare = fareResult.totalFare;
 
             const extraKmRate = computeExtraKmRate(fareResult.totalFare, distKm, tripType, fareResult.perKmRate);
+            if (data.price_interest_confirmed) {
+              const proceedNameMsg = lang === "en"
+                ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nGreat! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:`
+                : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nහරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:`;
+              return {
+                replyText: proceedNameMsg,
+                nextFlow: "CAB_FLOW",
+                nextStep: "CAB_NAME",
+                sessionData: data,
+              };
+            }
+
             const interestPrompt = lang === "en"
-              ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
-              : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
+              ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
+              : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
 
             return {
               replyText: interestPrompt,
@@ -791,9 +842,21 @@ export async function handleCabFlowStep(
       data.total_fare = fareResult.totalFare;
 
       const extraKmRate = computeExtraKmRate(fareResult.totalFare, distKm, tripType, fareResult.perKmRate);
+      if (data.price_interest_confirmed) {
+        const proceedNameMsg = lang === "en"
+          ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nGreat! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:`
+          : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nහරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:`;
+        return {
+          replyText: proceedNameMsg,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_NAME",
+          sessionData: data,
+        };
+      }
+
       const interestPrompt = lang === "en"
-        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
-        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${fareResult.totalFare.toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
+        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
+        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
 
       return {
         replyText: interestPrompt,
@@ -836,6 +899,27 @@ export async function handleCabFlowStep(
         lower.includes("book");
 
       if (isYes) {
+        data.price_interest_confirmed = true;
+
+        // New flow: if customer hasn't selected a vehicle yet, show Vehicle Selection Poll next
+        if (!data.vehicle_key) {
+          const bookingType = data.booking_type || "schedule";
+          const selectVehMsg = lang === "en"
+            ? "Great! 😊 Please select your preferred vehicle:"
+            : lang === "ta"
+            ? "சரி! 😊 உங்களுக்கு விருப்பமான வாகனத்தைத் தேர்ந்தெடுக்கவும்:"
+            : "හරි! 😊 කරුණාකර ඔබට පහසු වාහනය තෝරාගන්න:";
+          return {
+            replyText: selectVehMsg,
+            poll: getVehiclePoll(lang, false, bookingType === "now" ? "now" : "schedule", pricingSettings),
+            sendTextWithPoll: true,
+            nextFlow: "CAB_FLOW",
+            nextStep: "CAB_VEHICLE",
+            sessionData: data,
+          };
+        }
+
+        // Backward compatibility: if vehicle was already selected in an older in-flight session, ask Name next
         const namePrompt = lang === "en"
           ? "Great! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:"
           : "හරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:";
@@ -1189,25 +1273,30 @@ export async function handleCabFlowStep(
         );
         const f = calculateFare(distanceKm, distanceText, k, tripType, pricingSettings, undefined, isMultiStop);
         const extraKm = computeExtraKmRate(f.totalFare, distanceKm, tripType, f.perKmRate);
-        return `${idx + 1}. ${icon} *${label}* – Rs. ${f.totalFare.toLocaleString("en-US")} _(Extra per KM - Rs. ${extraKm})_`;
+        return `${idx + 1}. ${icon} *${label}* – Rs. ${Math.round(f.totalFare).toLocaleString("en-US")} _(Extra per KM - Rs. ${extraKm})_`;
       }).join("\n");
 
       const tripLabel = tripType === "round_trip"
         ? (lang === "en" ? "Up & Down (Round Trip)" : (lang === "ta" ? "போய் வர (Up & Down)" : "යාමට සහ ඒමට (Up & Down)"))
         : (lang === "en" ? "One Way" : (lang === "ta" ? "ஒரு வழி (One Way)" : "යාමට පමණක් (One Way)"));
 
+      // Clear any stale vehicle choice before asking Price Interest
+      delete data.vehicle_key;
+      delete data.vehicle_model;
+      data.price_interest_confirmed = false;
+
       const priceDisplayMsg = lang === "en"
-        ? `😊 *Here are the estimated prices for your trip.*${legBreakdownBlock}\n🛣️ *Total Distance:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nPlease select your preferred vehicle:`
+        ? `😊 *Here are the estimated prices for your trip.*${legBreakdownBlock}\n🛣️ *Total Distance:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nWould you like to book a vehicle at these prices?`
         : (lang === "ta"
-            ? `😊 *உங்கள் பயணத்திற்கான மதிப்பிடப்பட்ட கட்டண விபரங்கள்.*${legBreakdownBlock}\n🛣️ *மொத்த தூரம்:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nஉங்களுக்கு விருப்பமான வாகனத்தைத் தேர்ந்தெடுக்கவும்:`
-            : `😊 *මෙන්න ඔබේ ගමනට ඇස්තමේන්තුගත මිල ගණන්.*${legBreakdownBlock}\n🛣️ *මුළු දුර:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nඔබට පහසු වාහනය තෝරාගන්න:`);
+            ? `😊 *உங்கள் பயணத்திற்கான மதிப்பிடப்பட்ட கட்டண விபரங்கள்.*${legBreakdownBlock}\n🛣️ *மொத்த தூரம்:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nஇந்தக் கட்டணங்களின் அடிப்படையில் வாகனம் முன்பதிவு செய்ய விரும்புகிறீர்களா?`
+            : `😊 *මෙන්න ඔබේ ගමනට ඇස්තමේන්තුගත මිල ගණන්.*${legBreakdownBlock}\n🛣️ *මුළු දුර:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`);
 
       return {
         replyText: priceDisplayMsg,
-        poll: getVehiclePoll(lang, false, isRideNow ? "now" : "schedule", pricingSettings),
+        poll: getPriceInterestPoll(lang),
         sendTextWithPoll: true,
         nextFlow: "CAB_FLOW",
-        nextStep: "CAB_VEHICLE",
+        nextStep: "CAB_PRICE_INTEREST",
         sessionData: data,
       };
     }

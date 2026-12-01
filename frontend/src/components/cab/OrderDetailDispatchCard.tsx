@@ -246,7 +246,7 @@ const SRI_LANKA_DISTRICTS = [
 function buildDistrictVillageLocation(district: string, village: string): string {
   const d = district.trim();
   const v = village.trim();
-  if (v && d) return `${v}, ${d}`;
+  if (v && d) return `${d}, ${v}`;
   if (d) return d;
   return v;
 }
@@ -549,10 +549,30 @@ export default function OrderDetailDispatchCard({
 
   // Smart Date & Duration Parsing for single-day and multi-day bookings
   const { initialFromDate, initialToDate, isMultiDayOrder } = useMemo(() => {
+    const cf = order.custom_fields || {};
     const rawTime = (order.scheduled_time || "").trim();
+
+    // Priority 0: Exact saved dates from Manual Hire Form (never alter saved From/To dates)
+    if (cf.scheduled_start_date || cf.scheduled_end_date) {
+      const fromCombined = [cf.scheduled_start_date, cf.scheduled_clock_time]
+        .filter(Boolean)
+        .join(" at ");
+      const toSaved = (cf.scheduled_end_date || "").trim();
+      const isMulti =
+        cf.is_more_day !== undefined
+          ? Boolean(cf.is_more_day)
+          : Boolean(cf.scheduled_start_date && toSaved && toSaved !== cf.scheduled_start_date);
+      return {
+        initialFromDate: fromCombined || rawTime || (order.created_at ? new Date(order.created_at).toLocaleString() : ""),
+        initialToDate:
+          toSaved || (order.trip_type === "round_trip" ? "Return Same/Next Day" : "Same Day"),
+        isMultiDayOrder: isMulti,
+      };
+    }
+
     const rawDur = (
-      order.custom_fields?.raw_data?.driver_date_duration ||
-      order.custom_fields?.raw_data?.rent_duration ||
+      cf.raw_data?.driver_date_duration ||
+      cf.raw_data?.rent_duration ||
       ""
     ).trim();
     const fullTimeStr = rawTime || rawDur;
@@ -661,8 +681,31 @@ export default function OrderDetailDispatchCard({
   const [toVillage, setToVillage] = useState("");
   const [fromDate, setFromDate] = useState(initialFromDate);
   const [toDate, setToDate] = useState(initialToDate);
-  const [distanceKm, setDistanceKm] = useState<number>(order.distance_km || 0);
-  const [extraKmRateOverride, setExtraKmRateOverride] = useState<number | null>(null);
+  const [distanceKm, setDistanceKm] = useState<number>(() => {
+    const cf = order.custom_fields || {};
+    if (cf.system_distance_km != null) {
+      return Number(cf.system_distance_km);
+    }
+    const rawDist = Number(order.distance_km) || 0;
+    // WhatsApp bot stores already-doubled total distance for single-drop round trips;
+    // normalize to one-way base so System Calculation & Hire Information never double-multiply
+    if (
+      cf.created_via === "whatsapp_bot" &&
+      order.trip_type === "round_trip" &&
+      !initialMultiStopData.isMulti &&
+      rawDist > 0
+    ) {
+      return Math.round((rawDist / 2) * 10) / 10;
+    }
+    return rawDist;
+  });
+  const [extraKmRateOverride, setExtraKmRateOverride] = useState<number | null>(
+    order.custom_fields?.manual_extra_km == null &&
+      order.custom_fields?.extra_km_rate != null &&
+      order.custom_fields?.manual_creation
+      ? Number(order.custom_fields.extra_km_rate)
+      : null
+  );
 
   // Dual Fare / Calculation Overrides (Client requested: System Calculation vs Manual Calculation)
   const [manualDistanceKm, setManualDistanceKm] = useState<number | null>(
@@ -911,7 +954,7 @@ export default function OrderDetailDispatchCard({
     0;
 
   // Extra/KM rate strictly comes from the configured vehicle/model per_km_rate in Settings
-  // (Never inflated by condition/facility surcharges like AC, Mountain, Peak Season, etc.)
+  // (Uses selected model rate when a model is explicitly selected; otherwise uses category Normal/Fallback rate)
   const calculatedExtraKmRate = useMemo(() => {
     const catMeta = allCategories.find((c) => c.key === activeVehicleCategory) || allCategories[0];
     const settingsKey = catMeta?.settingsKey || "car";
@@ -921,7 +964,7 @@ export default function OrderDetailDispatchCard({
         ? catConf.models
         : DEFAULT_PRICING[settingsKey]?.models || [];
     const selectedId = selectedVarIds[activeVehicleCategory];
-    const matchedModel = models.find((m) => m.id === selectedId) || models[0];
+    const matchedModel = selectedId ? models.find((m) => m.id === selectedId) : undefined;
     const configuredRate = Number(matchedModel?.per_km_rate ?? catConf?.per_km_rate);
     if (configuredRate > 0) return configuredRate;
     return Number(order.per_km_rate) || 120;
@@ -938,6 +981,18 @@ export default function OrderDetailDispatchCard({
   const updateVariationsForDistance = (km: number) => {
     const dist = Math.max(km, 0.5);
     const newVars: Record<string, VehicleVariation[]> = {};
+    const conditionsObj: ConditionOptions = {
+      isAc,
+      isHighroof,
+      isMountainArea,
+      isCountryArea,
+      isPeakSeason,
+      isMoreDay,
+      multiDayNights,
+      isDAccommodation,
+      isDMeals,
+      isMultiStop,
+    };
     for (const cat of allCategories) {
       newVars[cat.key] = buildVariationsForCategory(
         cat.key,
@@ -945,23 +1000,13 @@ export default function OrderDetailDispatchCard({
         pricingConfig,
         dist,
         isRoundTrip,
-        {
-          isAc,
-          isHighroof,
-          isMountainArea,
-          isCountryArea,
-          isPeakSeason,
-          isMoreDay,
-          multiDayNights,
-          isDAccommodation,
-          isDMeals,
-          isMultiStop,
-        }
+        conditionsObj
       );
     }
     setCategoryVariations(newVars);
 
     // Update active prices based on selected variations — preserving saved order.total_fare until user actively edits pricing
+    // When no model is selected yet, compute using category Normal/Fallback rate instead of auto-picking list[0]
     setCategoryPrices((prev) => {
       const next = { ...prev };
       for (const cat of allCategories) {
@@ -970,10 +1015,26 @@ export default function OrderDetailDispatchCard({
           continue;
         }
         const list = newVars[cat.key] || [];
-        const selId = selectedVarIds[cat.key] || list[0]?.id;
-        const currentVar = list.find((v) => v.id === selId) || list[0];
+        const selId = selectedVarIds[cat.key];
+        const currentVar = selId ? list.find((v) => v.id === selId) : undefined;
         if (currentVar) {
           next[cat.key] = currentVar.price;
+        } else {
+          const catConf = pricingConfig[cat.settingsKey] || DEFAULT_PRICING[cat.settingsKey] || {
+            base_price: 500,
+            per_km_rate: 150,
+            coverage_km: 2,
+            discount_percentage: 10,
+          };
+          next[cat.key] = calculateModelFare(
+            dist,
+            {},
+            catConf,
+            isRoundTrip,
+            conditionsObj,
+            pricingConfig._surcharges,
+            cat.settingsKey
+          );
         }
       }
       return next;
@@ -1001,21 +1062,41 @@ export default function OrderDetailDispatchCard({
     allCategories,
   ]);
 
-  // Auto-select variation matching order request on initial load
+  // Restore explicitly saved model on initial load (NEVER auto-select list[0] if no model was chosen!)
+  const hasHydratedInitialModelRef = useRef(false);
   useEffect(() => {
+    if (hasHydratedInitialModelRef.current) return;
     const list = categoryVariations[detectedCategory] || [];
-    if (list.length > 0 && !selectedVarIds[detectedCategory]) {
-      const targetName = (order.vehicle_type || "").toLowerCase();
-      const match = list.find((v) => targetName.includes(v.name.toLowerCase()));
-      const selected = match || list[0];
-      setSelectedVarIds((prev) => ({ ...prev, [detectedCategory]: selected.id }));
-      if (order.total_fare && order.total_fare > 0) {
-        setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: Number(order.total_fare) }));
-      } else {
-        setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: selected.price }));
-      }
+    if (list.length === 0) return;
+
+    const cf = order.custom_fields || {};
+    const savedModelId = cf.vehicle_model_id ? String(cf.vehicle_model_id) : "";
+    const savedVarName = cf.vehicle_variation_name ? String(cf.vehicle_variation_name).toLowerCase().trim() : "";
+    const targetName = (order.vehicle_type || "").toLowerCase();
+
+    // 1. Exact ID match (from Manual Hire Form or previous save)
+    let match = savedModelId ? list.find((v) => v.id === savedModelId) : undefined;
+
+    // 2. Saved variation name match or base model name match inside order.vehicle_type
+    if (!match && (savedVarName || targetName.includes("("))) {
+      match = list.find((v) => {
+        const baseModelName = v.name.split(" (")[0].toLowerCase().trim();
+        if (!baseModelName) return false;
+        if (savedVarName && (savedVarName === baseModelName || savedVarName.includes(baseModelName))) {
+          return true;
+        }
+        return targetName.includes(`(${baseModelName}`) || targetName.includes(v.name.toLowerCase());
+      });
     }
-  }, [categoryVariations, detectedCategory]);
+
+    hasHydratedInitialModelRef.current = true;
+    if (match) {
+      setSelectedVarIds((prev) => ({ ...prev, [detectedCategory]: match!.id }));
+    }
+    if (order.total_fare && order.total_fare > 0) {
+      setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: Number(order.total_fare) }));
+    }
+  }, [categoryVariations, detectedCategory, order.custom_fields, order.vehicle_type, order.total_fare]);
 
   // Detected & Resolved Coordinates
   const fromCoords = useMemo(() => parseCoordinates(fromLoc), [fromLoc]);
@@ -1227,11 +1308,17 @@ export default function OrderDetailDispatchCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tripTypeOverride, isMultiStop]);
 
-  // Debounced auto-calculate ONLY when user edits fromLoc/toLoc on Single Drop (or when saved order has 0 KM)
-  // Prevents opening a saved manual order from overwriting its saved KM & fare!
+  // Debounced auto-calculate ONLY when user edits fromLoc/toLoc on Single Drop (or when fresh bot order has 0 KM & 0 fare)
+  // Prevents opening a saved manual order from overwriting its saved KM, fare, or conditions!
   useEffect(() => {
     if (isMultiStop) return;
-    if (!hasUserEditedRouteRef.current && Number(order.distance_km) > 0) {
+    if (
+      !hasUserEditedRouteRef.current &&
+      (Number(order.distance_km) > 0 ||
+        Boolean(order.custom_fields?.manual_creation) ||
+        order.custom_fields?.saved_total_fare != null ||
+        Number(order.total_fare) > 0)
+    ) {
       return;
     }
     const timer = setTimeout(() => {
@@ -1558,6 +1645,20 @@ export default function OrderDetailDispatchCard({
     };
   };
 
+  // Effective total tour distance shown in Hire Information & Customer Summary:
+  // - If Manual Total KM is entered, use it directly (full tour KM, never doubled)
+  // - Else if Up & Down (Round Trip) on Single Drop, multiply one-way distanceKm by round_trip_multiplier (e.g. 50 -> 100 KM)
+  // - Multi-Stop already includes the exact return leg in distanceKm
+  const roundTripMultiplier = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
+  const effectiveTotalDistance = useMemo(() => {
+    if (manualDistanceKm !== null) return Number(manualDistanceKm);
+    const baseKm = Number(distanceKm) || 0;
+    if (isRoundTrip && !isMultiStop && baseKm > 0) {
+      return Math.round(baseKm * roundTripMultiplier * 10) / 10;
+    }
+    return baseKm;
+  }, [manualDistanceKm, distanceKm, isRoundTrip, isMultiStop, roundTripMultiplier]);
+
   // Generate Hire Information Message
   const generateHireMessage = (vehicleCategory: string, variationName: string, fare: number) => {
     const dateStr = fromDate || "Today / Immediate";
@@ -1576,7 +1677,7 @@ export default function OrderDetailDispatchCard({
     else if (vLower.includes("lorry") || vLower.includes("truck") || vLower.includes("dimo")) vIcon = "🚚";
     else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
 
-    const effectiveDist = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
+    const effectiveDist = effectiveTotalDistance;
     const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
     const extraKmVal =
       manualExtraKmOverride !== null
@@ -1587,6 +1688,7 @@ export default function OrderDetailDispatchCard({
 
     const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
     const routeBlock = buildRouteMessageBlock();
+    const vehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
 
     return `🔴🟠🟢*Ceylon Central Cabs* 🚖
 ━━━━━━━━━━━━━━━━━━━━
@@ -1594,14 +1696,100 @@ export default function OrderDetailDispatchCard({
 ${routeBlock}
 📅 *Date / Time:* ${dateLine}
 🛣️ *Distance:* ${effectiveDist} KM
-${vIcon} *Vehicle Required:* ${vehicleCategory} (${variationName})
+${vIcon} *Vehicle Required:* ${vehicleLabel}
 💰 *Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
 📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}
 👤 *Customer:* ${order.customer_name}
 📞 *Contact Hotline:* 0775996191
 ━━━━━━━━━━━━━━━━━━━━
-Reply to this message with your Driver Name & Vehicle Number to confirm assignment! ${vIcon}💨`;
+📸 මෙම ගමන යාමට හැකිනම්, ඇමතුමක් ගැනීමට පෙර ඔබගේ වාහනයේ ඡායාරූපයක් Hotline අංකයට (0775996191) WhatsApp කරන්න. ${vIcon}💨`;
+  };
+
+  // Standalone Save (saves all current booking details to DB silently without sending WhatsApp to customer)
+  const [isSavingOnly, setIsSavingOnly] = useState(false);
+  const handleSaveOnly = async (
+    vehicleCategory: string,
+    variationName: string,
+    fare: number
+  ) => {
+    try {
+      setIsSavingOnly(true);
+      const effectiveDist = effectiveTotalDistance;
+      const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
+      const extraKmVal =
+        manualExtraKmOverride !== null
+          ? manualExtraKmOverride
+          : extraKmRateOverride !== null
+          ? extraKmRateOverride
+          : calculatedExtraKmRate;
+      const combinedScheduledTime =
+        toDate && toDate !== "Same Day" && toDate !== "1 Day"
+          ? fromDate.toLowerCase().includes(toDate.toLowerCase())
+            ? fromDate
+            : `${fromDate} (${toDate})`
+          : fromDate;
+      const vehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
+      const selectedModelIdForSave = selectedVarIds[activeVehicleCategory] || null;
+
+      const { error: saveErr } = await supabase
+        .schema("central_cab")
+        .from("orders")
+        .update({
+          pickup_address: fromLoc,
+          dropoff_address: toLoc,
+          distance_km: effectiveDist,
+          scheduled_time: combinedScheduledTime,
+          trip_type: isRoundTrip ? "round_trip" : "one_way",
+          total_fare: effectiveFare,
+          vehicle_type: vehicleLabel,
+          custom_fields: {
+            ...(order.custom_fields || {}),
+            vehicle_model_id: selectedModelIdForSave,
+            vehicle_variation_name: variationName || null,
+            system_distance_km: Number(distanceKm) || 0,
+            extra_km_rate: extraKmVal,
+            manual_distance_km: manualDistanceKm,
+            manual_fare: manualFareOverride,
+            manual_extra_km: manualExtraKmOverride,
+            saved_total_fare: effectiveFare,
+            saved_distance_km: effectiveDist,
+            scheduled_start_date: fromDate || null,
+            scheduled_end_date: toDate && toDate !== "Same Day" && toDate !== "1 Day" ? toDate : null,
+            is_ac: isAc,
+            is_non_ac: isNonAc,
+            is_highroof: isHighroof,
+            is_flatroof: isFlatroof,
+            is_single_day: isSingleDay,
+            is_more_day: isMoreDay,
+            multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
+            is_mountain_area: isMountainArea,
+            is_country_area: isCountryArea,
+            is_peak_season: isPeakSeason,
+            is_d_accommodation: isDAccommodation,
+            is_d_meals: isDMeals,
+            ...buildMultiStopCustomFields(),
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id);
+
+      if (saveErr) throw saveErr;
+
+      toast({
+        title: "✅ Saved Successfully!",
+        description: `Order #${order.order_code} (${effectiveDist} KM • Rs ${Number(effectiveFare).toLocaleString("en-US")}) saved to database.`,
+      });
+      onOrderUpdated();
+    } catch (err: any) {
+      toast({
+        title: "Save Failed",
+        description: err.message || "Could not save booking details.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSavingOnly(false);
+    }
   };
 
   // Save ALL current booking details to DB AND send WhatsApp summary to Customer (locks order against accidental edits)
@@ -1639,7 +1827,7 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
       else if (vLower.includes("lorry") || vLower.includes("truck") || vLower.includes("dimo")) vIcon = "🚚";
       else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
 
-      const effectiveDist = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
+      const effectiveDist = effectiveTotalDistance;
       const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
       const extraKmVal =
         manualExtraKmOverride !== null
@@ -1655,6 +1843,9 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
             : `${fromDate} (${toDate})`
           : fromDate;
 
+      const vehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
+      const selectedModelIdForSave = selectedVarIds[activeVehicleCategory] || null;
+
       // 1. MANDATORY SAVE to database BEFORE sending to customer
       const { error: saveErr } = await supabase
         .schema("central_cab")
@@ -1665,9 +1856,12 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
           distance_km: effectiveDist,
           scheduled_time: combinedScheduledTime,
           total_fare: effectiveFare,
-          vehicle_type: `${vehicleCategory} (${variationName})`,
+          vehicle_type: vehicleLabel,
           custom_fields: {
             ...(order.custom_fields || {}),
+            vehicle_model_id: selectedModelIdForSave,
+            vehicle_variation_name: variationName || null,
+            system_distance_km: Number(distanceKm) || 0,
             extra_km_rate: extraKmVal,
             manual_distance_km: manualDistanceKm,
             manual_fare: manualFareOverride,
@@ -1704,7 +1898,7 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
 ${routeBlock}
 📅 *Date / Time:* ${dateLine}
 🛣️ *Distance:* ${effectiveDist} KM
-${vIcon} *Vehicle:* ${vehicleCategory} (${variationName})
+${vIcon} *Vehicle:* ${vehicleLabel}
 💰 *Estimated Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
 📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}
@@ -1753,7 +1947,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
         0;
 
       const activeFare = manualFareOverride !== null ? Number(manualFareOverride) : baseFare;
-      const effectiveDist = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
+      const effectiveDist = effectiveTotalDistance;
       const effectiveExtraKm = manualExtraKmOverride !== null ? Number(manualExtraKmOverride) : effectiveExtraKmRate;
 
       const combinedScheduledTime =
@@ -1762,6 +1956,11 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             ? fromDate
             : `${fromDate} (${toDate})`
           : fromDate;
+
+      const selectedModelIdForSave = selectedVarIds[activeVehicleCategory] || null;
+      const selectedVarObj = selectedModelIdForSave
+        ? (categoryVariations[activeVehicleCategory] || []).find((v) => v.id === selectedModelIdForSave)
+        : undefined;
 
       const { error } = await supabase
         .schema("central_cab")
@@ -1774,6 +1973,9 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
           total_fare: activeFare,
           custom_fields: {
             ...(order.custom_fields || {}),
+            vehicle_model_id: selectedModelIdForSave,
+            vehicle_variation_name: selectedVarObj?.name || null,
+            system_distance_km: Number(distanceKm) || 0,
             extra_km_rate: effectiveExtraKm,
             manual_distance_km: manualDistanceKm,
             manual_fare: manualFareOverride,
@@ -1849,7 +2051,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
       setSendingCategory(vehicleCategory);
 
       const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : fare;
-      const effectiveDist = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
+      const effectiveDist = effectiveTotalDistance;
       const effectiveExtraKm = manualExtraKmOverride !== null ? Number(manualExtraKmOverride) : effectiveExtraKmRate;
       const messageText = generateHireMessage(vehicleCategory, variationName, effectiveFare);
       const targetChatIds = Array.from(selectedGroupIds);
@@ -1925,18 +2127,22 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
       }
 
       // 3. Update order status to assigned & record broadcast
+      const dispatchVehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
       await supabase
         .schema("central_cab")
         .from("orders")
         .update({
           status: "assigned",
           total_fare: effectiveFare,
-          vehicle_type: `${vehicleCategory} (${variationName})`,
+          vehicle_type: dispatchVehicleLabel,
           pickup_address: fromLoc,
           dropoff_address: toLoc,
           distance_km: effectiveDist,
           custom_fields: {
             ...(order.custom_fields || {}),
+            vehicle_model_id: selectedVarIds[activeVehicleCategory] || null,
+            vehicle_variation_name: variationName || null,
+            system_distance_km: Number(distanceKm) || 0,
             extra_km_rate: effectiveExtraKm,
             manual_distance_km: manualDistanceKm,
             manual_fare: manualFareOverride,
@@ -2745,7 +2951,12 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 </span>
                 <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
                   <span className="text-[11px] font-bold text-slate-600">Dist:</span>
-                  <span className="text-sm font-black font-mono text-black">{distanceKm} Km</span>
+                  <span className="text-sm font-black font-mono text-black">
+                    {distanceKm} Km
+                    {isRoundTrip && !isMultiStop && distanceKm > 0
+                      ? ` (Total: ${Math.round(distanceKm * roundTripMultiplier * 10) / 10} Km)`
+                      : ""}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
                   <span className="text-[11px] font-bold text-slate-600">Fare:</span>
@@ -2811,18 +3022,18 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 </span>
 
                 <div className="flex items-center gap-1.5">
-                  <Label className="text-xs font-bold text-slate-200">Manual KM:</Label>
+                  <Label className="text-xs font-bold text-slate-200">Manual Total KM:</Label>
                   <Input
                     type="number"
                     min="0"
-                    placeholder={String(distanceKm)}
+                    placeholder={String(effectiveTotalDistance)}
                     value={manualDistanceKm !== null ? manualDistanceKm : ""}
                     onChange={(e) => {
                       const val = e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0);
                       setManualDistanceKm(val);
                     }}
                     className="w-24 h-8 text-xs font-black font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
-                    title="Enter custom KM to override route distance (does not change System Calculation)"
+                    title="Enter full tour total KM (does not change System Calculation)"
                   />
                 </div>
 
@@ -3322,13 +3533,13 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
               allCategories[0];
             const currentVariations =
               categoryVariations[activeVehicleCategory] || [];
-            const currentSelectedId =
-              selectedVarIds[activeVehicleCategory] || currentVariations[0]?.id || "";
-            const currentSelectedVar =
-              currentVariations.find((v) => v.id === currentSelectedId) || currentVariations[0];
+            const currentSelectedId = selectedVarIds[activeVehicleCategory] || "";
+            const currentSelectedVar = currentSelectedId
+              ? currentVariations.find((v) => v.id === currentSelectedId)
+              : undefined;
             const currentPrice =
               categoryPrices[activeVehicleCategory] ?? currentSelectedVar?.price ?? 0;
-            const currentVariationName = currentSelectedVar?.name || activeMeta.label;
+            const currentVariationName = currentSelectedVar?.name || "";
 
             return (
               <VehicleDispatchSection
@@ -3345,10 +3556,45 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 }}
                 selectedVariationId={currentSelectedId}
                 onSelectVariation={(id) => {
-                  setSelectedVarIds((prev) => ({ ...prev, [activeVehicleCategory]: id }));
-                  const v = currentVariations.find((item) => item.id === id);
-                  if (v) {
-                    setCategoryPrices((prev) => ({ ...prev, [activeVehicleCategory]: v.price }));
+                  hasUserEditedPricingRef.current = true;
+                  setSelectedVarIds((prev) => {
+                    const nextId = prev[activeVehicleCategory] === id ? "" : id;
+                    return { ...prev, [activeVehicleCategory]: nextId };
+                  });
+                  if (currentSelectedId === id) {
+                    // Deselected -> recalculate using category Normal/Fallback rate
+                    const catConf = pricingConfig[activeMeta.settingsKey] || DEFAULT_PRICING[activeMeta.settingsKey] || {
+                      base_price: 500,
+                      per_km_rate: 150,
+                      coverage_km: 2,
+                      discount_percentage: 10,
+                    };
+                    const normalFare = calculateModelFare(
+                      Math.max(distanceKm, 0.5),
+                      {},
+                      catConf,
+                      isRoundTrip,
+                      {
+                        isAc,
+                        isHighroof,
+                        isMountainArea,
+                        isCountryArea,
+                        isPeakSeason,
+                        isMoreDay,
+                        multiDayNights,
+                        isDAccommodation,
+                        isDMeals,
+                        isMultiStop,
+                      },
+                      pricingConfig._surcharges,
+                      activeMeta.settingsKey
+                    );
+                    setCategoryPrices((prev) => ({ ...prev, [activeVehicleCategory]: normalFare }));
+                  } else {
+                    const v = currentVariations.find((item) => item.id === id);
+                    if (v) {
+                      setCategoryPrices((prev) => ({ ...prev, [activeVehicleCategory]: v.price }));
+                    }
                   }
                 }}
                 currentPrice={manualFareOverride !== null ? manualFareOverride : currentPrice}
@@ -3371,6 +3617,14 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                     currentPrice
                   )
                 }
+                onSaveOnly={() =>
+                  handleSaveOnly(
+                    activeMeta.label,
+                    currentVariationName,
+                    currentPrice
+                  )
+                }
+                isSavingOnly={isSavingOnly}
                 onSendCustomer={() =>
                   handleSendToCustomer(
                     activeMeta.label,
@@ -3470,6 +3724,8 @@ interface VehicleDispatchSectionProps {
   onChangePrice: (val: number) => void;
   hireMessage: string;
   onSend: () => void;
+  onSaveOnly?: () => void;
+  isSavingOnly?: boolean;
   onSendCustomer?: () => void;
   isSendingCustomer?: boolean;
   onOpenAssignModal?: () => void;
@@ -3490,6 +3746,8 @@ function VehicleDispatchSection({
   onChangePrice,
   hireMessage,
   onSend,
+  onSaveOnly,
+  isSavingOnly,
   onSendCustomer,
   isSendingCustomer,
   onOpenAssignModal,
@@ -3611,6 +3869,30 @@ function VehicleDispatchSection({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              {onSaveOnly && (
+                <Button
+                  onClick={() => (isLockedForEdit && onRequestUnlock ? onRequestUnlock() : onSaveOnly())}
+                  disabled={isSavingOnly || isCancelled}
+                  type="button"
+                  variant="outline"
+                  className="gap-1.5 text-xs font-bold border-slate-400 text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 shadow-2xs h-8"
+                  size="sm"
+                  title="Save booking details to database (without messaging customer)"
+                >
+                  {isSavingOnly ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <Save className="h-3.5 w-3.5 text-slate-700 dark:text-slate-300" />
+                      Save
+                    </>
+                  )}
+                </Button>
+              )}
+
               {onSendCustomer && (
                 <Button
                   onClick={onSendCustomer}

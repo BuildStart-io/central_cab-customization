@@ -110,7 +110,7 @@ const SRI_LANKA_DISTRICTS = [
 function buildDistrictVillageLocation(district: string, village: string): string {
   const d = district.trim();
   const v = village.trim();
-  if (v && d) return `${v}, ${d}`;
+  if (v && d) return `${d}, ${v}`;
   if (d) return d;
   return v;
 }
@@ -296,18 +296,15 @@ export default function CreateManualOrderModal({
     return DEFAULT_PRICING[selectedVehicleKey]?.models || [];
   }, [currentCategoryConfig, selectedVehicleKey]);
 
-  // Auto-select first model whenever category changes
+  // Reset model selection when category changes (never auto-select the first model)
   useEffect(() => {
-    if (availableModels.length > 0) {
-      setSelectedModelId(availableModels[0].id || "");
-    } else {
-      setSelectedModelId("");
-    }
-  }, [selectedVehicleKey, availableModels]);
+    setSelectedModelId("");
+  }, [selectedVehicleKey]);
 
-  // Active selected model
+  // Active selected model (undefined until admin explicitly clicks a model)
   const activeModel: Partial<VehicleModel> | undefined = useMemo(() => {
-    return availableModels.find((m) => m.id === selectedModelId) || availableModels[0];
+    if (!selectedModelId) return undefined;
+    return availableModels.find((m) => m.id === selectedModelId);
   }, [availableModels, selectedModelId]);
 
   // Auto-calculate system fare whenever distance, model, trip type, or conditions change
@@ -649,11 +646,8 @@ export default function CreateManualOrderModal({
 
   // Submit and create order in DB
   const handleCreateOrder = async () => {
-    // Basic validation
-    if (!customerName.trim()) {
-      toast({ title: "Customer Name Required", description: "Please enter customer's name.", variant: "destructive" });
-      return;
-    }
+    // Default Customer Name to "Guest" if left blank
+    const finalCustomerName = customerName.trim() || "Guest";
 
     const cleanPhone = customerPhone.replace(/\D/g, "");
     if (!cleanPhone || cleanPhone.length < 9) {
@@ -708,9 +702,11 @@ export default function CreateManualOrderModal({
 
       const orderCode = await generateNewOrderCode(codePrefix);
 
-      // Vehicle display name
-      const variationName = activeModel?.name || currentCategoryConfig.label || selectedVehicleKey;
-      const vehicleTypeDisplay = `${currentCategoryConfig.label} (${variationName})`;
+      // Vehicle display name (only append model name if admin explicitly selected a model)
+      const variationName = activeModel?.name || "";
+      const vehicleTypeDisplay = variationName
+        ? `${currentCategoryConfig.label} (${variationName})`
+        : `${currentCategoryConfig.label}`;
 
       // Schedule string (includes From -> To date range if multi-day)
       const dateRangePart =
@@ -723,7 +719,12 @@ export default function CreateManualOrderModal({
           ? combinedCalStr || scheduledTime.trim() || "Scheduled"
           : "Immediate (Now)";
 
-      const effectiveDistance = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
+      const roundTripMult = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
+      const systemTotalDistance =
+        tripType === "round_trip" && !isMultiStop
+          ? Math.round((Number(distanceKm) || 0) * roundTripMult * 10) / 10
+          : Number(distanceKm) || 0;
+      const effectiveDistance = manualDistanceKm !== null ? Number(manualDistanceKm) : systemTotalDistance;
       const effectiveFare = manualTotalFare !== null ? Number(manualTotalFare) : Number(totalFare || systemCalculatedFare || 0);
       const computedExtraKm =
         manualExtraKmRate !== null
@@ -732,20 +733,27 @@ export default function CreateManualOrderModal({
           ? extraKmOverride
           : systemExtraKmRate;
 
-      // Custom fields payload — strictly persists manual overrides & conditions so OrderDetailDispatchCard never resets them
+      // Custom fields payload — strictly persists manual overrides, dates, model & conditions so OrderDetailDispatchCard never resets them
       const customFields = {
         manual_creation: true,
         created_by_admin: true,
         created_at_utc: new Date().toISOString(),
-        vehicle_model_id: selectedModelId,
-        vehicle_variation_name: variationName,
+        vehicle_category_key: selectedVehicleKey,
+        vehicle_model_id: selectedModelId || null,
+        vehicle_variation_name: variationName || null,
         extra_km_rate: computedExtraKm,
+        system_distance_km: Number(distanceKm) || 0,
+        system_calculated_fare: Number(systemCalculatedFare) || 0,
+        system_extra_km_rate: Number(systemExtraKmRate) || 0,
         manual_distance_km: manualDistanceKm,
         manual_fare: manualTotalFare !== null ? Number(manualTotalFare) : (isFareOverridden ? effectiveFare : null),
         manual_extra_km: manualExtraKmRate !== null ? Number(manualExtraKmRate) : extraKmOverride,
         saved_total_fare: effectiveFare,
         saved_distance_km: effectiveDistance,
+        scheduled_start_date: scheduledDate.trim() || null,
         scheduled_end_date: scheduledEndDate.trim() || null,
+        scheduled_clock_time: scheduledClockTime.trim() || null,
+        trip_type: tripType,
         is_ac: isAc,
         is_non_ac: isNonAc,
         is_single_day: isSingleDay,
@@ -787,7 +795,7 @@ export default function CreateManualOrderModal({
             user_id: user?.id,
             order_code: orderCode,
             service_type: serviceType,
-            customer_name: customerName.trim(),
+            customer_name: finalCustomerName,
             customer_phone: formattedPhone,
             whatsapp_phone: formattedPhone,
             pickup_address: pickupAddress.trim(),
@@ -841,7 +849,7 @@ export default function CreateManualOrderModal({
           ? `📍 *From:* ${pickupAddress.trim()}\n🗺️ *Multi-Stop Route (${validMultiStops.length} Stops):*\n${routeLegs.map((l, i) => (l.is_return_leg ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distance_km} km)` : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`)).join("\n")}`
           : `📍 *From:* ${pickupAddress.trim()}\n🏁 *To:* ${finalDropoffAddress}`;
 
-        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${customerName.trim()} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━`;
+        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${finalCustomerName} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━`;
         for (const adminNum of adminNumbers) {
           if (adminNum) {
             supabase.functions
@@ -956,11 +964,11 @@ export default function CreateManualOrderModal({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="text-xs">Customer Name *</Label>
+                <Label className="text-xs">Customer Name (Optional — defaults to Guest)</Label>
                 <Input
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="e.g. John Doe"
+                  placeholder="Guest (auto-filled if left blank)"
                   className="h-8 text-xs font-medium"
                 />
               </div>
@@ -1484,10 +1492,29 @@ export default function CreateManualOrderModal({
               })}
             </div>
 
-            {/* Models / Variations — 4 side-by-side in 1 row on wide desktop monitors */}
+            {/* Models / Variations — 4 side-by-side in 1 row on wide desktop monitors (unselected by default) */}
             {availableModels.length > 0 && (
               <div className="space-y-1.5 pt-1">
-                <Label className="text-xs font-semibold text-muted-foreground">Select Model / Variation:</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-xs font-semibold text-muted-foreground">
+                    Select Model / Variation{" "}
+                    <span className="font-normal text-[11px]">
+                      (Optional — click to select, or leave unselected for Normal Rate)
+                    </span>
+                  </Label>
+                  {selectedModelId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedModelId("");
+                        setIsFareOverridden(false);
+                      }}
+                      className="text-[11px] font-semibold text-muted-foreground hover:text-destructive underline"
+                    >
+                      Clear Selection
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   {availableModels.map((m) => {
                     const isSelected = selectedModelId === m.id;
@@ -1496,7 +1523,7 @@ export default function CreateManualOrderModal({
                         key={m.id}
                         type="button"
                         onClick={() => {
-                          setSelectedModelId(m.id || "");
+                          setSelectedModelId((prev) => (prev === (m.id || "") ? "" : m.id || ""));
                           setIsFareOverridden(false);
                         }}
                         className={`p-2.5 rounded-lg border text-left transition-all ${
@@ -1534,7 +1561,12 @@ export default function CreateManualOrderModal({
                   </Badge>
                   <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
                     <span className="text-[11px] font-bold text-slate-600">Dist:</span>
-                    <span className="font-black font-mono text-sm text-black">{distanceKm} KM</span>
+                    <span className="font-black font-mono text-sm text-black">
+                      {distanceKm} KM
+                      {tripType === "round_trip" && !isMultiStop && distanceKm > 0
+                        ? ` (Total: ${Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10} KM)`
+                        : ""}
+                    </span>
                   </div>
                   <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
                     <span className="text-[11px] font-bold text-slate-600">Fare:</span>
@@ -1594,16 +1626,20 @@ export default function CreateManualOrderModal({
 
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div className="flex items-center gap-1.5">
-                    <Label className="text-xs font-bold text-slate-200">Manual KM:</Label>
+                    <Label className="text-xs font-bold text-slate-200">Manual Total KM:</Label>
                     <Input
                       type="number"
                       min="0"
                       step="0.5"
-                      placeholder={String(distanceKm)}
+                      placeholder={String(
+                        tripType === "round_trip" && !isMultiStop
+                          ? Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10
+                          : distanceKm
+                      )}
                       value={manualDistanceKm !== null ? manualDistanceKm : ""}
                       onChange={(e) => setManualDistanceKm(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
                       className="w-24 h-8 text-xs font-black font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
-                      title="Enter custom KM to override route distance"
+                      title="Enter full tour total KM (including return if Up & Down)"
                     />
                   </div>
 

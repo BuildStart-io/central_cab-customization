@@ -75,6 +75,7 @@ export interface VehiclePricing {
   discount_percentage?: number;
   discount_slabs?: DistanceDiscountSlab[];
   models?: VehicleModel[];
+  auto_average_models?: boolean;
 }
 
 export interface TripConditionSurcharges {
@@ -711,11 +712,18 @@ export default function VehiclePricingSettings() {
         updatedSlabs = updatedSlabs.map((s, idx) => (idx === 0 ? { ...s, from_km: nextFrom } : s));
       }
 
+      const isManualRateEdit =
+        field === "base_price" ||
+        field === "per_km_rate" ||
+        field === "coverage_km" ||
+        field === "discount_percentage";
+
       return {
         ...prev,
         [vehicleKey]: {
           ...current,
           [field]: parsedVal,
+          ...(isManualRateEdit ? { auto_average_models: false } : {}),
           discount_slabs: updatedSlabs,
         },
       };
@@ -802,6 +810,44 @@ export default function VehiclePricingSettings() {
     toast({ title: "Category Removed", description: `Removed category "${key}".` });
   };
 
+  const computeAverageFromModels = (models: VehicleModel[], fallback: VehiclePricing) => {
+    if (!Array.isArray(models) || models.length === 0) return null;
+    const count = models.length;
+    const avgBase = Math.round(models.reduce((s, m) => s + (Number(m.base_price) || 0), 0) / count);
+    const avgPerKm = Math.round(models.reduce((s, m) => s + (Number(m.per_km_rate) || 0), 0) / count);
+    const avgCov = Math.round((models.reduce((s, m) => s + (Number(m.coverage_km) || 0), 0) / count) * 10) / 10;
+    const avgDisc = Math.round(
+      models.reduce((s, m) => s + (Number(m.discount_percentage ?? fallback.discount_percentage ?? 15) || 0), 0) / count
+    );
+    return {
+      base_price: avgBase,
+      per_km_rate: avgPerKm,
+      coverage_km: avgCov,
+      discount_percentage: avgDisc,
+    };
+  };
+
+  const handleApplyAverageFromModels = (categoryKey: string, enableAuto = false) => {
+    setPricing((prev) => {
+      const current = prev[categoryKey] || DEFAULT_PRICING[categoryKey];
+      const models: VehicleModel[] = current?.models || [];
+      const avg = computeAverageFromModels(models, current);
+      if (!avg) return prev;
+      return {
+        ...prev,
+        [categoryKey]: {
+          ...current,
+          ...avg,
+          ...(enableAuto ? { auto_average_models: true } : {}),
+        },
+      };
+    });
+    toast({
+      title: "Normal Rate Updated (Model Average)",
+      description: `Calculated average rate from all ${categoryKey.toUpperCase()} models. Click Save Pricing Settings to apply on WhatsApp.`,
+    });
+  };
+
   const handleAddModel = (categoryKey: string) => {
     const categoryDefaults = pricing[categoryKey] || DEFAULT_PRICING[categoryKey] || {
       base_price: 600,
@@ -830,12 +876,15 @@ export default function VehiclePricingSettings() {
     };
 
     setPricing((prev) => {
-      const currentModels = prev[categoryKey]?.models || [];
+      const currentCat = prev[categoryKey];
+      const nextModels = [...(currentCat?.models || []), newModel];
+      const avgPatch = currentCat?.auto_average_models ? computeAverageFromModels(nextModels, currentCat) : null;
       return {
         ...prev,
         [categoryKey]: {
-          ...prev[categoryKey],
-          models: [...currentModels, newModel],
+          ...currentCat,
+          ...(avgPatch || {}),
+          models: nextModels,
         },
       };
     });
@@ -848,12 +897,15 @@ export default function VehiclePricingSettings() {
 
   const handleRemoveModel = (categoryKey: string, modelId: string) => {
     setPricing((prev) => {
-      const currentModels = prev[categoryKey]?.models || [];
+      const currentCat = prev[categoryKey];
+      const nextModels = (currentCat?.models || []).filter((m: VehicleModel) => m.id !== modelId);
+      const avgPatch = currentCat?.auto_average_models ? computeAverageFromModels(nextModels, currentCat) : null;
       return {
         ...prev,
         [categoryKey]: {
-          ...prev[categoryKey],
-          models: currentModels.filter((m) => m.id !== modelId),
+          ...currentCat,
+          ...(avgPatch || {}),
+          models: nextModels,
         },
       };
     });
@@ -866,8 +918,9 @@ export default function VehiclePricingSettings() {
     val: any
   ) => {
     setPricing((prev) => {
-      const currentModels = prev[categoryKey]?.models || [];
-      const updatedModels = currentModels.map((m) => {
+      const currentCat = prev[categoryKey];
+      const currentModels = currentCat?.models || [];
+      const updatedModels = currentModels.map((m: VehicleModel) => {
         if (m.id !== modelId) return m;
         if (field === "name" || field === "description") {
           return { ...m, [field]: val };
@@ -886,10 +939,17 @@ export default function VehiclePricingSettings() {
         return { ...m, [field]: num, discount_slabs: updatedSlabs };
       });
 
+      const avgPatch =
+        currentCat?.auto_average_models &&
+        (field === "base_price" || field === "per_km_rate" || field === "coverage_km" || field === "discount_percentage")
+          ? computeAverageFromModels(updatedModels, currentCat)
+          : null;
+
       return {
         ...prev,
         [categoryKey]: {
-          ...prev[categoryKey],
+          ...currentCat,
+          ...(avgPatch || {}),
           models: updatedModels,
         },
       };
@@ -1243,15 +1303,43 @@ export default function VehiclePricingSettings() {
                   </CardHeader>
 
                   <CardContent className="space-y-4 pt-4">
-                    {/* Category Level Default Parameters */}
+                    {/* Category Level Normal / Average Rate (Sent to Customers on WhatsApp Estimate) */}
                     <div className="p-3.5 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent dark:from-amber-950/30 dark:via-amber-950/15 rounded-xl border-2 border-amber-300/80 dark:border-amber-700/60 space-y-3 shadow-2xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-amber-200/60 dark:border-amber-800/40">
-                        <Badge className="bg-amber-500 text-slate-950 dark:bg-amber-400 dark:text-slate-950 font-bold text-xs flex items-center gap-1.5 py-0.5 px-2.5 shadow-xs border-amber-600">
-                          🛡️ Category Fallback Rates & Slabs
-                        </Badge>
-                        <span className="text-[11px] text-amber-900/80 dark:text-amber-200/80 font-medium">
-                          (Used only when no specific variation is matched)
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-amber-200/60 dark:border-amber-800/40">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge className="bg-amber-500 text-slate-950 dark:bg-amber-400 dark:text-slate-950 font-bold text-xs flex items-center gap-1.5 py-0.5 px-2.5 shadow-xs border-amber-600">
+                            📊 Normal Rate (WhatsApp Customer Estimate)
+                          </Badge>
+                          <span className="text-[11px] text-amber-900/80 dark:text-amber-200/80 font-medium">
+                            Shown to customers before selecting a specific model
+                          </span>
+                        </div>
+                        {models.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer text-amber-950 dark:text-amber-200 bg-amber-100/70 dark:bg-amber-900/40 px-2 py-1 rounded-md border border-amber-300/70 dark:border-amber-700">
+                              <Checkbox
+                                checked={Boolean(categoryConfig.auto_average_models)}
+                                onCheckedChange={(checked) => {
+                                  if (checked) {
+                                    handleApplyAverageFromModels(key, true);
+                                  } else {
+                                    handleFieldChange(key, "auto_average_models", false);
+                                  }
+                                }}
+                              />
+                              <span>Auto-Average from Models</span>
+                            </label>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleApplyAverageFromModels(key, false)}
+                              className="h-7 text-[11px] font-bold border-amber-400 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50"
+                            >
+                              Calc Average ({models.length} Models)
+                            </Button>
+                          </div>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
