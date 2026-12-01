@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
@@ -39,6 +39,7 @@ import DriverAssignConfirmModal from "./DriverAssignConfirmModal";
 import CalendarDatePicker, { parseSafeDate } from "./CalendarDatePicker";
 import {
   DEFAULT_PRICING,
+  DEFAULT_SURCHARGES,
   PricingConfigMap,
   VehiclePricing,
   VehicleModel,
@@ -268,8 +269,37 @@ interface ConditionOptions {
   isMountainArea?: boolean;
   isCountryArea?: boolean;
   isPeakSeason?: boolean;
+  isMoreDay?: boolean;
+  multiDayNights?: number;
   isDAccommodation?: boolean;
   isDMeals?: boolean;
+}
+
+// Detect overnight nights (Days - 1) from From/To date strings (e.g., 5 days -> 4 nights)
+function detectMultiDayNights(fromDateStr: string, toDateStr: string): number | null {
+  const start = parseSafeDate(fromDateStr);
+  const end = parseSafeDate(toDateStr);
+  if (start && end) {
+    const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+    const diffNights = Math.round((endDay.getTime() - startDay.getTime()) / (1000 * 60 * 60 * 24));
+    if (diffNights >= 1) return diffNights;
+  }
+
+  const combined = `${fromDateStr || ""} ${toDateStr || ""}`;
+  // Match explicit "X days" (e.g. "5 days" -> 4 nights)
+  const daysMatch = combined.match(/(\d+)\s*days?/i);
+  if (daysMatch) {
+    const days = parseInt(daysMatch[1], 10);
+    if (days >= 2) return days - 1;
+  }
+  // Match slash-separated day lists like "December 25 / 26 / 27" -> 3 days -> 2 nights
+  const slashDays = combined.match(/\b\d{1,2}\s*(?:\/\s*\d{1,2}\s*){1,}/);
+  if (slashDays) {
+    const count = slashDays[0].split("/").filter((s) => /^\d{1,2}$/.test(s.trim())).length;
+    if (count >= 2) return count - 1;
+  }
+  return null;
 }
 
 // Calculate dynamic model fare using base price, coverage km, per-km rate, and progressive slabs + surcharges
@@ -334,7 +364,7 @@ function calculateModelFare(
     totalFare = Math.max(0, totalFare - roundTripDiscount);
   }
 
-  // Dynamic Surcharges (+) & Deductions (-) from Settings:
+  // Dynamic Surcharges (+) & Multi-Day Driver Charges (+) / Facility Deductions (-) from Settings:
   if (conditions?.isAc) {
     const fixedAc = Number(surchargesConfig?.ac_extra_charge ?? 1000);
     const perKmAc = Number(surchargesConfig?.ac_rate_per_km ?? 0);
@@ -352,12 +382,25 @@ function calculateModelFare(
   if (conditions?.isPeakSeason) {
     totalFare += Number(surchargesConfig?.peak_season_extra_charge ?? 5000);
   }
-  // Customer-provided driver accommodation & meals SUBTRACT (-) from fare
-  if (conditions?.isDAccommodation) {
-    totalFare -= Number(surchargesConfig?.driver_accommodation_per_day ?? 2500);
-  }
-  if (conditions?.isDMeals) {
-    totalFare -= Number(surchargesConfig?.driver_meals_per_day ?? 1500);
+
+  const accommPerNight = Number(surchargesConfig?.driver_accommodation_per_day ?? 2500);
+  const mealsPerNight = Number(surchargesConfig?.driver_meals_per_day ?? 1500);
+  if (conditions?.isMoreDay) {
+    const nights = Math.max(1, Number(conditions.multiDayNights) || 1);
+    totalFare += nights * (accommPerNight + mealsPerNight);
+    if (conditions?.isDAccommodation) {
+      totalFare -= nights * accommPerNight;
+    }
+    if (conditions?.isDMeals) {
+      totalFare -= nights * mealsPerNight;
+    }
+  } else {
+    if (conditions?.isDAccommodation) {
+      totalFare -= accommPerNight;
+    }
+    if (conditions?.isDMeals) {
+      totalFare -= mealsPerNight;
+    }
   }
 
   return Math.max(basePrice, Math.round(totalFare));
@@ -565,21 +608,56 @@ export default function OrderDetailDispatchCard({
   // Send Customer quotation loading state
   const [isSendingCustomer, setIsSendingCustomer] = useState(false);
 
+  // Refs to prevent initial mount / settings load from overwriting saved manual fare or saved distance!
+  const hasUserEditedRouteRef = useRef(false);
+  const hasUserEditedPricingRef = useRef(false);
+  const initialDateSyncSkippedRef = useRef(false);
+
+  // Initial overnight nights count (Days - 1) from custom_fields or parsed dates
+  const initialNights = useMemo(() => {
+    if (order.custom_fields?.multi_day_nights && Number(order.custom_fields.multi_day_nights) > 0) {
+      return Number(order.custom_fields.multi_day_nights);
+    }
+    return detectMultiDayNights(initialFromDate, initialToDate) || 1;
+  }, [order.custom_fields?.multi_day_nights, initialFromDate, initialToDate]);
+
   // Checkbox Attributes State
   const [isAc, setIsAc] = useState(Boolean(order.custom_fields?.is_ac));
   const [isNonAc, setIsNonAc] = useState(Boolean(order.custom_fields?.is_non_ac));
   const [isHighroof, setIsHighroof] = useState(Boolean(order.custom_fields?.is_highroof));
   const [isFlatroof, setIsFlatroof] = useState(Boolean(order.custom_fields?.is_flatroof));
-  const [isSingleDay, setIsSingleDay] = useState(!isMultiDayOrder);
-  const [isMoreDay, setIsMoreDay] = useState(isMultiDayOrder);
+  const initialIsMoreDay =
+    order.custom_fields?.is_more_day !== undefined
+      ? Boolean(order.custom_fields.is_more_day)
+      : isMultiDayOrder || Boolean(detectMultiDayNights(initialFromDate, initialToDate));
+  const [isSingleDay, setIsSingleDay] = useState(!initialIsMoreDay);
+  const [isMoreDay, setIsMoreDay] = useState(initialIsMoreDay);
+  const [multiDayNights, setMultiDayNights] = useState<number>(initialNights);
   const [isMountainArea, setIsMountainArea] = useState(Boolean(order.custom_fields?.is_mountain_area));
   const [isCountryArea, setIsCountryArea] = useState(Boolean(order.custom_fields?.is_country_area));
   const [isPeakSeason, setIsPeakSeason] = useState(Boolean(order.custom_fields?.is_peak_season));
   const [isDAccommodation, setIsDAccommodation] = useState(Boolean(order.custom_fields?.is_d_accommodation));
   const [isDMeals, setIsDMeals] = useState(Boolean(order.custom_fields?.is_d_meals));
 
+  // Auto-detect multi-day Nights (Days - 1) whenever user updates From Date / To Date
+  useEffect(() => {
+    if (!initialDateSyncSkippedRef.current) {
+      initialDateSyncSkippedRef.current = true;
+      return;
+    }
+    const detected = detectMultiDayNights(fromDate, toDate);
+    if (detected && detected >= 1) {
+      hasUserEditedPricingRef.current = true;
+      setIsMoreDay(true);
+      setIsSingleDay(false);
+      setMultiDayNights(detected);
+    }
+  }, [fromDate, toDate]);
+
   // Reset Form / Clear All Data (Client requested: ඩේට clear කරගන්න)
   const handleResetForm = () => {
+    hasUserEditedRouteRef.current = true;
+    hasUserEditedPricingRef.current = true;
     setFromLoc("");
     setToLoc("");
     setFromDistrict("");
@@ -597,6 +675,7 @@ export default function OrderDetailDispatchCard({
     setIsFlatroof(false);
     setIsSingleDay(true);
     setIsMoreDay(false);
+    setMultiDayNights(1);
     setIsMountainArea(false);
     setIsCountryArea(false);
     setIsPeakSeason(false);
@@ -654,6 +733,10 @@ export default function OrderDetailDispatchCard({
         if (loaded && typeof loaded === "object") {
           const merged: PricingConfigMap = { ...DEFAULT_PRICING };
           for (const k of Object.keys(loaded)) {
+            if (k === "_surcharges") {
+              merged._surcharges = { ...DEFAULT_SURCHARGES, ...(loaded._surcharges || {}) };
+              continue;
+            }
             let models =
               Array.isArray(loaded[k]?.models) && loaded[k].models.length > 0
                 ? loaded[k].models
@@ -679,7 +762,25 @@ export default function OrderDetailDispatchCard({
               models,
             };
           }
+          if (!merged._surcharges) {
+            merged._surcharges = { ...DEFAULT_SURCHARGES };
+          }
           setPricingConfig(merged);
+
+          // For fresh incoming orders that don't have explicit admin-saved condition flags yet,
+          // apply Admin Settings Auto-Apply defaults so Peak Season / AC etc. appear pre-ticked
+          const cf = order.custom_fields || {};
+          const hasExplicitAdminFlags = Boolean(cf.manual_creation || cf.is_peak_season !== undefined);
+          if (!hasExplicitAdminFlags) {
+            const sc = merged._surcharges;
+            if (sc.auto_apply_ac && !cf.is_non_ac) setIsAc(true);
+            if (sc.auto_apply_highroof && !cf.is_flatroof) setIsHighroof(true);
+            if (sc.auto_apply_mountain) setIsMountainArea(true);
+            if (sc.auto_apply_country) setIsCountryArea(true);
+            if (sc.auto_apply_peak_season) setIsPeakSeason(true);
+            if (sc.auto_apply_driver_accommodation) setIsDAccommodation(true);
+            if (sc.auto_apply_driver_meals) setIsDMeals(true);
+          }
         }
       } catch (err) {
         console.warn("Failed to load cab_pricing in OrderDetailDispatchCard:", err);
@@ -776,6 +877,8 @@ export default function OrderDetailDispatchCard({
           isMountainArea,
           isCountryArea,
           isPeakSeason,
+          isMoreDay,
+          multiDayNights,
           isDAccommodation,
           isDMeals,
         }
@@ -783,10 +886,14 @@ export default function OrderDetailDispatchCard({
     }
     setCategoryVariations(newVars);
 
-    // Update active prices based on selected variations
+    // Update active prices based on selected variations — preserving saved order.total_fare until user actively edits pricing
     setCategoryPrices((prev) => {
       const next = { ...prev };
       for (const cat of allCategories) {
+        if (!hasUserEditedPricingRef.current && cat.key === detectedCategory && Number(order.total_fare) > 0) {
+          next[cat.key] = Number(order.total_fare);
+          continue;
+        }
         const list = newVars[cat.key] || [];
         const selId = selectedVarIds[cat.key] || list[0]?.id;
         const currentVar = list.find((v) => v.id === selId) || list[0];
@@ -808,6 +915,8 @@ export default function OrderDetailDispatchCard({
     isNonAc,
     isHighroof,
     isFlatroof,
+    isMoreDay,
+    multiDayNights,
     isMountainArea,
     isCountryArea,
     isPeakSeason,
@@ -825,7 +934,7 @@ export default function OrderDetailDispatchCard({
       const selected = match || list[0];
       setSelectedVarIds((prev) => ({ ...prev, [detectedCategory]: selected.id }));
       if (order.total_fare && order.total_fare > 0) {
-        setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: order.total_fare }));
+        setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: Number(order.total_fare) }));
       } else {
         setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: selected.price }));
       }
@@ -854,8 +963,12 @@ export default function OrderDetailDispatchCard({
   const [calculationSource, setCalculationSource] = useState<string | null>(null);
 
   // Robust Auto-Calculate Distance using Gemini AI Location Normalizer + OSRM Pipeline
-  const calculateDistance = async (fromText: string, toText: string) => {
+  const calculateDistance = async (fromText: string, toText: string, isManualTrigger = false) => {
     if (!fromText?.trim() || !toText?.trim()) return;
+    if (isManualTrigger) {
+      hasUserEditedRouteRef.current = true;
+      hasUserEditedPricingRef.current = true;
+    }
     try {
       setIsCalculatingDistance(true);
       setCalculationSource(null);
@@ -867,6 +980,7 @@ export default function OrderDetailDispatchCard({
 
       if (!error && data?.ok && data.distance_km) {
         const km = Number(data.distance_km);
+        hasUserEditedPricingRef.current = true;
         setDistanceKm(km);
         updateVariationsForDistance(km);
         setCalculationSource(`${data.source || "OSRM Live Road Route"} (${km} KM)`);
@@ -899,6 +1013,7 @@ export default function OrderDetailDispatchCard({
       if (c1 && c2) {
         const osrmKm = await fetchOsrmDistance(c1, c2);
         if (osrmKm && osrmKm > 0) {
+          hasUserEditedPricingRef.current = true;
           setDistanceKm(osrmKm);
           updateVariationsForDistance(osrmKm);
           setCalculationSource(`OSRM Live Road Route (${osrmKm} KM)`);
@@ -908,6 +1023,7 @@ export default function OrderDetailDispatchCard({
         }
 
         const havKm = calculateRoadDistanceKm(c1, c2);
+        hasUserEditedPricingRef.current = true;
         setDistanceKm(havKm);
         updateVariationsForDistance(havKm);
         setCalculationSource(`Coordinates with 1.3x road factor (${havKm} KM)`);
@@ -921,8 +1037,12 @@ export default function OrderDetailDispatchCard({
     }
   };
 
-  // Debounced auto-calculate when fromLoc or toLoc changes
+  // Debounced auto-calculate ONLY when user edits fromLoc/toLoc (or when saved order has 0 KM)
+  // Prevents opening a saved manual order from overwriting its saved KM & fare!
   useEffect(() => {
+    if (!hasUserEditedRouteRef.current && Number(order.distance_km) > 0) {
+      return;
+    }
     const timer = setTimeout(() => {
       if (fromLoc.trim() && toLoc.trim()) {
         calculateDistance(fromLoc, toLoc);
@@ -932,14 +1052,19 @@ export default function OrderDetailDispatchCard({
   }, [fromLoc, toLoc]);
 
   const handleFromChange = (val: string) => {
+    hasUserEditedRouteRef.current = true;
+    hasUserEditedPricingRef.current = true;
     setFromLoc(val);
   };
 
   const handleToChange = (val: string) => {
+    hasUserEditedRouteRef.current = true;
+    hasUserEditedPricingRef.current = true;
     setToLoc(val);
   };
 
   const handleDistanceChange = (km: number) => {
+    hasUserEditedPricingRef.current = true;
     setDistanceKm(km);
     updateVariationsForDistance(km);
   };
@@ -1198,6 +1323,14 @@ export default function OrderDetailDispatchCard({
     return list.join(" • ") || "Standard";
   }, [isAc, isNonAc, isHighroof, isFlatroof]);
 
+  // Build customer-provided driver facilities label (D-Accomm / D-Meals deductions)
+  const driverFacilitiesLabel = useMemo(() => {
+    const list: string[] = [];
+    if (isDAccommodation) list.push("Driver Accommodation");
+    if (isDMeals) list.push("Driver Meals");
+    return list.join(" • ");
+  }, [isDAccommodation, isDMeals]);
+
   // Generate Hire Information Message
   const generateHireMessage = (vehicleCategory: string, variationName: string, fare: number) => {
     const dateStr = fromDate || "Today / Immediate";
@@ -1225,7 +1358,9 @@ export default function OrderDetailDispatchCard({
         ? extraKmRateOverride
         : calculatedExtraKmRate;
 
-    return `🚖 *CENTRAL CAB - HIRE ASSIGNMENT*
+    const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
+
+    return `🚖 *CEYLON CENTRAL CABS*
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
 📍 *From:* ${fromLoc || "N/A"}
@@ -1235,7 +1370,7 @@ export default function OrderDetailDispatchCard({
 ${vIcon} *Vehicle Required:* ${vehicleCategory} (${variationName})
 💰 *Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
-📋 *Trip Conditions:* ${tripAttributesLabel}
+📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}
 👤 *Customer:* ${order.customer_name}
 📞 *Contact Hotline:* 0775996191
 ━━━━━━━━━━━━━━━━━━━━
@@ -1286,7 +1421,9 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
           ? extraKmRateOverride
           : calculatedExtraKmRate;
 
-      const customerSummaryMsg = `🚖 *CENTRAL CAB - BOOKING SUMMARY*
+      const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
+
+      const customerSummaryMsg = `🚖 *CEYLON CENTRAL CABS*
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
 📍 *From:* ${fromLoc || "N/A"}
@@ -1296,7 +1433,7 @@ Reply to this message with your Driver Name & Vehicle Number to confirm assignme
 ${vIcon} *Vehicle:* ${vehicleCategory} (${variationName})
 💰 *Estimated Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
-📋 *Trip Conditions:* ${tripAttributesLabel}
+📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}
 ━━━━━━━━━━━━━━━━━━━━
 Please reply *OK* to confirm this booking summary so we can assign a driver for you! 🙏
 📞 *Hotline:* 0775996191`;
@@ -1367,6 +1504,14 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             is_non_ac: isNonAc,
             is_highroof: isHighroof,
             is_flatroof: isFlatroof,
+            is_single_day: isSingleDay,
+            is_more_day: isMoreDay,
+            multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
+            is_mountain_area: isMountainArea,
+            is_country_area: isCountryArea,
+            is_peak_season: isPeakSeason,
+            is_d_accommodation: isDAccommodation,
+            is_d_meals: isDMeals,
           },
           updated_at: new Date().toISOString(),
         })
@@ -1377,7 +1522,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
       // Automatically notify customer of updated route & booking details
       const cleanCustomerPhone = (order.whatsapp_phone || order.customer_phone || "").trim();
       if (cleanCustomerPhone) {
-        const updateMessage = `📝 *Central Cab - Booking Details Updated*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n📍 *Pickup Location:*\n${fromLoc}\n🏁 *Drop-off Location:*\n${toLoc}\n📅 *Date / Time:* ${combinedScheduledTime || "Immediate (Now)"}\n🛣️ *Distance:* ${effectiveDist} KM\n${order.custom_fields?.assigned_driver_name ? `👨‍✈️ *Assigned Driver:* ${order.custom_fields.assigned_driver_name} (${order.custom_fields.assigned_driver_phone || ""})\n` : ""}💰 *Estimated Fare:* LKR ${Number(activeFare).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}\n➕ *Extra per KM:* Rs ${Number(effectiveExtraKm).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━\nYour booking details have been updated by Central Cab dispatch team.\nHave a safe journey!`;
+        const updateMessage = `🚖 *CEYLON CENTRAL CABS*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n📍 *Pickup Location:*\n${fromLoc}\n🏁 *Drop-off Location:*\n${toLoc}\n📅 *Date / Time:* ${combinedScheduledTime || "Immediate (Now)"}\n🛣️ *Distance:* ${effectiveDist} KM\n${order.custom_fields?.assigned_driver_name ? `👨‍✈️ *Assigned Driver:* ${order.custom_fields.assigned_driver_name} (${order.custom_fields.assigned_driver_phone || ""})\n` : ""}💰 *Estimated Fare:* LKR ${Number(activeFare).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}\n➕ *Extra per KM:* Rs ${Number(effectiveExtraKm).toLocaleString("en-US")}${driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : ""}\n━━━━━━━━━━━━━━━━━━━━\nYour booking details have been updated by Ceylon Central Cabs dispatch team.\nHave a safe journey!`;
 
         supabase.functions
           .invoke("send-whatsapp-central_cab", {
@@ -1817,7 +1962,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => calculateDistance(fromLoc, toLoc)}
+                onClick={() => calculateDistance(fromLoc, toLoc, true)}
                 disabled={isCalculatingDistance || !fromLoc.trim() || !toLoc.trim()}
                 className="h-6 px-2 text-[11px] gap-1 font-semibold text-emerald-700 dark:text-emerald-300 border-emerald-300 bg-emerald-50/50 hover:bg-emerald-100"
               >
@@ -2064,7 +2209,10 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                   type="button"
                   variant={!isRoundTrip ? "default" : "ghost"}
                   size="sm"
-                  onClick={() => setTripTypeOverride("one_way")}
+                  onClick={() => {
+                    hasUserEditedPricingRef.current = true;
+                    setTripTypeOverride("one_way");
+                  }}
                   className={`h-7 text-xs font-bold px-3 ${!isRoundTrip ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                 >
                   ➡️ One-Way
@@ -2073,7 +2221,10 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                   type="button"
                   variant={isRoundTrip ? "default" : "ghost"}
                   size="sm"
-                  onClick={() => setTripTypeOverride("round_trip")}
+                  onClick={() => {
+                    hasUserEditedPricingRef.current = true;
+                    setTripTypeOverride("round_trip");
+                  }}
                   className={`h-7 text-xs font-bold px-3 ${isRoundTrip ? "shadow-xs bg-amber-500 text-black hover:bg-amber-400" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                 >
                   🔄 Up & Down (Round Trip)
@@ -2172,6 +2323,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <Checkbox
                   checked={isAc}
                   onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
                     setIsAc(!!v);
                     if (v) setIsNonAc(false);
                   }}
@@ -2183,6 +2335,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <Checkbox
                   checked={isHighroof}
                   onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
                     setIsHighroof(!!v);
                     if (v) setIsFlatroof(false);
                   }}
@@ -2194,6 +2347,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <Checkbox
                   checked={isSingleDay}
                   onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
                     setIsSingleDay(!!v);
                     if (v) setIsMoreDay(false);
                   }}
@@ -2202,17 +2356,35 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
               </label>
 
               <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
-                <Checkbox checked={isMountainArea} onCheckedChange={(v) => setIsMountainArea(!!v)} />
+                <Checkbox
+                  checked={isMountainArea}
+                  onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
+                    setIsMountainArea(!!v);
+                  }}
+                />
                 <span>Mountain (+)</span>
               </label>
 
               <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
-                <Checkbox checked={isPeakSeason} onCheckedChange={(v) => setIsPeakSeason(!!v)} />
+                <Checkbox
+                  checked={isPeakSeason}
+                  onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
+                    setIsPeakSeason(!!v);
+                  }}
+                />
                 <span>Peak Season (+)</span>
               </label>
 
               <label className="flex items-center gap-2 font-semibold cursor-pointer text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-1 rounded border border-emerald-200 dark:border-emerald-800/50">
-                <Checkbox checked={isDAccommodation} onCheckedChange={(v) => setIsDAccommodation(!!v)} />
+                <Checkbox
+                  checked={isDAccommodation}
+                  onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
+                    setIsDAccommodation(!!v);
+                  }}
+                />
                 <span>D-Accomm (−)</span>
               </label>
 
@@ -2221,6 +2393,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <Checkbox
                   checked={isNonAc}
                   onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
                     setIsNonAc(!!v);
                     if (v) setIsAc(false);
                   }}
@@ -2232,6 +2405,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <Checkbox
                   checked={isFlatroof}
                   onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
                     setIsFlatroof(!!v);
                     if (v) setIsHighroof(false);
                   }}
@@ -2239,29 +2413,76 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <span>Flatroof</span>
               </label>
 
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-blue-700 dark:text-blue-300">
                 <Checkbox
                   checked={isMoreDay}
                   onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
                     setIsMoreDay(!!v);
-                    if (v) setIsSingleDay(false);
+                    if (v) {
+                      setIsSingleDay(false);
+                      if (multiDayNights < 1) setMultiDayNights(1);
+                    }
                   }}
                 />
-                <span>More-day</span>
+                <span>More-day (+)</span>
               </label>
 
               <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
-                <Checkbox checked={isCountryArea} onCheckedChange={(v) => setIsCountryArea(!!v)} />
+                <Checkbox
+                  checked={isCountryArea}
+                  onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
+                    setIsCountryArea(!!v);
+                  }}
+                />
                 <span>Country (+)</span>
               </label>
 
               <div className="hidden md:block" />
 
               <label className="flex items-center gap-2 font-semibold cursor-pointer text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-1 rounded border border-emerald-200 dark:border-emerald-800/50">
-                <Checkbox checked={isDMeals} onCheckedChange={(v) => setIsDMeals(!!v)} />
+                <Checkbox
+                  checked={isDMeals}
+                  onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
+                    setIsDMeals(!!v);
+                  }}
+                />
                 <span>D-Meals (−)</span>
               </label>
             </div>
+
+            {/* Multi-day Overnight Driver Charges Bar (Days - 1 Nights) */}
+            {isMoreDay && (
+              <div className="flex flex-wrap items-center gap-3 p-2.5 rounded-lg bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-xs">
+                <span className="font-bold text-blue-900 dark:text-blue-200">
+                  🌙 Overnight Driver Charges ({multiDayNights + 1} Days / {multiDayNights} {multiDayNights === 1 ? "Night" : "Nights"}):
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Label className="text-[11px] font-bold text-blue-800 dark:text-blue-300">Nights:</Label>
+                  <Input
+                    type="number"
+                    min="1"
+                    max="60"
+                    value={multiDayNights}
+                    onChange={(e) => {
+                      hasUserEditedPricingRef.current = true;
+                      setMultiDayNights(Math.max(1, Number(e.target.value) || 1));
+                    }}
+                    className="w-16 h-7 text-xs font-black font-mono text-center bg-white text-black border border-blue-300"
+                  />
+                </div>
+                <span className="text-[11px] text-blue-800 dark:text-blue-300">
+                  +Rs {(
+                    multiDayNights *
+                    ((isDAccommodation ? 0 : Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).driver_accommodation_per_day ?? 2500)) +
+                      (isDMeals ? 0 : Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).driver_meals_per_day ?? 1500)))
+                  ).toLocaleString("en-US")}{" "}
+                  driver batta added to fare
+                </span>
+              </div>
+            )}
           </div>
         </div>
 

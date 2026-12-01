@@ -1033,9 +1033,11 @@ export function calculateFare(
 
   let effectiveDistance = distanceKm;
   const isRoundTrip = tripType === "round_trip";
+  const surcharges: any = (pricingSettings as any)?._surcharges;
+  const roundTripMult = Number(surcharges?.round_trip_multiplier) || 2;
 
   if (isRoundTrip) {
-    effectiveDistance = distanceKm * 2;
+    effectiveDistance = distanceKm * roundTripMult;
   }
 
   // Chargeable KM over base coverage
@@ -1086,13 +1088,44 @@ export function calculateFare(
     totalFare = Math.round(Math.max(0, totalFare - roundTripDiscount) * 100) / 100;
   }
 
+  // 3. Apply Admin Auto-Apply Surcharges / Allowances from Settings (AC & Surcharges tab)
+  if (surcharges && typeof surcharges === "object") {
+    let surchargeDelta = 0;
+    if (surcharges.auto_apply_ac) {
+      const fixedAc = Number(surcharges.ac_extra_charge ?? 1000) || 0;
+      const perKmAc = Number(surcharges.ac_rate_per_km ?? 0) || 0;
+      surchargeDelta += fixedAc + perKmAc * effectiveDistance;
+    }
+    if (surcharges.auto_apply_highroof) {
+      surchargeDelta += Number(surcharges.highroof_extra_charge ?? 1500) || 0;
+    }
+    if (surcharges.auto_apply_mountain) {
+      surchargeDelta += Number(surcharges.mountain_area_extra_charge ?? 2000) || 0;
+    }
+    if (surcharges.auto_apply_country) {
+      surchargeDelta += Number(surcharges.country_area_extra_charge ?? 1000) || 0;
+    }
+    if (surcharges.auto_apply_peak_season) {
+      surchargeDelta += Number(surcharges.peak_season_extra_charge ?? 5000) || 0;
+    }
+    if (surcharges.auto_apply_driver_accommodation) {
+      surchargeDelta -= Number(surcharges.driver_accommodation_per_day ?? 2500) || 0;
+    }
+    if (surcharges.auto_apply_driver_meals) {
+      surchargeDelta -= Number(surcharges.driver_meals_per_day ?? 1500) || 0;
+    }
+    if (surchargeDelta !== 0) {
+      totalFare = Math.max(basePrice, totalFare + surchargeDelta);
+    }
+  }
+
   // Round final fares to 2 decimals
   discountAmount = Math.round(discountAmount * 100) / 100;
   totalFare = Math.round(totalFare * 100) / 100;
 
   return {
     distanceKm: Math.round(effectiveDistance * 10) / 10,
-    distanceText: isRoundTrip ? `${distanceKm} km x 2 (Round Trip = ${effectiveDistance} km)` : distanceText,
+    distanceText: isRoundTrip ? `${distanceKm} km x ${roundTripMult} (Round Trip = ${effectiveDistance} km)` : distanceText,
     basePrice,
     perKmRate,
     coverageKm,

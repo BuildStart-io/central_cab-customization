@@ -35,11 +35,12 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_PRICING,
+  DEFAULT_SURCHARGES,
   VehiclePricing,
   VehicleModel,
   PricingConfigMap,
 } from "./VehiclePricingSettings";
-import CalendarDatePicker from "./CalendarDatePicker";
+import CalendarDatePicker, { parseSafeDate } from "./CalendarDatePicker";
 
 interface CreateManualOrderModalProps {
   isOpen: boolean;
@@ -124,9 +125,11 @@ export default function CreateManualOrderModal({
   // Booking & Schedule
   const [bookingType, setBookingType] = useState<"now" | "schedule">("now");
   const [scheduledDate, setScheduledDate] = useState("");
+  const [scheduledEndDate, setScheduledEndDate] = useState("");
   const [scheduledClockTime, setScheduledClockTime] = useState("");
   const [scheduledTime, setScheduledTime] = useState("");
   const [tripType, setTripType] = useState<"one_way" | "round_trip">("one_way");
+  const [multiDayNights, setMultiDayNights] = useState<number>(1);
 
   // Vehicle Category & Model Selection
   const [selectedVehicleKey, setSelectedVehicleKey] = useState<VehicleKey>("car");
@@ -143,12 +146,14 @@ export default function CreateManualOrderModal({
   const [extraKmOverride, setExtraKmOverride] = useState<number | null>(null);
 
   // Extra Attributes
-  const [isAc, setIsAc] = useState(true);
+  const [isAc, setIsAc] = useState(false);
   const [isNonAc, setIsNonAc] = useState(false);
   const [isSingleDay, setIsSingleDay] = useState(true);
   const [isMoreDay, setIsMoreDay] = useState(false);
   const [isHighroof, setIsHighroof] = useState(false);
   const [isFlatroof, setIsFlatroof] = useState(false);
+  const [isMountainArea, setIsMountainArea] = useState(false);
+  const [isCountryArea, setIsCountryArea] = useState(false);
   const [isPeakSeason, setIsPeakSeason] = useState(false);
   const [isDAccommodation, setIsDAccommodation] = useState(false);
   const [isDMeals, setIsDMeals] = useState(false);
@@ -157,7 +162,7 @@ export default function CreateManualOrderModal({
   // Submitting
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Load latest pricing settings from DB
+  // Load latest pricing settings from DB & apply Admin Auto-Apply Surcharge defaults
   useEffect(() => {
     async function loadPricing() {
       try {
@@ -172,13 +177,27 @@ export default function CreateManualOrderModal({
         }
 
         const { data } = await query.order("updated_at", { ascending: false }).limit(1).maybeSingle();
-        if (data?.value && typeof data.value === "object") {
+        let loaded = data?.value as any;
+        if (!loaded) {
+          const { data: fallback } = await supabase
+            .schema("central_cab")
+            .from("settings")
+            .select("value")
+            .eq("key", "cab_pricing")
+            .order("updated_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          loaded = fallback?.value as any;
+        }
+
+        if (loaded && typeof loaded === "object") {
           const merged: PricingConfigMap = { ...DEFAULT_PRICING };
-          const loaded = data.value as any;
-          for (const k of Object.keys(DEFAULT_PRICING)) {
-            if (loaded[k]) {
+          for (const k of Object.keys(loaded)) {
+            if (k === "_surcharges") {
+              merged._surcharges = { ...DEFAULT_SURCHARGES, ...(loaded._surcharges || {}) };
+            } else if (loaded[k]) {
               merged[k] = {
-                ...DEFAULT_PRICING[k],
+                ...(DEFAULT_PRICING[k] || {}),
                 ...loaded[k],
                 models: Array.isArray(loaded[k].models) && loaded[k].models.length > 0
                   ? loaded[k].models
@@ -186,7 +205,21 @@ export default function CreateManualOrderModal({
               };
             }
           }
+          if (!merged._surcharges) {
+            merged._surcharges = { ...DEFAULT_SURCHARGES };
+          }
           setPricingConfig(merged);
+
+          // Apply Admin Settings Auto-Apply defaults for fresh booking
+          const sc = merged._surcharges;
+          setIsAc(Boolean(sc.auto_apply_ac));
+          setIsNonAc(false);
+          setIsHighroof(Boolean(sc.auto_apply_highroof));
+          setIsMountainArea(Boolean(sc.auto_apply_mountain));
+          setIsCountryArea(Boolean(sc.auto_apply_country));
+          setIsPeakSeason(Boolean(sc.auto_apply_peak_season));
+          setIsDAccommodation(Boolean(sc.auto_apply_driver_accommodation));
+          setIsDMeals(Boolean(sc.auto_apply_driver_meals));
         }
       } catch (err) {
         console.warn("Failed to load cab_pricing in CreateManualOrderModal:", err);
@@ -196,6 +229,27 @@ export default function CreateManualOrderModal({
       loadPricing();
     }
   }, [isOpen, user]);
+
+  // Auto-detect multi-day trips & Nights (Days - 1) from From Date -> To Date
+  useEffect(() => {
+    if (!scheduledDate || !scheduledEndDate) return;
+    const start = parseSafeDate(scheduledDate);
+    const end = parseSafeDate(scheduledEndDate);
+    if (start && end) {
+      const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+      const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+      const diffNights = Math.round((endDay.getTime() - startDay.getTime()) / (1000 * 60 * 60 * 24));
+      if (diffNights >= 1) {
+        setIsMoreDay(true);
+        setIsSingleDay(false);
+        setMultiDayNights(diffNights);
+      } else {
+        setIsSingleDay(true);
+        setIsMoreDay(false);
+        setMultiDayNights(1);
+      }
+    }
+  }, [scheduledDate, scheduledEndDate]);
 
   // Current category configuration
   const currentCategoryConfig: VehiclePricing = useMemo(() => {
@@ -231,40 +285,100 @@ export default function CreateManualOrderModal({
     return availableModels.find((m) => m.id === selectedModelId) || availableModels[0];
   }, [availableModels, selectedModelId]);
 
-  // Auto-calculate system fare whenever distance, model, or trip type changes
+  // Auto-calculate system fare whenever distance, model, trip type, or conditions change
   useEffect(() => {
     const basePrice = Number(activeModel?.base_price ?? currentCategoryConfig.base_price) || 0;
     const perKmRate = Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 0;
     const coverageKm = Number(activeModel?.coverage_km ?? currentCategoryConfig.coverage_km) || 0;
     const discountPercentage = Number(activeModel?.discount_percentage ?? currentCategoryConfig.discount_percentage) || 0;
 
-    const surcharges = pricingConfig._surcharges;
+    const slabs =
+      activeModel?.discount_slabs && activeModel.discount_slabs.length > 0
+        ? activeModel.discount_slabs
+        : currentCategoryConfig.discount_slabs && currentCategoryConfig.discount_slabs.length > 0
+        ? currentCategoryConfig.discount_slabs
+        : [];
+
+    const surcharges = pricingConfig._surcharges || DEFAULT_SURCHARGES;
     const multiplier = Number(surcharges?.round_trip_multiplier) || 2;
     const effectiveDistance = tripType === "round_trip" ? distanceKm * multiplier : distanceKm;
     const chargeableKm = Math.max(0, effectiveDistance - coverageKm);
     let calculated = basePrice + chargeableKm * perKmRate;
+
+    // Progressive slab-by-slab calculation (matches OrderDetailDispatchCard & pricingEngine)
+    if (slabs.length > 0 && chargeableKm > 0) {
+      const sortedSlabs = [...slabs].sort((a, b) => (Number(a.from_km) || 0) - (Number(b.from_km) || 0));
+      let totalSlabKmCharge = 0;
+      let coveredKm = 0;
+
+      for (const slab of sortedSlabs) {
+        const slabStart = Math.max(0, Number(slab.from_km) || 0);
+        const slabEnd = slab.to_km != null && Number(slab.to_km) > slabStart ? Number(slab.to_km) : Infinity;
+
+        const effectiveStart = Math.max(slabStart, coverageKm);
+        const effectiveEnd = Math.min(slabEnd, effectiveDistance);
+
+        if (effectiveEnd > effectiveStart) {
+          const kmInSlab = effectiveEnd - effectiveStart;
+          const discountPct = Math.max(0, Math.min(100, Number(slab.discount_percentage) || 0));
+          const effectiveRate = perKmRate * (1 - discountPct / 100);
+          totalSlabKmCharge += kmInSlab * effectiveRate;
+          coveredKm += kmInSlab;
+        }
+      }
+
+      const remainingKm = Math.max(0, chargeableKm - coveredKm);
+      if (remainingKm > 0) {
+        totalSlabKmCharge += remainingKm * perKmRate;
+      }
+      calculated = basePrice + totalSlabKmCharge;
+    }
 
     if (tripType === "round_trip" && discountPercentage > 0) {
       const discount = calculated * (discountPercentage / 100);
       calculated = Math.max(0, calculated - discount);
     }
 
+    // Condition & Terrain Surcharges (+)
     if (isAc) {
       const fixedAc = Number(surcharges?.ac_extra_charge ?? 1000);
       const perKmAc = Number(surcharges?.ac_rate_per_km ?? 0);
-      calculated += fixedAc + (perKmAc * effectiveDistance);
+      calculated += fixedAc + perKmAc * effectiveDistance;
     }
     if (isHighroof) {
       calculated += Number(surcharges?.highroof_extra_charge ?? 1500);
     }
+    if (isMountainArea) {
+      calculated += Number(surcharges?.mountain_area_extra_charge ?? 2000);
+    }
+    if (isCountryArea) {
+      calculated += Number(surcharges?.country_area_extra_charge ?? 1000);
+    }
     if (isPeakSeason) {
       calculated += Number(surcharges?.peak_season_extra_charge ?? 5000);
     }
-    if (isDAccommodation) {
-      calculated -= Number(surcharges?.driver_accommodation_per_day ?? 2500);
-    }
-    if (isDMeals) {
-      calculated -= Number(surcharges?.driver_meals_per_day ?? 1500);
+
+    // Multi-Day Driver Charges (+) & Customer-Provided Facility Deductions (−)
+    const accommPerNight = Number(surcharges?.driver_accommodation_per_day ?? 2500);
+    const mealsPerNight = Number(surcharges?.driver_meals_per_day ?? 1500);
+    if (isMoreDay) {
+      const nights = Math.max(1, Number(multiDayNights) || 1);
+      // Add driver accommodation + meals for all overnight nights (Days - 1)
+      calculated += nights * (accommPerNight + mealsPerNight);
+      // Deduct if customer provides driver accommodation / meals
+      if (isDAccommodation) {
+        calculated -= nights * accommPerNight;
+      }
+      if (isDMeals) {
+        calculated -= nights * mealsPerNight;
+      }
+    } else {
+      if (isDAccommodation) {
+        calculated -= accommPerNight;
+      }
+      if (isDMeals) {
+        calculated -= mealsPerNight;
+      }
     }
 
     const calculatedTotal = Math.max(basePrice, Math.round(calculated));
@@ -272,7 +386,23 @@ export default function CreateManualOrderModal({
     if (!isFareOverridden) {
       setTotalFare(calculatedTotal);
     }
-  }, [distanceKm, activeModel, currentCategoryConfig, tripType, isFareOverridden, isAc, isHighroof, isPeakSeason, isDAccommodation, isDMeals, pricingConfig]);
+  }, [
+    distanceKm,
+    activeModel,
+    currentCategoryConfig,
+    tripType,
+    isFareOverridden,
+    isAc,
+    isHighroof,
+    isMountainArea,
+    isCountryArea,
+    isPeakSeason,
+    isMoreDay,
+    multiDayNights,
+    isDAccommodation,
+    isDMeals,
+    pricingConfig,
+  ]);
 
   // System Extra per KM rate strictly comes from configured vehicle/model per_km_rate in Settings
   // (Never inflated by condition/facility surcharges like AC, Highroof, Peak Season, etc.)
@@ -434,11 +564,15 @@ export default function CreateManualOrderModal({
       const variationName = activeModel?.name || currentCategoryConfig.label || selectedVehicleKey;
       const vehicleTypeDisplay = `${currentCategoryConfig.label} (${variationName})`;
 
-      // Schedule string
-      const combinedCalStr = [scheduledDate.trim(), scheduledClockTime.trim()].filter(Boolean).join(" at ");
+      // Schedule string (includes From -> To date range if multi-day)
+      const dateRangePart =
+        scheduledDate.trim() && scheduledEndDate.trim() && scheduledEndDate.trim() !== scheduledDate.trim()
+          ? `${scheduledDate.trim()} to ${scheduledEndDate.trim()}`
+          : scheduledDate.trim();
+      const combinedCalStr = [dateRangePart, scheduledClockTime.trim()].filter(Boolean).join(" at ");
       const schedTime =
         bookingType === "schedule"
-          ? (combinedCalStr || scheduledTime.trim() || "Scheduled")
+          ? combinedCalStr || scheduledTime.trim() || "Scheduled"
           : "Immediate (Now)";
 
       const effectiveDistance = manualDistanceKm !== null ? Number(manualDistanceKm) : (Number(distanceKm) || 0);
@@ -450,7 +584,7 @@ export default function CreateManualOrderModal({
           ? extraKmOverride
           : systemExtraKmRate;
 
-      // Custom fields payload
+      // Custom fields payload — strictly persists manual overrides & conditions so OrderDetailDispatchCard never resets them
       const customFields = {
         manual_creation: true,
         created_by_admin: true,
@@ -458,18 +592,29 @@ export default function CreateManualOrderModal({
         vehicle_model_id: selectedModelId,
         vehicle_variation_name: variationName,
         extra_km_rate: computedExtraKm,
+        manual_distance_km: manualDistanceKm,
+        manual_fare: manualTotalFare !== null ? Number(manualTotalFare) : (isFareOverridden ? effectiveFare : null),
+        manual_extra_km: manualExtraKmRate !== null ? Number(manualExtraKmRate) : extraKmOverride,
+        saved_total_fare: effectiveFare,
+        saved_distance_km: effectiveDistance,
+        scheduled_end_date: scheduledEndDate.trim() || null,
         is_ac: isAc,
         is_non_ac: isNonAc,
         is_single_day: isSingleDay,
         is_more_day: isMoreDay,
+        multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
         is_highroof: isHighroof,
         is_flatroof: isFlatroof,
+        is_mountain_area: isMountainArea,
+        is_country_area: isCountryArea,
         is_peak_season: isPeakSeason,
         is_d_accommodation: isDAccommodation,
         is_d_meals: isDMeals,
         raw_data: {
-          driver_date_duration: isMoreDay ? `${schedTime} for multi-days` : schedTime,
-          rent_duration: isMoreDay ? "Multi-day" : "1 Day",
+          driver_date_duration: isMoreDay
+            ? `${schedTime} (${Math.max(1, Number(multiDayNights) || 1) + 1} Days / ${Math.max(1, Number(multiDayNights) || 1)} Nights)`
+            : schedTime,
+          rent_duration: isMoreDay ? `${Math.max(1, Number(multiDayNights) || 1) + 1} Days` : "1 Day",
         },
       };
 
@@ -586,17 +731,22 @@ export default function CreateManualOrderModal({
     setBookingType("now");
     setScheduledTime("");
     setScheduledDate("");
+    setScheduledEndDate("");
     setScheduledClockTime("");
     setTripType("one_way");
-    setIsAc(true);
+    setMultiDayNights(1);
+    const sc = pricingConfig._surcharges || DEFAULT_SURCHARGES;
+    setIsAc(Boolean(sc.auto_apply_ac));
     setIsNonAc(false);
     setIsSingleDay(true);
     setIsMoreDay(false);
-    setIsHighroof(false);
+    setIsHighroof(Boolean(sc.auto_apply_highroof));
     setIsFlatroof(false);
-    setIsPeakSeason(false);
-    setIsDAccommodation(false);
-    setIsDMeals(false);
+    setIsMountainArea(Boolean(sc.auto_apply_mountain));
+    setIsCountryArea(Boolean(sc.auto_apply_country));
+    setIsPeakSeason(Boolean(sc.auto_apply_peak_season));
+    setIsDAccommodation(Boolean(sc.auto_apply_driver_accommodation));
+    setIsDMeals(Boolean(sc.auto_apply_driver_meals));
     setSpecialInstructions("");
     toast({
       title: "Form Cleared",
@@ -606,7 +756,7 @@ export default function CreateManualOrderModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl sm:max-w-3xl w-[95vw] max-h-[92vh] flex flex-col p-0 overflow-hidden shadow-2xl">
+      <DialogContent className="max-w-5xl xl:max-w-6xl w-[96vw] max-h-[93vh] flex flex-col p-0 overflow-hidden shadow-2xl">
         {/* Header */}
         <div className="p-5 pb-4 border-b bg-background shrink-0">
           <DialogHeader>
@@ -626,39 +776,12 @@ export default function CreateManualOrderModal({
         </div>
 
         {/* Scrollable Form Body */}
-        <div className="overflow-y-auto p-5 sm:p-6 space-y-5 flex-1 text-xs">
-          {/* 1. Service Type Tabs */}
-          <div className="space-y-1.5">
-            <Label className="font-bold text-muted-foreground uppercase tracking-wider text-[11px]">
-              1. Service Category *
-            </Label>
-            <Tabs
-              value={serviceType}
-              onValueChange={(v) => setServiceType(v as ServiceCategoryType)}
-              className="w-full"
-            >
-              <TabsList className="grid grid-cols-2 sm:grid-cols-4 h-9">
-                <TabsTrigger value="transport" className="text-xs gap-1 font-semibold">
-                  🚖 Cab / Taxi
-                </TabsTrigger>
-                <TabsTrigger value="rent_a_car" className="text-xs gap-1 font-semibold">
-                  🚗 Rent a Car
-                </TabsTrigger>
-                <TabsTrigger value="driver_hire" className="text-xs gap-1 font-semibold">
-                  👨‍✈️ Driver Hire
-                </TabsTrigger>
-                <TabsTrigger value="delivery" className="text-xs gap-1 font-semibold">
-                  📦 Delivery
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </div>
-
-          {/* 2. Customer Information */}
+        <div className="overflow-y-auto p-5 sm:p-6 space-y-4 flex-1 text-xs">
+          {/* 1. Customer Information (Top — matching Order Detail layout) */}
           <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
             <div className="font-bold text-foreground flex items-center gap-1.5">
               <User className="h-4 w-4 text-primary" />
-              <span>Customer Details</span>
+              <span>1. Customer Details</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
@@ -683,6 +806,33 @@ export default function CreateManualOrderModal({
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* 2. Service Category Tabs */}
+          <div className="space-y-1.5">
+            <Label className="font-bold text-muted-foreground uppercase tracking-wider text-[11px]">
+              2. Service Category *
+            </Label>
+            <Tabs
+              value={serviceType}
+              onValueChange={(v) => setServiceType(v as ServiceCategoryType)}
+              className="w-full"
+            >
+              <TabsList className="grid grid-cols-2 sm:grid-cols-4 h-9">
+                <TabsTrigger value="transport" className="text-xs gap-1 font-semibold">
+                  🚖 Cab / Taxi
+                </TabsTrigger>
+                <TabsTrigger value="rent_a_car" className="text-xs gap-1 font-semibold">
+                  🚗 Rent a Car
+                </TabsTrigger>
+                <TabsTrigger value="driver_hire" className="text-xs gap-1 font-semibold">
+                  👨‍✈️ Driver Hire
+                </TabsTrigger>
+                <TabsTrigger value="delivery" className="text-xs gap-1 font-semibold">
+                  📦 Delivery
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
           {/* 3. Route & Distance Calculation */}
@@ -822,7 +972,83 @@ export default function CreateManualOrderModal({
             </div>
           </div>
 
-          {/* 4. Vehicle Category & Model Variations */}
+          {/* 4. Booking Timing & Date Range (Moved up right below Route — matching Dispatch Card) */}
+          <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-foreground flex items-center gap-1.5">
+                <Clock className="h-4 w-4 text-amber-600" />
+                <span>Booking Timing & Date</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={bookingType === "now" ? "default" : "outline"}
+                  onClick={() => setBookingType("now")}
+                  className="h-7 text-xs px-3 font-semibold"
+                >
+                  ⚡ Immediate (Now)
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={bookingType === "schedule" ? "default" : "outline"}
+                  onClick={() => setBookingType("schedule")}
+                  className="h-7 text-xs px-3 font-semibold"
+                >
+                  📅 Schedule Date
+                </Button>
+              </div>
+            </div>
+
+            {bookingType === "schedule" && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">From Date *</Label>
+                  <CalendarDatePicker
+                    value={scheduledDate}
+                    onChange={(d) => setScheduledDate(d)}
+                    placeholder="Start date"
+                    disablePast={true}
+                    modalPopover={true}
+                    className="w-full"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">To Date (Multi-day)</Label>
+                  <CalendarDatePicker
+                    value={scheduledEndDate}
+                    onChange={(d) => setScheduledEndDate(d)}
+                    placeholder="Return / End date"
+                    minDate={parseSafeDate(scheduledDate)}
+                    disablePast={true}
+                    modalPopover={true}
+                    className="w-full"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Pickup Time</Label>
+                  <Input
+                    type="time"
+                    value={scheduledClockTime}
+                    onChange={(e) => setScheduledClockTime(e.target.value)}
+                    className="h-8 text-xs font-medium"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Or Custom Note</Label>
+                  <Input
+                    value={scheduledTime}
+                    onChange={(e) => setScheduledTime(e.target.value)}
+                    placeholder="e.g. Tomorrow 09:00 AM"
+                    className="h-8 text-xs font-medium"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 5. Vehicle Category, Model Variations (4-in-a-row) & Dual Pricing */}
           <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
             <div className="font-bold text-foreground flex items-center gap-1.5">
               <Car className="h-4 w-4 text-blue-600" />
@@ -854,11 +1080,11 @@ export default function CreateManualOrderModal({
               })}
             </div>
 
-            {/* Models / Variations for selected category */}
+            {/* Models / Variations — 4 side-by-side in 1 row on wide desktop monitors */}
             {availableModels.length > 0 && (
               <div className="space-y-1.5 pt-1">
                 <Label className="text-xs font-semibold text-muted-foreground">Select Model / Variation:</Label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   {availableModels.map((m) => {
                     const isSelected = selectedModelId === m.id;
                     return (
@@ -871,13 +1097,13 @@ export default function CreateManualOrderModal({
                         }}
                         className={`p-2.5 rounded-lg border text-left transition-all ${
                           isSelected
-                            ? "bg-blue-50 dark:bg-blue-950/40 border-blue-500 shadow-2xs"
+                            ? "bg-blue-50 dark:bg-blue-950/40 border-blue-500 shadow-2xs ring-1 ring-blue-400/40"
                             : "bg-background hover:bg-slate-100 dark:hover:bg-slate-800"
                         }`}
                       >
-                        <div className="font-bold text-xs flex items-center justify-between">
-                          <span>{m.name}</span>
-                          {isSelected && <Badge className="text-[10px] h-4 px-1.5">Selected</Badge>}
+                        <div className="font-bold text-xs flex items-center justify-between gap-1">
+                          <span className="truncate">{m.name}</span>
+                          {isSelected && <Badge className="text-[10px] h-4 px-1.5 shrink-0">Selected</Badge>}
                         </div>
                         {m.description && (
                           <div className="text-[10px] text-muted-foreground truncate mt-0.5">
@@ -894,36 +1120,58 @@ export default function CreateManualOrderModal({
               </div>
             )}
 
-            {/* Dual Fare Summary: Full Dark Container + High-Contrast White/Black Value Boxes */}
+            {/* Dual Fare Summary: Full Dark Container + High-Contrast White/Black Value Boxes + One-Way/Round Trip Toggle */}
             <div className="rounded-xl border-2 border-slate-700 bg-slate-900 text-white p-3.5 sm:p-4 space-y-3 mt-2 shadow-md">
-              {/* Row 1: System Calculation (Auto Reference) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-700 border-dashed">
-                <div className="flex items-center gap-2">
+              {/* Row 1: System Calculation (Auto Reference) + Trip Direction Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-700 border-dashed">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <Badge variant="outline" className="bg-sky-950/80 text-sky-300 border-sky-600 font-bold text-xs px-2.5 py-0.5">
-                    🖥️ System Calculation (Auto Reference)
+                    🖥️ System Calculation
                   </Badge>
-                  <span className="text-[11px] text-slate-300 font-medium">
-                    ({tripType === "round_trip" ? "Round Trip" : "One Way"})
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold">
                   <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
-                    <span className="text-[11px] font-bold text-slate-600">Distance:</span>
-                    <span className="font-black font-mono text-black">{distanceKm} KM</span>
+                    <span className="text-[11px] font-bold text-slate-600">Dist:</span>
+                    <span className="font-black font-mono text-sm text-black">{distanceKm} KM</span>
                   </div>
                   <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
-                    <span className="text-[11px] font-bold text-slate-600">System Fare:</span>
-                    <span className="font-black font-mono text-black">
+                    <span className="text-[11px] font-bold text-slate-600">Fare:</span>
+                    <span className="font-black font-mono text-sm text-black">
                       LKR {systemCalculatedFare.toLocaleString("en-US")}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
                     <span className="text-[11px] font-bold text-slate-600">Extra/KM:</span>
-                    <span className="font-black font-mono text-black">
+                    <span className="font-black font-mono text-sm text-black">
                       Rs. {systemExtraKmRate}
                     </span>
                   </div>
+                </div>
+
+                {/* Trip Direction: One-Way vs Up & Down (Round Trip) — matching Dispatch Card */}
+                <div className="flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={tripType === "one_way" ? "default" : "ghost"}
+                    onClick={() => {
+                      setTripType("one_way");
+                      setIsFareOverridden(false);
+                    }}
+                    className={`h-7 text-xs font-bold px-3 ${tripType === "one_way" ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                  >
+                    ➡️ One-Way
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={tripType === "round_trip" ? "default" : "ghost"}
+                    onClick={() => {
+                      setTripType("round_trip");
+                      setIsFareOverridden(false);
+                    }}
+                    className={`h-7 text-xs font-bold px-3 ${tripType === "round_trip" ? "bg-amber-500 text-black hover:bg-amber-400 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                  >
+                    🔄 Up & Down (Round Trip)
+                  </Button>
                 </div>
               </div>
 
@@ -950,7 +1198,7 @@ export default function CreateManualOrderModal({
                       placeholder={String(distanceKm)}
                       value={manualDistanceKm !== null ? manualDistanceKm : ""}
                       onChange={(e) => setManualDistanceKm(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
-                      className="w-20 h-8 text-xs font-black font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                      className="w-24 h-8 text-xs font-black font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
                       title="Enter custom KM to override route distance"
                     />
                   </div>
@@ -1000,153 +1248,126 @@ export default function CreateManualOrderModal({
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* 5. Schedule & Trip Details */}
-          <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
-            <div className="font-bold text-foreground flex items-center gap-1.5">
-              <Clock className="h-4 w-4 text-amber-600" />
-              <span>Schedule & Conditions</span>
-            </div>
+            {/* Condition & Facilities Checkboxes (Matching Dispatch Card + Multi-Day Nights Counter) */}
+            <div className="pt-2 border-t space-y-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 text-xs">
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-amber-800 dark:text-amber-300">
+                  <Checkbox
+                    checked={isAc}
+                    onCheckedChange={(v) => {
+                      setIsAc(!!v);
+                      if (v) setIsNonAc(false);
+                    }}
+                  />
+                  <span>Ac (+)</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-amber-800 dark:text-amber-300">
+                  <Checkbox
+                    checked={isHighroof}
+                    onCheckedChange={(v) => {
+                      setIsHighroof(!!v);
+                      if (v) setIsFlatroof(false);
+                    }}
+                  />
+                  <span>Highroof (+)</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                  <Checkbox
+                    checked={isSingleDay}
+                    onCheckedChange={(v) => {
+                      setIsSingleDay(!!v);
+                      if (v) setIsMoreDay(false);
+                    }}
+                  />
+                  <span>Single-day</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-amber-800 dark:text-amber-300">
+                  <Checkbox checked={isMountainArea} onCheckedChange={(v) => setIsMountainArea(!!v)} />
+                  <span>Mountain (+)</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-amber-800 dark:text-amber-300">
+                  <Checkbox checked={isPeakSeason} onCheckedChange={(v) => setIsPeakSeason(!!v)} />
+                  <span>Peak Season (+)</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-1 rounded border border-emerald-200 dark:border-emerald-800/50">
+                  <Checkbox checked={isDAccommodation} onCheckedChange={(v) => setIsDAccommodation(!!v)} />
+                  <span>D-Accomm (−)</span>
+                </label>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Booking Timing</Label>
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={bookingType === "now" ? "default" : "outline"}
-                    onClick={() => setBookingType("now")}
-                    className="h-8 text-xs flex-1"
-                  >
-                    Immediate (Now)
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={bookingType === "schedule" ? "default" : "outline"}
-                    onClick={() => setBookingType("schedule")}
-                    className="h-8 text-xs flex-1"
-                  >
-                    Schedule Date
-                  </Button>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                  <Checkbox
+                    checked={isNonAc}
+                    onCheckedChange={(v) => {
+                      setIsNonAc(!!v);
+                      if (v) setIsAc(false);
+                    }}
+                  />
+                  <span>Non-AC</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                  <Checkbox
+                    checked={isFlatroof}
+                    onCheckedChange={(v) => {
+                      setIsFlatroof(!!v);
+                      if (v) setIsHighroof(false);
+                    }}
+                  />
+                  <span>Flatroof</span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-blue-700 dark:text-blue-300">
+                    <Checkbox
+                      checked={isMoreDay}
+                      onCheckedChange={(v) => {
+                        setIsMoreDay(!!v);
+                        if (v) {
+                          setIsSingleDay(false);
+                          if (multiDayNights < 1) setMultiDayNights(1);
+                        }
+                      }}
+                    />
+                    <span>More-day (+)</span>
+                  </label>
                 </div>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-amber-800 dark:text-amber-300">
+                  <Checkbox checked={isCountryArea} onCheckedChange={(v) => setIsCountryArea(!!v)} />
+                  <span>Country (+)</span>
+                </label>
+                <div className="hidden md:block" />
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-1 rounded border border-emerald-200 dark:border-emerald-800/50">
+                  <Checkbox checked={isDMeals} onCheckedChange={(v) => setIsDMeals(!!v)} />
+                  <span>D-Meals (−)</span>
+                </label>
               </div>
 
-              <div className="space-y-1">
-                <Label className="text-xs">Trip Direction</Label>
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={tripType === "one_way" ? "default" : "outline"}
-                    onClick={() => setTripType("one_way")}
-                    className="h-8 text-xs flex-1"
-                  >
-                    One Way
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={tripType === "round_trip" ? "default" : "outline"}
-                    onClick={() => setTripType("round_trip")}
-                    className="h-8 text-xs flex-1"
-                  >
-                    Round Trip
-                  </Button>
+              {/* Multi-day Driver Allowance Nights Bar */}
+              {isMoreDay && (
+                <div className="flex flex-wrap items-center gap-3 p-2 rounded-lg bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-xs">
+                  <span className="font-bold text-blue-900 dark:text-blue-200">
+                    🌙 Overnight Driver Charges ({multiDayNights + 1} Days / {multiDayNights} {multiDayNights === 1 ? "Night" : "Nights"}):
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-[11px] font-bold text-blue-800 dark:text-blue-300">Nights:</Label>
+                    <Input
+                      type="number"
+                      min="1"
+                      max="60"
+                      value={multiDayNights}
+                      onChange={(e) => setMultiDayNights(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-16 h-7 text-xs font-black font-mono text-center bg-white text-black border border-blue-300"
+                    />
+                  </div>
+                  <span className="text-[11px] text-blue-800 dark:text-blue-300">
+                    +Rs {(
+                      multiDayNights *
+                      ((isDAccommodation ? 0 : Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).driver_accommodation_per_day ?? 2500)) +
+                        (isDMeals ? 0 : Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).driver_meals_per_day ?? 1500)))
+                    ).toLocaleString("en-US")}{" "}
+                    added to fare
+                  </span>
                 </div>
-              </div>
-            </div>
-
-            {bookingType === "schedule" && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                <div className="space-y-1">
-                  <Label className="text-xs">Select Date *</Label>
-                  <CalendarDatePicker
-                    value={scheduledDate}
-                    onChange={(d) => setScheduledDate(d)}
-                    placeholder="Pick date from calendar"
-                    disablePast={true}
-                    modalPopover={true}
-                    className="w-full"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Select Time</Label>
-                  <Input
-                    type="time"
-                    value={scheduledClockTime}
-                    onChange={(e) => setScheduledClockTime(e.target.value)}
-                    className="h-8 text-xs font-medium"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Or Custom Note</Label>
-                  <Input
-                    value={scheduledTime}
-                    onChange={(e) => setScheduledTime(e.target.value)}
-                    placeholder="e.g. Tomorrow 09:00 AM"
-                    className="h-8 text-xs font-medium"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Condition Checkboxes */}
-            <div className="pt-2 border-t grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-              <label className="flex items-center gap-1.5 cursor-pointer font-medium">
-                <Checkbox
-                  checked={isAc}
-                  onCheckedChange={(v) => {
-                    setIsAc(!!v);
-                    if (v) setIsNonAc(false);
-                  }}
-                />
-                <span>AC</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer font-medium">
-                <Checkbox
-                  checked={isNonAc}
-                  onCheckedChange={(v) => {
-                    setIsNonAc(!!v);
-                    if (v) setIsAc(false);
-                  }}
-                />
-                <span>Non-AC</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer font-medium">
-                <Checkbox
-                  checked={isSingleDay}
-                  onCheckedChange={(v) => {
-                    setIsSingleDay(!!v);
-                    if (v) setIsMoreDay(false);
-                  }}
-                />
-                <span>Single-day</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer font-medium">
-                <Checkbox
-                  checked={isMoreDay}
-                  onCheckedChange={(v) => {
-                    setIsMoreDay(!!v);
-                    if (v) setIsSingleDay(false);
-                  }}
-                />
-                <span>More-day</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-amber-700 dark:text-amber-300">
-                <Checkbox checked={isPeakSeason} onCheckedChange={(v) => setIsPeakSeason(!!v)} />
-                <span>Peak Season (+)</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400">
-                <Checkbox checked={isDAccommodation} onCheckedChange={(v) => setIsDAccommodation(!!v)} />
-                <span>D-Accomm (−)</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400">
-                <Checkbox checked={isDMeals} onCheckedChange={(v) => setIsDMeals(!!v)} />
-                <span>D-Meals (−)</span>
-              </label>
+              )}
             </div>
           </div>
 

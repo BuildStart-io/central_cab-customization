@@ -19,7 +19,9 @@ import {
   Settings as SettingsIcon,
   MoreHorizontal,
   Target,
-  Lock
+  Lock,
+  Pin,
+  PinOff
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import buildstartLogo from "@/assets/buildstart-logo.png";
@@ -46,6 +48,27 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isSidebarPinned, setIsSidebarPinned] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("central_cab_sidebar_pinned");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const [isSidebarHovered, setIsSidebarHovered] = useState(false);
+  const isSidebarExpanded = isSidebarPinned || isSidebarHovered;
+
+  const toggleSidebarPin = () => {
+    setIsSidebarPinned((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("central_cab_sidebar_pinned", String(next));
+      } catch {}
+      if (!next) setIsSidebarHovered(false);
+      return next;
+    });
+  };
   const { isSuperAdmin, roleLoading } = useRole();
   const { isStaff, hasPermission, loading: staffLoading } = useStaffAccess();
   const { isGrowth } = useEffectivePlan();
@@ -108,33 +131,75 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       )}
 
       <div className="flex">
-        {/* Desktop Sidebar - hidden on mobile */}
+        {/* Desktop Sidebar - collapsible with hover-expand & pin toggle */}
         {!isMobile && (
-          <aside className="fixed inset-y-0 left-0 z-50 w-64 bg-card border-r">
+          <aside
+            onMouseEnter={() => setIsSidebarHovered(true)}
+            onMouseLeave={() => setIsSidebarHovered(false)}
+            className={cn(
+              "fixed inset-y-0 left-0 z-50 bg-card border-r transition-all duration-200 ease-in-out overflow-hidden",
+              isSidebarExpanded ? "w-64" : "w-16",
+              !isSidebarPinned && isSidebarHovered && "shadow-2xl"
+            )}
+          >
             <div className="flex flex-col h-full">
-              <div className="flex items-center gap-2 p-6 border-b">
-                <img src={buildstartLogo} alt="BuildStart" className="h-7 w-7" />
-                <span className="font-semibold text-lg">{isAdminRoute ? "Super Admin" : "BuildStart"}</span>
+              <div
+                className={cn(
+                  "flex items-center border-b h-16 shrink-0 transition-all",
+                  isSidebarExpanded ? "justify-between px-4" : "justify-center px-2"
+                )}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <img src={buildstartLogo} alt="BuildStart" className="h-7 w-7 shrink-0" />
+                  {isSidebarExpanded && (
+                    <span className="font-semibold text-lg truncate">
+                      {isAdminRoute ? "Super Admin" : "BuildStart"}
+                    </span>
+                  )}
+                </div>
+                {isSidebarExpanded && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={toggleSidebarPin}
+                    className={cn(
+                      "h-7 w-7 shrink-0",
+                      isSidebarPinned
+                        ? "text-primary hover:bg-primary/10"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                    title={isSidebarPinned ? "Unpin sidebar (auto-hide & expand on hover)" : "Pin sidebar open"}
+                  >
+                    {isSidebarPinned ? <Pin className="h-4 w-4" /> : <PinOff className="h-4 w-4" />}
+                  </Button>
+                )}
               </div>
 
-              <nav className="flex-1 p-4 space-y-1">
+              <nav className={cn("flex-1 space-y-1", isSidebarExpanded ? "p-3" : "p-2")}>
                 {navItems.map((item) => {
                   const isActive = location.pathname === item.href;
                   return (
                     <Link
                       key={item.href}
                       to={item.href}
+                      title={!isSidebarExpanded ? item.label : undefined}
                       className={cn(
-                        "flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors",
+                        "flex items-center rounded-lg text-sm font-medium transition-colors",
+                        isSidebarExpanded ? "gap-3 px-3 py-2" : "justify-center p-2.5",
                         isActive
                           ? "bg-primary text-primary-foreground"
                           : "text-muted-foreground hover:bg-muted hover:text-foreground"
                       )}
                     >
-                      <item.icon className="h-5 w-5" />
-                      <span className="flex-1">{item.label}</span>
-                      {item.href === "/dashboard/leads" && !isGrowth && (
-                        <Lock className="h-3.5 w-3.5 opacity-70" />
+                      <item.icon className="h-5 w-5 shrink-0" />
+                      {isSidebarExpanded && (
+                        <>
+                          <span className="flex-1 truncate">{item.label}</span>
+                          {item.href === "/dashboard/leads" && !isGrowth && (
+                            <Lock className="h-3.5 w-3.5 opacity-70 shrink-0" />
+                          )}
+                        </>
                       )}
                     </Link>
                   );
@@ -144,17 +209,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   <div className="pt-4 border-t mt-4">
                     <Link
                       to={isAdminRoute ? "/dashboard" : "/admin"}
-                      className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                      title={!isSidebarExpanded ? (isAdminRoute ? "Business Dashboard" : "Super Admin") : undefined}
+                      className={cn(
+                        "flex items-center rounded-lg text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors",
+                        isSidebarExpanded ? "gap-3 px-3 py-2" : "justify-center p-2.5"
+                      )}
                     >
                       {isAdminRoute ? (
                         <>
-                          <LayoutDashboard className="h-5 w-5" />
-                          Business Dashboard
+                          <LayoutDashboard className="h-5 w-5 shrink-0" />
+                          {isSidebarExpanded && <span className="truncate">Business Dashboard</span>}
                         </>
                       ) : (
                         <>
-                          <Shield className="h-5 w-5" />
-                          Super Admin
+                          <Shield className="h-5 w-5 shrink-0" />
+                          {isSidebarExpanded && <span className="truncate">Super Admin</span>}
                         </>
                       )}
                     </Link>
@@ -162,18 +231,24 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 )}
               </nav>
 
-              <div className="p-4 border-t space-y-2">
-                <Button 
-                  variant="ghost" 
-                  className="w-full justify-start text-muted-foreground hover:text-foreground"
+              <div className={cn("border-t space-y-2 shrink-0", isSidebarExpanded ? "p-4" : "p-2")}>
+                <Button
+                  variant="ghost"
+                  className={cn(
+                    "w-full text-muted-foreground hover:text-foreground",
+                    isSidebarExpanded ? "justify-start" : "justify-center px-0"
+                  )}
                   onClick={handleLogout}
+                  title={!isSidebarExpanded ? "Logout" : undefined}
                 >
-                  <LogOut className="h-5 w-5 mr-3" />
-                  Logout
+                  <LogOut className={cn("h-5 w-5 shrink-0", isSidebarExpanded && "mr-3")} />
+                  {isSidebarExpanded && <span>Logout</span>}
                 </Button>
-                <p className="text-[10px] text-muted-foreground text-center">
-                  Powered by <a href="https://buildstart.io" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">BuildStart.io</a>
-                </p>
+                {isSidebarExpanded && (
+                  <p className="text-[10px] text-muted-foreground text-center truncate">
+                    Powered by <a href="https://buildstart.io" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">BuildStart.io</a>
+                  </p>
+                )}
               </div>
             </div>
           </aside>
@@ -181,8 +256,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         {/* Main Content */}
         <main className={cn(
-          "flex-1 min-h-screen",
-          isMobile ? "p-4 pb-20" : "p-8 lg:ml-64"
+          "flex-1 min-h-screen transition-all duration-200",
+          isMobile ? "p-4 pb-20" : isSidebarPinned ? "p-6 lg:ml-64" : "p-6 ml-16"
         )}>
           {children}
         </main>

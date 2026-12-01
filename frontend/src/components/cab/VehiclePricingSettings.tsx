@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
@@ -86,6 +87,14 @@ export interface TripConditionSurcharges {
   driver_accommodation_per_day: number;
   driver_meals_per_day: number;
   round_trip_multiplier: number;
+  // Admin default auto-apply toggles (when ticked, auto-applied in Bot price check & default-checked in booking forms)
+  auto_apply_ac?: boolean;
+  auto_apply_highroof?: boolean;
+  auto_apply_mountain?: boolean;
+  auto_apply_country?: boolean;
+  auto_apply_peak_season?: boolean;
+  auto_apply_driver_accommodation?: boolean;
+  auto_apply_driver_meals?: boolean;
 }
 
 export const DEFAULT_SURCHARGES: TripConditionSurcharges = {
@@ -98,6 +107,13 @@ export const DEFAULT_SURCHARGES: TripConditionSurcharges = {
   driver_accommodation_per_day: 2500,
   driver_meals_per_day: 1500,
   round_trip_multiplier: 2.0,
+  auto_apply_ac: false,
+  auto_apply_highroof: false,
+  auto_apply_mountain: false,
+  auto_apply_country: false,
+  auto_apply_peak_season: false,
+  auto_apply_driver_accommodation: false,
+  auto_apply_driver_meals: false,
 };
 
 export type PricingConfigMap = Record<string, any>;
@@ -1458,18 +1474,38 @@ export default function VehiclePricingSettings() {
           <div className="p-3.5 rounded-xl border border-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/20 text-xs text-indigo-950 dark:text-indigo-200 flex items-start gap-2 shadow-2xs">
             <Sparkles className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
             <div>
-              <span className="font-bold">Trip Conditions & Surcharges:</span> Configure how much extra is charged when customer or admin toggles checkboxes (A/C, Highroof, Mountain Area, Accommodation, Meals). When dispatching orders, these charges dynamically adjust the calculated fare!
+              <span className="font-bold">Trip Conditions & Surcharges:</span> Configure surcharge/deduction prices and tick <strong>"Auto-Apply by Default"</strong> on any item (e.g. Peak Season) to automatically include it in WhatsApp Bot price quotes and pre-tick it on new bookings. You can still untick or tick any item individually on each order!
             </div>
           </div>
 
           <Card className="border shadow-sm">
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-bold flex items-center gap-2">
-                ❄️ Air Conditioning (A/C) Surcharge
-              </CardTitle>
-              <CardDescription className="text-xs">
-                Additional cost added when A/C option is enabled for ride requests.
-              </CardDescription>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-bold flex items-center gap-2">
+                    ❄️ Air Conditioning (A/C) Surcharge
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Additional cost added when A/C option is enabled for ride requests.
+                  </CardDescription>
+                </div>
+                <label className="flex items-center gap-2 text-xs font-bold cursor-pointer bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 px-3 py-1.5 rounded-lg text-blue-800 dark:text-blue-200">
+                  <Checkbox
+                    checked={Boolean(pricing._surcharges?.auto_apply_ac)}
+                    onCheckedChange={(v) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          auto_apply_ac: !!v,
+                        },
+                      }))
+                    }
+                  />
+                  <span>Auto-Apply A/C</span>
+                </label>
+              </div>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1534,7 +1570,25 @@ export default function VehiclePricingSettings() {
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Highroof Van Extra Charge (LKR)</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold">Highroof Van Extra Charge (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-primary">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_highroof)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_highroof: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Auto-Apply</span>
+                    </label>
+                  </div>
                   <Input
                     type="number"
                     min="0"
@@ -1568,7 +1622,25 @@ export default function VehiclePricingSettings() {
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Mountain Area Surcharge (LKR)</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold">Mountain Area Surcharge (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-primary">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_mountain)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_mountain: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Auto-Apply</span>
+                    </label>
+                  </div>
                   <Input
                     type="number"
                     min="0"
@@ -1590,7 +1662,25 @@ export default function VehiclePricingSettings() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold">Country / Remote Area Surcharge (LKR)</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold">Country / Remote Area Surcharge (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-primary">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_country)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_country: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Auto-Apply</span>
+                    </label>
+                  </div>
                   <Input
                     type="number"
                     min="0"
@@ -1616,15 +1706,33 @@ export default function VehiclePricingSettings() {
             <Card className="border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/30 dark:bg-emerald-950/10 shadow-sm">
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm font-bold flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
-                  🏨 Driver Allowances — Deductions (−)
+                  🏨 Driver Allowances — Multi-Day (+) & Deductions (−)
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Amounts <strong>subtracted (−)</strong> from total fare when the customer provides driver stay or meals.
+                  Added (+) per night on More-day trips; <strong>subtracted (−)</strong> when the customer provides driver stay or meals.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Driver Accommodation Deduction (− LKR)</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Driver Accommodation per Night (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-emerald-700 dark:text-emerald-300">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_driver_accommodation)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_driver_accommodation: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Default D-Accomm (−)</span>
+                    </label>
+                  </div>
                   <Input
                     type="number"
                     min="0"
@@ -1646,7 +1754,25 @@ export default function VehiclePricingSettings() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Driver Meals Deduction (− LKR)</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Driver Meals per Night (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-emerald-700 dark:text-emerald-300">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_driver_meals)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_driver_meals: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Default D-Meals (−)</span>
+                    </label>
+                  </div>
                   <Input
                     type="number"
                     min="0"
@@ -1680,7 +1806,25 @@ export default function VehiclePricingSettings() {
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-amber-900 dark:text-amber-200">Peak Season Surcharge (+ LKR)</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-amber-900 dark:text-amber-200">Peak Season Surcharge (+ LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer bg-amber-100 dark:bg-amber-900/50 border border-amber-300 dark:border-amber-700 px-2 py-0.5 rounded text-amber-900 dark:text-amber-200">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_peak_season)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_peak_season: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Auto-Apply (Bot & Forms)</span>
+                    </label>
+                  </div>
                   <Input
                     type="number"
                     min="0"
@@ -1699,7 +1843,7 @@ export default function VehiclePricingSettings() {
                     className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
                     placeholder="5000"
                   />
-                  <p className="text-[11px] text-muted-foreground">Added (+) to fare when Peak Season is ticked on an order.</p>
+                  <p className="text-[11px] text-muted-foreground">When "Auto-Apply" is ticked, automatically added to WhatsApp Bot fare calculator & pre-ticked on new bookings.</p>
                 </div>
 
                 <div className="space-y-1.5">
