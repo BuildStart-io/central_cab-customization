@@ -143,9 +143,6 @@ export default function CabOrdersList() {
       } else {
         const orderList = data || [];
         setOrders(orderList);
-        if (orderList.length > 0 && !expandedOrderId) {
-          setExpandedOrderId(orderList[0].id);
-        }
       }
     } catch (err) {
       console.error("Load orders error:", err);
@@ -737,7 +734,10 @@ export default function CabOrdersList() {
         <CreateManualOrderModal
           isOpen={isCreateModalOpen}
           onClose={() => setIsCreateModalOpen(false)}
-          onOrderCreated={fetchOrders}
+          onOrderCreated={() => {
+            setExpandedOrderId(null);
+            fetchOrders();
+          }}
         />
       </CardContent>
     </Card>

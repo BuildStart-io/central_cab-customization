@@ -343,6 +343,8 @@ function calculateModelFare(
   surchargesConfig?: any,
   settingsKey = "car"
 ): number {
+  if (!distanceKm || Number(distanceKm) <= 0) return 0;
+
   const basePrice = Number(model.base_price ?? categoryConfig.base_price) || 0;
   const perKmRate = Number(model.per_km_rate ?? categoryConfig.per_km_rate) || 0;
   const coverageKm = Number(model.coverage_km ?? categoryConfig.coverage_km) || 0;
@@ -495,7 +497,7 @@ function buildVariationsForCategory(
   }
 
   // If no variations configured in Settings (e.g. Bike and Three-wheeler have no sub-variations), return ONLY 1 clean standard variation!
-  const d = Math.max(distanceKm, 0.5);
+  const d = Math.max(distanceKm, 0);
   const base = config.base_price;
   const rate = config.per_km_rate;
 
@@ -979,7 +981,7 @@ export default function OrderDetailDispatchCard({
 
   // Recalculate variations for distance, pricing, or trip condition changes
   const updateVariationsForDistance = (km: number) => {
-    const dist = Math.max(km, 0.5);
+    const dist = Math.max(km, 0);
     const newVars: Record<string, VehicleVariation[]> = {};
     const conditionsObj: ConditionOptions = {
       isAc,
@@ -1702,6 +1704,8 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
 📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}
 👤 *Customer:* ${order.customer_name}
 📞 *Contact Hotline:* 0775996191
+━━━━━━━━━━━━━━━━━━━━
+💰 *Commission:* 10%
 ━━━━━━━━━━━━━━━━━━━━
 📸 මෙම ගමන යාමට හැකිනම්, ඇමතුමක් ගැනීමට පෙර ඔබගේ වාහනයේ ඡායාරූපයක් Hotline අංකයට (0775996191) WhatsApp කරන්න. ${vIcon}💨`;
   };
@@ -2952,14 +2956,15 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
                   <span className="text-[11px] font-bold text-slate-600">Dist:</span>
                   <span className="text-sm font-black font-mono text-black">
-                    {distanceKm} Km
-                    {isRoundTrip && !isMultiStop && distanceKm > 0
-                      ? ` (Total: ${Math.round(distanceKm * roundTripMultiplier * 10) / 10} Km)`
-                      : ""}
+                    {distanceKm} Km (Total:{" "}
+                    {isRoundTrip && !isMultiStop
+                      ? Math.round(distanceKm * roundTripMultiplier * 10) / 10
+                      : distanceKm}{" "}
+                    Km)
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
-                  <span className="text-[11px] font-bold text-slate-600">Fare:</span>
+                <div className="flex items-center gap-1.5 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-2.5 py-1 shadow-xs">
+                  <span className="text-[11px] font-black text-black">💵 Fare:</span>
                   <span className="text-sm font-black font-mono text-black">
                     Rs {Number(categoryPrices[activeVehicleCategory] || activeFareForExtra || 0).toLocaleString("en-US")}
                   </span>
@@ -3570,7 +3575,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                       discount_percentage: 10,
                     };
                     const normalFare = calculateModelFare(
-                      Math.max(distanceKm, 0.5),
+                      Math.max(distanceKm, 0),
                       {},
                       catConf,
                       isRoundTrip,

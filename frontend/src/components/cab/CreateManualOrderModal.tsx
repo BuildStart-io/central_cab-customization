@@ -309,6 +309,15 @@ export default function CreateManualOrderModal({
 
   // Auto-calculate system fare whenever distance, model, trip type, or conditions change
   useEffect(() => {
+    // When distance is 0 KM (fresh form or after Reset Form), fare must be 0 — never show base fare for 0 KM
+    if (!distanceKm || Number(distanceKm) <= 0) {
+      setSystemCalculatedFare(0);
+      if (!isFareOverridden) {
+        setTotalFare(0);
+      }
+      return;
+    }
+
     const basePrice = Number(activeModel?.base_price ?? currentCategoryConfig.base_price) || 0;
     const perKmRate = Number(activeModel?.per_km_rate ?? currentCategoryConfig.per_km_rate) || 0;
     const coverageKm = Number(activeModel?.coverage_km ?? currentCategoryConfig.coverage_km) || 0;
@@ -1360,26 +1369,42 @@ export default function CreateManualOrderModal({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 pt-1 border-t">
-              <div className="flex items-center gap-2">
-                <Label className="font-semibold shrink-0">Distance (KM):</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.5"
-                  value={distanceKm || ""}
-                  onChange={(e) => {
-                    setDistanceKm(Math.max(0, Number(e.target.value) || 0));
-                    setIsFareOverridden(false);
-                  }}
-                  className="w-24 h-8 text-center font-bold text-xs"
-                  placeholder="0"
-                />
+            {/* Tour Distance Highlight Bar (Slim full-width dark bar with centered Yellow/Black highlight) */}
+            <div className="pt-2 border-t space-y-1.5">
+              <div className="rounded-xl border-2 border-slate-700 bg-slate-900 text-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+                <span className="text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                  🛣️ Tour Distance
+                </span>
+                <div className="flex items-center justify-center gap-2 mx-auto">
+                  <div className="inline-flex items-center gap-2 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-3 py-1 shadow-sm">
+                    <Label className="text-xs font-black text-black shrink-0">Tour Distance (KM):</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={distanceKm || ""}
+                      onChange={(e) => {
+                        setDistanceKm(Math.max(0, Number(e.target.value) || 0));
+                        setIsFareOverridden(false);
+                      }}
+                      className="w-24 h-7 text-center font-black font-mono text-sm bg-white text-black border border-amber-600"
+                      placeholder="0"
+                    />
+                    <span className="text-xs font-black text-black">KM</span>
+                  </div>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-300 hidden sm:inline">
+                  {tripType === "round_trip" && !isMultiStop && distanceKm > 0
+                    ? `Up & Down: ${Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10} KM`
+                    : "One-Way / Base"}
+                </span>
               </div>
               {distanceSource && (
-                <Badge variant="outline" className="text-[11px] text-emerald-700 bg-emerald-50 border-emerald-300">
-                  ✨ {distanceSource}
-                </Badge>
+                <div className="flex items-center justify-center">
+                  <Badge variant="outline" className="text-[11px] text-emerald-700 bg-emerald-50 border-emerald-300">
+                    ✨ {distanceSource}
+                  </Badge>
+                </div>
               )}
             </div>
           </div>
@@ -1562,14 +1587,15 @@ export default function CreateManualOrderModal({
                   <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
                     <span className="text-[11px] font-bold text-slate-600">Dist:</span>
                     <span className="font-black font-mono text-sm text-black">
-                      {distanceKm} KM
-                      {tripType === "round_trip" && !isMultiStop && distanceKm > 0
-                        ? ` (Total: ${Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10} KM)`
-                        : ""}
+                      {distanceKm} KM (Total:{" "}
+                      {tripType === "round_trip" && !isMultiStop
+                        ? Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10
+                        : distanceKm}{" "}
+                      KM)
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
-                    <span className="text-[11px] font-bold text-slate-600">Fare:</span>
+                  <div className="flex items-center gap-1.5 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-2.5 py-1 shadow-xs">
+                    <span className="text-[11px] font-black text-black">💵 Fare:</span>
                     <span className="font-black font-mono text-sm text-black">
                       LKR {systemCalculatedFare.toLocaleString("en-US")}
                     </span>
@@ -1808,6 +1834,31 @@ export default function CreateManualOrderModal({
                   </span>
                 </div>
               )}
+              {/* Final Total Tour Price Slim Highlight Bar (live total after checkboxes, nights & manual overrides) */}
+              <div className="rounded-xl border-2 border-slate-700 bg-slate-900 text-white px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm mt-2">
+                <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                  💵 Final Tour Price
+                </span>
+                <div className="flex items-center justify-center gap-2 mx-auto">
+                  <div className="inline-flex items-center gap-2 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-4 py-1 shadow-sm">
+                    <span className="text-xs font-black text-black">💵 Total Price:</span>
+                    <span className="font-black font-mono text-base text-black">
+                      LKR {(manualTotalFare !== null ? Number(manualTotalFare) : Number(totalFare || systemCalculatedFare || 0)).toLocaleString("en-US")}
+                    </span>
+                  </div>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-300 hidden sm:inline">
+                  Total KM:{" "}
+                  <strong className="text-white font-mono">
+                    {manualDistanceKm !== null
+                      ? manualDistanceKm
+                      : tripType === "round_trip" && !isMultiStop
+                      ? Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10
+                      : distanceKm}{" "}
+                    KM
+                  </strong>
+                </span>
+              </div>
             </div>
           </div>
 
