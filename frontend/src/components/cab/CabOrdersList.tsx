@@ -485,6 +485,7 @@ export default function CabOrdersList() {
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="w-[110px] font-bold">Order ID</TableHead>
+                  <TableHead className="w-[105px] font-bold">Source</TableHead>
                   <TableHead className="w-[160px] font-bold">Customer</TableHead>
                   <TableHead className="w-[160px] font-bold">Service & Vehicle</TableHead>
                   <TableHead className="min-w-[200px] font-bold">Route (Pickup → Drop)</TableHead>
@@ -509,6 +510,18 @@ export default function CabOrdersList() {
                       >
                         <TableCell className="font-mono font-bold text-primary">
                           #{order.order_code}
+                        </TableCell>
+
+                        <TableCell>
+                          {Boolean(order.custom_fields?.manual_creation || order.custom_fields?.created_by_admin) ? (
+                            <Badge className="bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px] px-2 py-0.5 shadow-2xs">
+                              Manual
+                            </Badge>
+                          ) : (
+                            <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] px-2 py-0.5 shadow-2xs">
+                              WhatsApp
+                            </Badge>
+                          )}
                         </TableCell>
 
                         <TableCell>
@@ -690,7 +703,7 @@ export default function CabOrdersList() {
                       {/* Expandable Order Details Panel Matching User PDF Design */}
                       {isExpanded && (
                         <TableRow className="bg-slate-50/70 dark:bg-slate-900/70 hover:bg-slate-50/70">
-                          <TableCell colSpan={8} className="p-3 sm:p-5">
+                          <TableCell colSpan={9} className="p-3 sm:p-5">
                             {(() => {
                               const target = getGroupsForOrder(order);
                               return (

@@ -2130,8 +2130,34 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
         console.warn("Failed to send admin copy:", adminErr);
       }
 
-      // 3. Update order status to assigned & record broadcast
+      // 3. Update order status to assigned & record broadcast (ACCUMULATE & DEDUPLICATE across multiple group batches!)
       const dispatchVehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
+      const existingGroups: any[] = Array.isArray(order.broadcasted_groups) ? order.broadcasted_groups : [];
+      const mergedGroupsMap = new Map<string, { chat_id?: string; group_name: string; sent_at: string }>();
+
+      existingGroups.forEach((g: any) => {
+        const key = String(g?.chat_id || g?.group_chat_id || g?.group_name || "").trim();
+        if (!key) return;
+        mergedGroupsMap.set(key, {
+          chat_id: g?.chat_id || g?.group_chat_id || undefined,
+          group_name: g?.group_name || key,
+          sent_at: g?.sent_at || new Date().toISOString(),
+        });
+      });
+
+      const nowIso = new Date().toISOString();
+      queueRows.forEach((q) => {
+        const key = String(q.group_chat_id || q.group_name || "").trim();
+        if (!key) return;
+        mergedGroupsMap.set(key, {
+          chat_id: q.group_chat_id,
+          group_name: q.group_name,
+          sent_at: nowIso,
+        });
+      });
+
+      const accumulatedBroadcastedGroups = Array.from(mergedGroupsMap.values());
+
       await supabase
         .schema("central_cab")
         .from("orders")
@@ -2153,11 +2179,8 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             manual_extra_km: manualExtraKmOverride,
             ...buildMultiStopCustomFields(),
           },
-          broadcasted_groups: queueRows.map((q) => ({
-            group_name: q.group_name,
-            sent_at: new Date().toISOString(),
-          })),
-          updated_at: new Date().toISOString(),
+          broadcasted_groups: accumulatedBroadcastedGroups,
+          updated_at: nowIso,
         })
         .eq("id", order.id);
 

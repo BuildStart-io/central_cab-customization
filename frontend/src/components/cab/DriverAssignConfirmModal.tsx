@@ -26,9 +26,13 @@ import {
   Users,
   CheckCircle2,
   AlertCircle,
+  Upload,
+  X,
+  Image as ImageIcon,
 } from "lucide-react";
 import { CabOrder } from "./CabOrdersList";
 import { DriverGroup } from "./CabSystemSettings";
+import { uploadMedia } from "@/lib/mediaStorage";
 
 interface DriverAssignConfirmModalProps {
   order: CabOrder | null;
@@ -102,6 +106,10 @@ export default function DriverAssignConfirmModal({
   const [vehicleIdentifier, setVehicleIdentifier] = useState(
     order?.custom_fields?.assigned_vehicle_number || ""
   );
+  const [licensePhotoUrl, setLicensePhotoUrl] = useState<string>(
+    order?.custom_fields?.assigned_driver_license_url || ""
+  );
+  const [isUploadingLicense, setIsUploadingLicense] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Update defaults when order changes
@@ -110,8 +118,40 @@ export default function DriverAssignConfirmModal({
       setAssigneeName(order.custom_fields?.assigned_driver_name || "");
       setAssigneePhone(order.custom_fields?.assigned_driver_phone || "");
       setVehicleIdentifier(order.custom_fields?.assigned_vehicle_number || "");
+      setLicensePhotoUrl(order.custom_fields?.assigned_driver_license_url || "");
     }
   }, [order]);
+
+  const handleLicenseFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast({
+        title: "Invalid File",
+        description: "Please upload an image file (JPG / PNG / WebP) for the driver's license.",
+        variant: "destructive",
+      });
+      return;
+    }
+    try {
+      setIsUploadingLicense(true);
+      const uploadedUrl = await uploadMedia(file, "broadcast");
+      setLicensePhotoUrl(uploadedUrl);
+      toast({
+        title: "License Photo Uploaded",
+        description: "Driver license photo attached for internal record.",
+      });
+    } catch (err: any) {
+      toast({
+        title: "Upload Failed",
+        description: err.message || "Could not upload license photo.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsUploadingLicense(false);
+      e.target.value = "";
+    }
+  };
 
   if (!order) return null;
 
@@ -180,33 +220,67 @@ export default function DriverAssignConfirmModal({
         .catch((err) => console.warn("Driver private WhatsApp dispatch error:", err));
 
       // ====================================================================
-      // 2. DISPATCH TO DRIVER GROUP(S) - "HIRE ASSIGNED & CLOSED"
-      // Informs all other drivers that the order is booked so they don't wait
+      // 2. DISPATCH TO ALL PREVIOUSLY SENT DRIVER GROUP(S) - "HIRE ASSIGNED"
+      // Strictly NO vehicle number in group messages; MUST include route + driver name + driver phone
       // ====================================================================
-      const groupNoticeText = `🔒 *HIRE ASSIGNED & CLOSED! / සවාරිය භාරදෙන ලදී*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👨‍✈️ *Assigned ${isRent ? "Owner" : "Driver"}:* ${assigneeName.trim()} ${vehicleIdentifier ? `(${vehicleIdentifier.trim()})` : ""}\n━━━━━━━━━━━━━━━━━━━━\n✅ මෙම සවාරිය රියදුරු මහතාට පවරා ඇති බැවින් අවසන් කර ඇත. සියලු රියදුරන්ට ස්තූතියි!\n(This booking is now confirmed & closed. Thank you drivers!)`;
+      const routeLinesForGroup = isRent
+        ? `📍 *Location:* ${activePickup}`
+        : `📍 *From:* ${activePickup}\n🏁 *To:* ${activeDropoff}`;
 
-      // Find all groups the order was broadcasted to or fallback to relevant driverGroups
+      const groupNoticeText = `🔒 *හයරය රියදුරු මහතෙකු විසින් ලබාගෙන ඇත*\n*(This Hire is Assigned to a Driver)*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n${routeLinesForGroup}\n🚗 *Vehicle:* ${activeVehicle}\n👨‍✈️ *${isRent ? "Owner" : "Driver"}:* ${assigneeName.trim()}\n📞 *Contact:* ${cleanAssigneePhone}\n━━━━━━━━━━━━━━━━━━━━\n✅ සියලු රියදුරන්ට ස්තූතියි! (Thank you all drivers!)`;
+
+      // Collect EVERY unique group that ever received this order (across List 1, List 2, etc.)
+      // Source A: order.broadcasted_groups (accumulated across batches)
       const broadcasted = Array.isArray(order.broadcasted_groups) ? order.broadcasted_groups : [];
-      const targetGroupChatIds = new Set<string>();
+      const targetGroupMap = new Map<string, string>();
 
       broadcasted.forEach((g: any) => {
-        const cId = g.chat_id || g.group_chat_id || driverGroups.find((dg) => dg.name === g.group_name)?.chat_id;
-        if (cId) targetGroupChatIds.add(cId);
+        const cId =
+          g?.chat_id ||
+          g?.group_chat_id ||
+          driverGroups.find((dg) => dg.name === g?.group_name)?.chat_id;
+        if (cId) {
+          targetGroupMap.set(
+            String(cId),
+            g?.group_name || driverGroups.find((dg) => dg.chat_id === cId)?.name || "Driver Group"
+          );
+        }
       });
 
-      // If no broadcasted groups recorded yet, pick the driverGroups that match this order
-      if (targetGroupChatIds.size === 0 && driverGroups.length > 0) {
+      // Source B: central_cab.order_broadcast_queue history for this order_code (guarantees List 1 + List 2 + ... are all included)
+      try {
+        const { data: sentQueueRows } = await supabase
+          .schema("central_cab")
+          .from("order_broadcast_queue")
+          .select("group_chat_id, group_name")
+          .eq("order_code", order.order_code);
+
+        if (Array.isArray(sentQueueRows)) {
+          sentQueueRows.forEach((row: any) => {
+            if (row?.group_chat_id && !targetGroupMap.has(String(row.group_chat_id))) {
+              targetGroupMap.set(String(row.group_chat_id), row.group_name || "Driver Group");
+            }
+          });
+        }
+      } catch (qHistErr) {
+        console.warn("Could not fetch order_broadcast_queue history:", qHistErr);
+      }
+
+      // Fallback: if never broadcasted yet, notify matching driverGroups from settings
+      if (targetGroupMap.size === 0 && driverGroups.length > 0) {
         driverGroups.forEach((dg) => {
-          if (dg.chat_id) targetGroupChatIds.add(dg.chat_id);
+          if (dg.chat_id) {
+            targetGroupMap.set(String(dg.chat_id), dg.name || "Driver Group");
+          }
         });
       }
 
-      if (targetGroupChatIds.size > 0) {
-        const queueRows = Array.from(targetGroupChatIds).map((chatId) => ({
+      if (targetGroupMap.size > 0) {
+        const queueRows = Array.from(targetGroupMap.entries()).map(([chatId, groupName]) => ({
           order_code: order.order_code,
           user_id: user?.id || order.id,
           group_chat_id: chatId,
-          group_name: driverGroups.find((dg) => dg.chat_id === chatId)?.name || "Driver Group",
+          group_name: groupName,
           message_text: groupNoticeText,
           status: "pending",
         }));
@@ -255,6 +329,7 @@ export default function DriverAssignConfirmModal({
         assigned_driver_name: assigneeName.trim(),
         assigned_driver_phone: cleanAssigneePhone,
         assigned_vehicle_number: vehicleIdentifier.trim(),
+        assigned_driver_license_url: licensePhotoUrl || null,
         driver_assigned_at: new Date().toISOString(),
         confirmation_3way_dispatched: true,
       };
@@ -415,16 +490,71 @@ export default function DriverAssignConfirmModal({
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">
-                {isRent ? "Vehicle Model & Plate Number" : "Vehicle Number (Plate / Model)"}
-              </Label>
-              <Input
-                placeholder={isRent ? "e.g. Toyota Prius (WP CAA-1234)" : "e.g. WP CAD-4567"}
-                value={vehicleIdentifier}
-                onChange={(e) => setVehicleIdentifier(e.target.value)}
-                className="text-xs h-9"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">
+                  {isRent ? "Vehicle Model & Plate Number" : "Vehicle Number (Optional — Not sent to Groups)"}
+                </Label>
+                <Input
+                  placeholder={isRent ? "e.g. Toyota Prius (WP CAA-1234)" : "e.g. WP CAD-4567"}
+                  value={vehicleIdentifier}
+                  onChange={(e) => setVehicleIdentifier(e.target.value)}
+                  className="text-xs h-9"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold flex items-center gap-1.5">
+                  <ImageIcon className="h-3.5 w-3.5 text-primary" />
+                  <span>Driver License Photo (Optional Record)</span>
+                </Label>
+                {licensePhotoUrl ? (
+                  <div className="flex items-center gap-2 p-1.5 rounded-md border bg-slate-50 dark:bg-slate-900 h-9">
+                    <a
+                      href={licensePhotoUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-2 flex-1 min-w-0 text-xs text-blue-600 hover:underline font-medium"
+                    >
+                      <img
+                        src={licensePhotoUrl}
+                        alt="Driver License"
+                        className="h-6 w-9 object-cover rounded border shrink-0"
+                      />
+                      <span className="truncate">View License Photo ↗</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setLicensePhotoUrl("")}
+                      className="p-1 text-muted-foreground hover:text-destructive rounded"
+                      title="Remove license photo"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-md border border-dashed border-slate-300 dark:border-slate-700 bg-background hover:bg-muted/50 cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground transition-colors">
+                    {isUploadingLicense ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                        <span>Uploading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-3.5 w-3.5 text-primary" />
+                        <span>Upload License Photo</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleLicenseFileChange}
+                      disabled={isUploadingLicense}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
             </div>
           </div>
 
