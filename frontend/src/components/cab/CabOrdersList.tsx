@@ -71,7 +71,7 @@ export default function CabOrdersList() {
   const [hireGroups, setHireGroups] = useState<DriverGroup[]>([]);
   const [rentCarGroups, setRentCarGroups] = useState<DriverGroup[]>([]);
   const [driverHireGroups, setDriverHireGroups] = useState<DriverGroup[]>([]);
-  const [activeServiceTab, setActiveServiceTab] = useState<"taxi" | "rent" | "driver_hire" | "all">("taxi");
+  const [activeServiceTab, setActiveServiceTab] = useState<"all" | "taxi" | "rent" | "driver_hire">("all");
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
   const [confirmModalOrder, setConfirmModalOrder] = useState<CabOrder | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -374,6 +374,10 @@ export default function CabOrdersList() {
               className="w-full"
             >
               <TabsList className="grid grid-cols-2 sm:grid-cols-4 max-w-xl">
+                <TabsTrigger value="all" className="text-xs font-bold gap-1.5">
+                  <span>📋 All Orders</span>
+                  <span className="text-[10px] opacity-75">({orders.length})</span>
+                </TabsTrigger>
                 <TabsTrigger value="taxi" className="text-xs font-bold gap-1.5">
                   <span>🚖 Taxi & Cabs</span>
                   <span className="text-[10px] opacity-75">
@@ -391,10 +395,6 @@ export default function CabOrdersList() {
                   <span className="text-[10px] opacity-75">
                     ({orders.filter((o) => o.service_type?.includes("driver")).length})
                   </span>
-                </TabsTrigger>
-                <TabsTrigger value="all" className="text-xs font-bold gap-1.5">
-                  <span>📋 All Orders</span>
-                  <span className="text-[10px] opacity-75">({orders.length})</span>
                 </TabsTrigger>
               </TabsList>
             </Tabs>

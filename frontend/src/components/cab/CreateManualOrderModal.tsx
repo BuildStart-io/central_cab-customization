@@ -147,8 +147,8 @@ export default function CreateManualOrderModal({
   const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
   const [distanceSource, setDistanceSource] = useState<string | null>(null);
 
-  // Booking & Schedule
-  const [bookingType, setBookingType] = useState<"now" | "schedule">("now");
+  // Booking & Schedule (default to Schedule Date so date/time pickers are immediately ready)
+  const [bookingType, setBookingType] = useState<"now" | "schedule">("schedule");
   const [scheduledDate, setScheduledDate] = useState("");
   const [scheduledEndDate, setScheduledEndDate] = useState("");
   const [scheduledClockTime, setScheduledClockTime] = useState("");
@@ -916,7 +916,7 @@ export default function CreateManualOrderModal({
     setManualExtraKmRate(null);
     setIsFareOverridden(false);
     setExtraKmOverride(null);
-    setBookingType("now");
+    setBookingType("schedule");
     setScheduledTime("");
     setScheduledDate("");
     setScheduledEndDate("");

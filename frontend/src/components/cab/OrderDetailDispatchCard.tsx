@@ -720,12 +720,26 @@ export default function OrderDetailDispatchCard({
     order.custom_fields?.manual_extra_km != null ? Number(order.custom_fields.manual_extra_km) : null
   );
 
-  // Send Customer quotation loading state + Edit Lock after Save & Send Customer
+  // Send Customer quotation loading state + Default Edit Lock (both Manual & WhatsApp orders open locked)
   const [isSendingCustomer, setIsSendingCustomer] = useState(false);
-  const [isLockedForEdit, setIsLockedForEdit] = useState<boolean>(
-    Boolean(order.custom_fields?.saved_and_sent_to_customer)
-  );
+  const [isLockedForEdit, setIsLockedForEdit] = useState<boolean>(true);
   const [showUnlockDialog, setShowUnlockDialog] = useState(false);
+
+  const handleToggleLock = () => {
+    if (isLockedForEdit) {
+      setIsLockedForEdit(false);
+      toast({
+        title: "🔓 Unlocked for Editing",
+        description: `Order #${order.order_code} is now unlocked. Click Save or Lock when finished.`,
+      });
+    } else {
+      setIsLockedForEdit(true);
+      toast({
+        title: "🔒 Order Locked",
+        description: `Order #${order.order_code} is locked to prevent accidental edits.`,
+      });
+    }
+  };
 
   // Refs to prevent initial mount / settings load from overwriting saved manual fare or saved distance!
   const hasUserEditedRouteRef = useRef(false);
@@ -1780,9 +1794,10 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
 
       if (saveErr) throw saveErr;
 
+      setIsLockedForEdit(true);
       toast({
         title: "✅ Saved Successfully!",
-        description: `Order #${order.order_code} (${effectiveDist} KM • Rs ${Number(effectiveFare).toLocaleString("en-US")}) saved to database.`,
+        description: `Order #${order.order_code} (${effectiveDist} KM • Rs ${Number(effectiveFare).toLocaleString("en-US")}) saved and locked.`,
       });
       onOrderUpdated();
     } catch (err: any) {
@@ -2326,13 +2341,13 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             {isLockedForEdit && (
               <Button
                 type="button"
-                onClick={() => setShowUnlockDialog(true)}
+                onClick={handleToggleLock}
                 size="sm"
                 variant="outline"
                 className="gap-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border-amber-400 hover:bg-amber-100"
-                title="This order was saved & sent to customer. Click to request permission to edit."
+                title="Click to unlock this order for editing"
               >
-                <Lock className="h-3.5 w-3.5" />
+                <Unlock className="h-3.5 w-3.5" />
                 Unlock to Edit
               </Button>
             )}
@@ -2390,11 +2405,11 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => setShowUnlockDialog(true)}
+              onClick={handleToggleLock}
               className="gap-1.5 text-xs font-bold border-amber-500 text-amber-800 dark:text-amber-200 bg-white dark:bg-slate-900 hover:bg-amber-100 shrink-0"
             >
               <Unlock className="h-3.5 w-3.5" />
-              Allow Edit
+              Unlock
             </Button>
           </div>
         )}
@@ -3666,44 +3681,33 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 isCancelled={isCancelled}
                 isLockedForEdit={isLockedForEdit}
                 onRequestUnlock={() => setShowUnlockDialog(true)}
+                onToggleLock={handleToggleLock}
               />
             );
           })()}
         </div>
 
-        {/* Edit Permission Confirmation Dialog (Required before editing a Save & Sent order) */}
+        {/* Locked Notice Dialog (Info-Only — NO Unlock button here! Admin must click dedicated Unlock button) */}
         <AlertDialog open={showUnlockDialog} onOpenChange={setShowUnlockDialog}>
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
                 <Lock className="h-5 w-5" />
-                Edit Saved Customer Quotation?
+                Order Locked
               </AlertDialogTitle>
               <AlertDialogDescription className="text-xs leading-relaxed">
-                Order <strong>#{order.order_code}</strong> was already saved and sent to the customer (
-                <strong>{order.customer_name}</strong>). Do you give permission to unlock and edit these booking details?
+                Order <strong>#{order.order_code}</strong> is currently locked to prevent accidental edits.
+                Please click the dedicated <strong>Unlock</strong> button in the header or Hire Information footer to make changes.
                 <br />
                 <span className="text-muted-foreground mt-1 block">
-                  (මෙම ඇණවුම දැනටමත් Save කර කස්ටමර්ට යවා ඇත. නැවත Edit කිරීමට අවසර දෙනවාද?)
+                  (මෙම ඇණවුම Lock කර ඇත. Edit කිරීමට අවශ්‍ය නම් කරුණාකර <strong>Unlock</strong> බටන් එක ඔබන්න.)
                 </span>
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={() => {
-                  setIsLockedForEdit(false);
-                  setShowUnlockDialog(false);
-                  toast({
-                    title: "🔓 Unlocked for Editing",
-                    description: "You can now edit the details and click Save & Send Customer again.",
-                  });
-                }}
-                className="bg-amber-600 hover:bg-amber-700 text-white font-bold gap-1.5"
-              >
-                <Unlock className="h-3.5 w-3.5" />
-                Yes, Allow Edit
-              </AlertDialogAction>
+              <AlertDialogCancel className="bg-amber-600 hover:bg-amber-700 text-white hover:text-white font-bold border-0">
+                OK
+              </AlertDialogCancel>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
@@ -3761,6 +3765,7 @@ interface VehicleDispatchSectionProps {
   isCancelled?: boolean;
   isLockedForEdit?: boolean;
   onRequestUnlock?: () => void;
+  onToggleLock?: () => void;
 }
 
 function VehicleDispatchSection({
@@ -3783,6 +3788,7 @@ function VehicleDispatchSection({
   isCancelled,
   isLockedForEdit,
   onRequestUnlock,
+  onToggleLock,
 }: VehicleDispatchSectionProps) {
   const handleVariationPriceChange = (id: string, price: number) => {
     if (isLockedForEdit && onRequestUnlock) {
@@ -3987,6 +3993,33 @@ function VehicleDispatchSection({
                   </>
                 )}
               </Button>
+
+              {onToggleLock && !isCancelled && (
+                <Button
+                  type="button"
+                  onClick={onToggleLock}
+                  size="sm"
+                  variant="outline"
+                  className={`gap-1.5 text-xs font-bold h-8 shadow-2xs ${
+                    isLockedForEdit
+                      ? "border-amber-500 text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100"
+                      : "border-slate-400 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-100"
+                  }`}
+                  title={isLockedForEdit ? "Unlock this order to edit details" : "Lock this order to prevent accidental edits"}
+                >
+                  {isLockedForEdit ? (
+                    <>
+                      <Unlock className="h-3.5 w-3.5 text-amber-600" />
+                      Unlock
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-3.5 w-3.5 text-slate-600" />
+                      Lock
+                    </>
+                  )}
+                </Button>
+              )}
             </div>
           </div>
         </div>
