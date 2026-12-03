@@ -3029,7 +3029,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
               </div>
 
               {/* Trip Direction: One-Way vs Up & Down (Round Trip) */}
-              <div className="flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 shrink-0">
+              <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 w-full sm:w-auto sm:shrink-0">
                 <Button
                   type="button"
                   variant={!isRoundTrip ? "default" : "ghost"}
@@ -3038,7 +3038,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                     hasUserEditedPricingRef.current = true;
                     setTripTypeOverride("one_way");
                   }}
-                  className={`h-7 text-xs font-bold px-3 ${!isRoundTrip ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                  className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${!isRoundTrip ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                 >
                   ➡️ One-Way
                 </Button>
@@ -3050,7 +3050,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                     hasUserEditedPricingRef.current = true;
                     setTripTypeOverride("round_trip");
                   }}
-                  className={`h-7 text-xs font-bold px-3 ${isRoundTrip ? "shadow-xs bg-amber-500 text-black hover:bg-amber-400" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                  className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${isRoundTrip ? "shadow-xs bg-amber-500 text-black hover:bg-amber-400" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                 >
                   🔄 Up & Down (Round Trip)
                 </Button>

@@ -1375,9 +1375,9 @@ export default function CreateManualOrderModal({
                 <span className="text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
                   🛣️ Tour Distance
                 </span>
-                <div className="flex items-center justify-center gap-2 mx-auto">
-                  <div className="inline-flex items-center gap-2 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-3 py-1 shadow-sm">
-                    <Label className="text-xs font-black text-black shrink-0">Tour Distance (KM):</Label>
+                <div className="flex items-center justify-center gap-2 mx-auto w-full sm:w-auto">
+                  <div className="inline-flex flex-wrap sm:flex-nowrap items-center justify-center gap-1.5 sm:gap-2 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-2.5 sm:px-3 py-1 shadow-sm max-w-full">
+                    <Label className="text-[11px] sm:text-xs font-black text-black shrink-0">Tour Distance (KM):</Label>
                     <Input
                       type="number"
                       min="0"
@@ -1387,10 +1387,10 @@ export default function CreateManualOrderModal({
                         setDistanceKm(Math.max(0, Number(e.target.value) || 0));
                         setIsFareOverridden(false);
                       }}
-                      className="w-24 h-7 text-center font-black font-mono text-sm bg-white text-black border border-amber-600"
+                      className="w-20 sm:w-24 h-7 text-center font-black font-mono text-sm bg-white text-black border border-amber-600"
                       placeholder="0"
                     />
-                    <span className="text-xs font-black text-black">KM</span>
+                    <span className="text-[11px] sm:text-xs font-black text-black">KM</span>
                   </div>
                 </div>
                 <span className="text-[11px] font-semibold text-slate-300 hidden sm:inline">
@@ -1609,7 +1609,7 @@ export default function CreateManualOrderModal({
                 </div>
 
                 {/* Trip Direction: One-Way vs Up & Down (Round Trip) — matching Dispatch Card */}
-                <div className="flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 shrink-0">
+                <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 w-full sm:w-auto sm:shrink-0">
                   <Button
                     type="button"
                     size="sm"
@@ -1618,7 +1618,7 @@ export default function CreateManualOrderModal({
                       setTripType("one_way");
                       setIsFareOverridden(false);
                     }}
-                    className={`h-7 text-xs font-bold px-3 ${tripType === "one_way" ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                    className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${tripType === "one_way" ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                   >
                     ➡️ One-Way
                   </Button>
@@ -1630,7 +1630,7 @@ export default function CreateManualOrderModal({
                       setTripType("round_trip");
                       setIsFareOverridden(false);
                     }}
-                    className={`h-7 text-xs font-bold px-3 ${tripType === "round_trip" ? "bg-amber-500 text-black hover:bg-amber-400 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                    className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${tripType === "round_trip" ? "bg-amber-500 text-black hover:bg-amber-400 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                   >
                     🔄 Up & Down (Round Trip)
                   </Button>
