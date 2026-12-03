@@ -2317,7 +2317,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                   ({order.customer_phone})
                 </span>
               </CardTitle>
-              <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground mt-0.5">
                 <a
                   href={`https://wa.me/${order.customer_phone.replace(/\D/g, "")}`}
                   target="_blank"
@@ -2945,38 +2945,38 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
               Date
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                 <Label className="text-xs font-bold text-muted-foreground shrink-0 w-10">From</Label>
-                <div className="flex items-center gap-1.5 flex-1">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 flex-1 min-w-0">
                   <CalendarDatePicker
                     value={fromDate}
                     onChange={(d) => setFromDate(d)}
                     placeholder="Calendar"
-                    className="w-32 shrink-0"
+                    className="w-full sm:w-32 shrink-0"
                   />
                   <Input
                     value={fromDate}
                     onChange={(e) => setFromDate(e.target.value)}
                     placeholder="e.g. 2026-12-01 09:00 AM"
-                    className="h-8 text-xs font-medium flex-1"
+                    className="h-8 text-xs font-medium flex-1 min-w-[140px]"
                   />
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Label className="text-xs font-bold text-muted-foreground shrink-0 w-8">To</Label>
-                <div className="flex items-center gap-1.5 flex-1">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <Label className="text-xs font-bold text-muted-foreground shrink-0 w-10 sm:w-8">To</Label>
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 flex-1 min-w-0">
                   <CalendarDatePicker
                     value={toDate}
                     onChange={(d) => setToDate(d)}
                     placeholder="Calendar"
                     minDate={parseSafeDate(fromDate)}
-                    className="w-32 shrink-0"
+                    className="w-full sm:w-32 shrink-0"
                   />
                   <Input
                     value={toDate}
                     onChange={(e) => setToDate(e.target.value)}
                     placeholder="e.g. Same Day / Return Date"
-                    className="h-8 text-xs font-medium flex-1"
+                    className="h-8 text-xs font-medium flex-1 min-w-[140px]"
                   />
                 </div>
               </div>

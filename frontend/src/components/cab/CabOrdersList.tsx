@@ -341,16 +341,18 @@ export default function CabOrdersList() {
               Live customer ride and rental requests. Review routes and send to driver groups with one click.
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
             <Button
+              type="button"
               onClick={() => setIsCreateModalOpen(true)}
               size="sm"
-              className="gap-1.5 text-xs bg-primary text-primary-foreground font-bold shadow-xs hover:bg-primary/90"
+              className="flex-1 sm:flex-none h-10 sm:h-8 gap-1.5 text-xs bg-primary text-primary-foreground font-bold shadow-xs hover:bg-primary/90 touch-manipulation"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               Create Manual Booking
             </Button>
             <Button
+              type="button"
               onClick={() => {
                 setRefreshing(true);
                 fetchOrders();
@@ -358,7 +360,7 @@ export default function CabOrdersList() {
               variant="outline"
               size="sm"
               disabled={refreshing || loading}
-              className="gap-1.5 text-xs"
+              className="h-10 sm:h-8 gap-1.5 text-xs shrink-0 touch-manipulation"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
               Refresh
@@ -373,24 +375,24 @@ export default function CabOrdersList() {
               onValueChange={(val) => setActiveServiceTab(val as any)}
               className="w-full"
             >
-              <TabsList className="grid grid-cols-2 sm:grid-cols-4 max-w-xl">
-                <TabsTrigger value="all" className="text-xs font-bold gap-1.5">
+              <TabsList className="grid grid-cols-2 sm:grid-cols-4 max-w-xl h-auto gap-1 p-1">
+                <TabsTrigger value="all" className="text-xs font-bold gap-1.5 py-2 sm:py-1.5">
                   <span>📋 All Orders</span>
                   <span className="text-[10px] opacity-75">({orders.length})</span>
                 </TabsTrigger>
-                <TabsTrigger value="taxi" className="text-xs font-bold gap-1.5">
+                <TabsTrigger value="taxi" className="text-xs font-bold gap-1.5 py-2 sm:py-1.5">
                   <span>🚖 Taxi & Cabs</span>
                   <span className="text-[10px] opacity-75">
                     ({orders.filter((o) => !o.service_type?.includes("rent") && !o.service_type?.includes("driver")).length})
                   </span>
                 </TabsTrigger>
-                <TabsTrigger value="rent" className="text-xs font-bold gap-1.5">
+                <TabsTrigger value="rent" className="text-xs font-bold gap-1.5 py-2 sm:py-1.5">
                   <span>🚗 Rent a Car</span>
                   <span className="text-[10px] opacity-75">
                     ({orders.filter((o) => o.service_type?.includes("rent")).length})
                   </span>
                 </TabsTrigger>
-                <TabsTrigger value="driver_hire" className="text-xs font-bold gap-1.5">
+                <TabsTrigger value="driver_hire" className="text-xs font-bold gap-1.5 py-2 sm:py-1.5">
                   <span>👨‍✈️ Driver Hire</span>
                   <span className="text-[10px] opacity-75">
                     ({orders.filter((o) => o.service_type?.includes("driver")).length})
@@ -480,7 +482,139 @@ export default function CabOrdersList() {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          {/* Mobile Card List View (< md) — 100% responsive, zero horizontal overflow */}
+          <div className="block md:hidden divide-y">
+            {filteredOrders.map((order) => {
+              const isExpanded = expandedOrderId === order.id;
+              const isBroadcasted = Array.isArray(order.broadcasted_groups) && order.broadcasted_groups.length > 0;
+              const isManual = Boolean(order.custom_fields?.manual_creation || order.custom_fields?.created_by_admin);
+              const target = getGroupsForOrder(order);
+
+              return (
+                <div key={order.id} className={`p-3 space-y-2.5 ${isExpanded ? "bg-primary/[0.03]" : ""}`}>
+                  <div
+                    className="space-y-2 cursor-pointer"
+                    onClick={() => setExpandedOrderId(isExpanded ? null : order.id)}
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-bold text-sm text-primary">#{order.order_code}</span>
+                        {isManual ? (
+                          <Badge className="bg-purple-600 text-white font-bold text-[10px] px-1.5 py-0">Manual</Badge>
+                        ) : (
+                          <Badge className="bg-emerald-600 text-white font-bold text-[10px] px-1.5 py-0">WhatsApp</Badge>
+                        )}
+                      </div>
+                      {getStatusBadge(order)}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm truncate">{order.customer_name}</div>
+                        <a
+                          href={`https://wa.me/${order.customer_phone.replace(/\D/g, "")}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-xs text-muted-foreground inline-flex items-center gap-1 hover:text-emerald-600"
+                        >
+                          <Phone className="h-3 w-3" />
+                          {order.customer_phone}
+                        </a>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-bold text-foreground">{formatLKR(order.total_fare)}</div>
+                        <div className="text-[11px] text-muted-foreground">{order.distance_km} KM</div>
+                      </div>
+                    </div>
+
+                    <div className="text-xs space-y-0.5 bg-muted/40 rounded-lg p-2">
+                      <div className="flex items-start gap-1.5 text-muted-foreground">
+                        <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                        <span className="break-words">{order.pickup_address}</span>
+                      </div>
+                      <div className="flex items-start gap-1.5 text-muted-foreground">
+                        <ArrowRight className="h-3.5 w-3.5 text-red-500 shrink-0 mt-0.5" />
+                        <span className="break-words">{order.dropoff_address}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <Badge variant="outline" className="text-[10px]">
+                        {order.vehicle_type}
+                        {order.trip_type === "round_trip" ? " (Round Trip)" : ""}
+                      </Badge>
+                      {order.booking_type === "schedule" && order.scheduled_time && (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 font-medium">
+                          <Clock className="h-3 w-3" />
+                          {order.scheduled_time}
+                        </span>
+                      )}
+                      {isBroadcasted && (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 font-semibold">
+                          <CheckCircle2 className="h-3 w-3" />
+                          Sent ({order.broadcasted_groups?.length})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    {order.status !== "cancelled" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmModalOrder(order);
+                        }}
+                        className="flex-1 h-9 text-xs gap-1.5 font-bold bg-emerald-600 hover:bg-emerald-700 text-white touch-manipulation"
+                      >
+                        <UserCheck className="h-3.5 w-3.5" />
+                        {order.status === "confirmed" ? "Edit Driver" : "Assign Driver"}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant={isExpanded ? "secondary" : "outline"}
+                      size="sm"
+                      onClick={() => setExpandedOrderId(isExpanded ? null : order.id)}
+                      className="flex-1 h-9 text-xs gap-1.5 font-semibold touch-manipulation"
+                    >
+                      {isExpanded ? (
+                        <>
+                          Hide Details
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        </>
+                      ) : (
+                        <>
+                          <Send className="h-3.5 w-3.5 text-primary" />
+                          Review & Send
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        </>
+                      )}
+                    </Button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="pt-2">
+                      <OrderDetailDispatchCard
+                        order={order}
+                        driverGroups={target.groups}
+                        serviceCategoryName={target.serviceCategory}
+                        onOrderUpdated={() => fetchOrders()}
+                        onClose={() => setExpandedOrderId(null)}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table View (md+) */}
+          <div className="hidden md:block overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -727,6 +861,7 @@ export default function CabOrdersList() {
               </TableBody>
             </Table>
           </div>
+          </>
         )}
 
         {/* 3-Way Confirmation Modal Triggered from Table Row */}

@@ -256,8 +256,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
         {/* Main Content */}
         <main className={cn(
-          "flex-1 min-h-screen transition-all duration-200",
-          isMobile ? "p-4 pb-20" : isSidebarPinned ? "p-6 lg:ml-64" : "p-6 ml-16"
+          "flex-1 min-w-0 overflow-x-hidden min-h-screen transition-all duration-200",
+          isMobile ? "p-3 pb-24" : isSidebarPinned ? "p-6 lg:ml-64" : "p-6 ml-16"
         )}>
           {children}
         </main>
@@ -317,7 +317,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           )}
 
           {/* Bottom bar */}
-          <nav className="fixed bottom-0 left-0 right-0 z-50 bg-card border-t flex items-center justify-around py-1 safe-bottom">
+          <nav className="fixed bottom-0 left-0 right-0 z-40 bg-card border-t flex items-center justify-around py-1 safe-bottom">
             {mobileNavItems.map((item) => {
               const isActive = location.pathname === item.href;
               return (

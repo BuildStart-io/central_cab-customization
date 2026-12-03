@@ -944,27 +944,27 @@ export default function CreateManualOrderModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-5xl xl:max-w-6xl w-[96vw] max-h-[93vh] flex flex-col p-0 overflow-hidden shadow-2xl">
+      <DialogContent className="max-w-5xl xl:max-w-6xl w-[96vw] max-h-[92dvh] flex flex-col p-0 overflow-hidden shadow-2xl rounded-xl">
         {/* Header */}
-        <div className="p-5 pb-4 border-b bg-background shrink-0">
-          <DialogHeader>
-            <div className="flex items-center gap-2">
-              <Badge className="bg-primary text-primary-foreground font-mono font-bold text-xs">
+        <div className="p-3.5 sm:p-5 sm:pb-4 pr-10 border-b bg-background shrink-0">
+          <DialogHeader className="text-left">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge className="bg-primary text-primary-foreground font-mono font-bold text-[10px] sm:text-xs">
                 MANUAL ENTRY
               </Badge>
-              <DialogTitle className="text-lg font-bold flex items-center gap-1.5">
-                <PlusCircle className="h-5 w-5 text-primary" />
+              <DialogTitle className="text-base sm:text-lg font-bold flex items-center gap-1.5">
+                <PlusCircle className="h-4 w-4 sm:h-5 sm:w-5 text-primary shrink-0" />
                 Create Manual Booking
               </DialogTitle>
             </div>
-            <DialogDescription className="text-xs mt-1">
+            <DialogDescription className="text-[11px] sm:text-xs mt-1">
               Add phone-in or walk-in customer bookings with auto-distance and dynamic pricing calculation.
             </DialogDescription>
           </DialogHeader>
         </div>
 
         {/* Scrollable Form Body */}
-        <div className="overflow-y-auto p-5 sm:p-6 space-y-4 flex-1 text-xs">
+        <div className="overflow-y-auto overscroll-contain p-3.5 sm:p-6 space-y-3.5 sm:space-y-4 flex-1 text-xs">
           {/* 1. Customer Information (Top — matching Order Detail layout) */}
           <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
             <div className="font-bold text-foreground flex items-center gap-1.5">
@@ -1006,17 +1006,17 @@ export default function CreateManualOrderModal({
               onValueChange={(v) => setServiceType(v as ServiceCategoryType)}
               className="w-full"
             >
-              <TabsList className="grid grid-cols-2 sm:grid-cols-4 h-9">
-                <TabsTrigger value="transport" className="text-xs gap-1 font-semibold">
+              <TabsList className="grid grid-cols-2 sm:grid-cols-4 h-auto sm:h-9 gap-1 p-1">
+                <TabsTrigger value="transport" className="text-xs gap-1 font-semibold py-2 sm:py-1.5">
                   🚖 Cab / Taxi
                 </TabsTrigger>
-                <TabsTrigger value="rent_a_car" className="text-xs gap-1 font-semibold">
+                <TabsTrigger value="rent_a_car" className="text-xs gap-1 font-semibold py-2 sm:py-1.5">
                   🚗 Rent a Car
                 </TabsTrigger>
-                <TabsTrigger value="driver_hire" className="text-xs gap-1 font-semibold">
+                <TabsTrigger value="driver_hire" className="text-xs gap-1 font-semibold py-2 sm:py-1.5">
                   👨‍✈️ Driver Hire
                 </TabsTrigger>
-                <TabsTrigger value="delivery" className="text-xs gap-1 font-semibold">
+                <TabsTrigger value="delivery" className="text-xs gap-1 font-semibold py-2 sm:py-1.5">
                   📦 Delivery
                 </TabsTrigger>
               </TabsList>
@@ -1875,10 +1875,10 @@ export default function CreateManualOrderModal({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="p-4 border-t bg-slate-50 dark:bg-slate-900/60 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSubmitting}>
+        {/* Footer — stacked cleanly on mobile so Create & Record Order is always 100% visible and touchable */}
+        <div className="p-3 sm:p-4 border-t bg-slate-50 dark:bg-slate-900/60 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 shrink-0">
+          <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+            <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSubmitting} className="flex-1 sm:flex-none h-9">
               Cancel
             </Button>
             <Button
@@ -1887,11 +1887,11 @@ export default function CreateManualOrderModal({
               size="sm"
               onClick={handleResetForm}
               disabled={isSubmitting}
-              className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs gap-1.5 font-semibold"
+              className="flex-1 sm:flex-none h-9 text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs gap-1.5 font-semibold"
               title="Clear all fields in this form (ඩේට clear කරගන්න)"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>Reset Form (Clear)</span>
+              <span>Reset Form</span>
             </Button>
           </div>
           <Button
@@ -1899,7 +1899,7 @@ export default function CreateManualOrderModal({
             size="sm"
             onClick={handleCreateOrder}
             disabled={isSubmitting}
-            className="gap-1.5 bg-primary text-primary-foreground font-bold px-4"
+            className="w-full sm:w-auto h-10 sm:h-9 gap-1.5 bg-primary text-primary-foreground font-bold px-4"
           >
             {isSubmitting ? (
               <>
