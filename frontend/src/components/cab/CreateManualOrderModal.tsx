@@ -153,7 +153,7 @@ export default function CreateManualOrderModal({
   const [scheduledEndDate, setScheduledEndDate] = useState("");
   const [scheduledClockTime, setScheduledClockTime] = useState("");
   const [scheduledTime, setScheduledTime] = useState("");
-  const [tripType, setTripType] = useState<"one_way" | "round_trip">("one_way");
+  const [tripType, setTripType] = useState<"one_way" | "round_trip">("round_trip");
   const [multiDayNights, setMultiDayNights] = useState<number>(1);
 
   // Vehicle Category & Model Selection
@@ -331,9 +331,9 @@ export default function CreateManualOrderModal({
         : [];
 
     const surcharges = pricingConfig._surcharges || DEFAULT_SURCHARGES;
-    const multiplier = Number(surcharges?.round_trip_multiplier) || 2;
-    // Multi-Stop Round Trip already sums exact return leg (Last Stop -> Pickup) into distanceKm — NEVER multiply by 2
-    const effectiveDistance = tripType === "round_trip" && !isMultiStop ? distanceKm * multiplier : distanceKm;
+    // distanceKm in CreateManualOrderModal already represents the full Tour Distance for the selected tripType
+    // (Up & Down holds full round-trip KM; One-Way divides by 2; Multi-Stop sums exact chained legs)
+    const effectiveDistance = distanceKm;
     const chargeableKm = Math.max(0, effectiveDistance - coverageKm);
     let calculated = basePrice + chargeableKm * perKmRate;
 
@@ -460,11 +460,13 @@ export default function CreateManualOrderModal({
           body: { from: pickupAddress.trim(), to: dropoffAddress.trim() },
         });
         if (!error && data?.ok && data.distance_km) {
-          const km = Number(data.distance_km);
-          setDistanceKm(km);
+          const oneWayKm = Number(data.distance_km);
+          const mult = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
+          const tourKm = tripType === "round_trip" ? Math.round(oneWayKm * mult * 10) / 10 : oneWayKm;
+          setDistanceKm(tourKm);
           setRouteLegs([]);
           setIsFareOverridden(false);
-          setDistanceSource(`${data.source || "OSRM Road Routing"} (${km} KM)`);
+          setDistanceSource(`${data.source || "OSRM Road Routing"} (1-Way: ${oneWayKm} KM)`);
         }
       } catch (e) {
         console.warn("Auto distance from district/village notice:", e);
@@ -595,14 +597,18 @@ export default function CreateManualOrderModal({
       });
 
       if (!error && data?.ok && data.distance_km) {
-        const km = Number(data.distance_km);
-        setDistanceKm(km);
+        const oneWayKm = Number(data.distance_km);
+        const mult = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
+        const tourKm = tripType === "round_trip" ? Math.round(oneWayKm * mult * 10) / 10 : oneWayKm;
+        setDistanceKm(tourKm);
         setRouteLegs([]);
         setIsFareOverridden(false);
-        setDistanceSource(`${data.source || "OSRM Road Routing"} (${km} KM)`);
+        setDistanceSource(`${data.source || "OSRM Road Routing"} (1-Way: ${oneWayKm} KM)`);
         toast({
           title: "Distance Calculated",
-          description: `Route distance: ${km} KM via road routing.`,
+          description: tripType === "round_trip"
+            ? `Tour distance: ${tourKm} KM (1-Way: ${oneWayKm} KM × ${mult}).`
+            : `Route distance: ${oneWayKm} KM via road routing.`,
         });
       } else {
         toast({
@@ -729,10 +735,11 @@ export default function CreateManualOrderModal({
           : "Immediate (Now)";
 
       const roundTripMult = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
-      const systemTotalDistance =
-        tripType === "round_trip" && !isMultiStop
-          ? Math.round((Number(distanceKm) || 0) * roundTripMult * 10) / 10
-          : Number(distanceKm) || 0;
+      const systemTotalDistance = Number(distanceKm) || 0;
+      const oneWayBaseDistance =
+        tripType === "round_trip" && !isMultiStop && systemTotalDistance > 0
+          ? Math.round((systemTotalDistance / roundTripMult) * 10) / 10
+          : systemTotalDistance;
       const effectiveDistance = manualDistanceKm !== null ? Number(manualDistanceKm) : systemTotalDistance;
       const effectiveFare = manualTotalFare !== null ? Number(manualTotalFare) : Number(totalFare || systemCalculatedFare || 0);
       const computedExtraKm =
@@ -751,7 +758,7 @@ export default function CreateManualOrderModal({
         vehicle_model_id: selectedModelId || null,
         vehicle_variation_name: variationName || null,
         extra_km_rate: computedExtraKm,
-        system_distance_km: Number(distanceKm) || 0,
+        system_distance_km: oneWayBaseDistance,
         system_calculated_fare: Number(systemCalculatedFare) || 0,
         system_extra_km_rate: Number(systemExtraKmRate) || 0,
         manual_distance_km: manualDistanceKm,
@@ -921,7 +928,7 @@ export default function CreateManualOrderModal({
     setScheduledDate("");
     setScheduledEndDate("");
     setScheduledClockTime("");
-    setTripType("one_way");
+    setTripType("round_trip");
     setMultiDayNights(1);
     const sc = pricingConfig._surcharges || DEFAULT_SURCHARGES;
     setIsAc(Boolean(sc.auto_apply_ac));
@@ -1395,8 +1402,10 @@ export default function CreateManualOrderModal({
                 </div>
                 <span className="text-[11px] font-semibold text-slate-300 hidden sm:inline">
                   {tripType === "round_trip" && !isMultiStop && distanceKm > 0
-                    ? `Up & Down: ${Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10} KM`
-                    : "One-Way / Base"}
+                    ? `Up & Down (1-Way: ${Math.round((distanceKm / (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2)) * 10) / 10} KM)`
+                    : tripType === "round_trip"
+                    ? "Up & Down (Round Trip)"
+                    : "One-Way"}
                 </span>
               </div>
               {distanceSource && (
@@ -1587,11 +1596,10 @@ export default function CreateManualOrderModal({
                   <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
                     <span className="text-[11px] font-bold text-slate-600">Dist:</span>
                     <span className="font-black font-mono text-sm text-black">
-                      {distanceKm} KM (Total:{" "}
                       {tripType === "round_trip" && !isMultiStop
-                        ? Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10
+                        ? Math.round((distanceKm / (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2)) * 10) / 10
                         : distanceKm}{" "}
-                      KM)
+                      KM (Total: {distanceKm} KM)
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-2.5 py-1 shadow-xs">
@@ -1608,14 +1616,20 @@ export default function CreateManualOrderModal({
                   </div>
                 </div>
 
-                {/* Trip Direction: One-Way vs Up & Down (Round Trip) — matching Dispatch Card */}
+                {/* Trip Direction: One-Way vs Up & Down (Round Trip) — Up & Down is standard; One-Way divides Tour Distance by 2 */}
                 <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 w-full sm:w-auto sm:shrink-0">
                   <Button
                     type="button"
                     size="sm"
                     variant={tripType === "one_way" ? "default" : "ghost"}
                     onClick={() => {
-                      setTripType("one_way");
+                      if (tripType !== "one_way") {
+                        const mult = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
+                        if (!isMultiStop && distanceKm > 0) {
+                          setDistanceKm(Math.round((distanceKm / mult) * 10) / 10);
+                        }
+                        setTripType("one_way");
+                      }
                       setIsFareOverridden(false);
                     }}
                     className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${tripType === "one_way" ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
@@ -1627,7 +1641,13 @@ export default function CreateManualOrderModal({
                     size="sm"
                     variant={tripType === "round_trip" ? "default" : "ghost"}
                     onClick={() => {
-                      setTripType("round_trip");
+                      if (tripType !== "round_trip") {
+                        const mult = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
+                        if (!isMultiStop && distanceKm > 0) {
+                          setDistanceKm(Math.round(distanceKm * mult * 10) / 10);
+                        }
+                        setTripType("round_trip");
+                      }
                       setIsFareOverridden(false);
                     }}
                     className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${tripType === "round_trip" ? "bg-amber-500 text-black hover:bg-amber-400 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
@@ -1657,11 +1677,7 @@ export default function CreateManualOrderModal({
                       type="number"
                       min="0"
                       step="0.5"
-                      placeholder={String(
-                        tripType === "round_trip" && !isMultiStop
-                          ? Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10
-                          : distanceKm
-                      )}
+                      placeholder={String(distanceKm)}
                       value={manualDistanceKm !== null ? manualDistanceKm : ""}
                       onChange={(e) => setManualDistanceKm(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
                       className="w-24 h-8 text-xs font-black font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
@@ -1850,11 +1866,7 @@ export default function CreateManualOrderModal({
                 <span className="text-[11px] font-semibold text-slate-300 hidden sm:inline">
                   Total KM:{" "}
                   <strong className="text-white font-mono">
-                    {manualDistanceKm !== null
-                      ? manualDistanceKm
-                      : tripType === "round_trip" && !isMultiStop
-                      ? Math.round(distanceKm * (Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2) * 10) / 10
-                      : distanceKm}{" "}
+                    {manualDistanceKm !== null ? manualDistanceKm : distanceKm}{" "}
                     KM
                   </strong>
                 </span>
