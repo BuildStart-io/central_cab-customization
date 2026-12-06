@@ -1685,6 +1685,14 @@ export default function OrderDetailDispatchCard({
     return list.join(" • ");
   }, [isDAccommodation, isDMeals]);
 
+  // Build customer-paid tickets label (Highway Tickets / Parking Tickets)
+  const ticketsLabel = useMemo(() => {
+    const list: string[] = [];
+    if (isHighwayTickets) list.push("Highway Tickets");
+    if (isParkingTickets) list.push("Parking Tickets");
+    return list.join(" • ");
+  }, [isHighwayTickets, isParkingTickets]);
+
   // Helper to format route block for WhatsApp messages (supports both Single Drop & Multi-Stop legs + District labels before link)
   const buildRouteMessageBlock = () => {
     const validStops = stops.map((s) => s.text.trim()).filter(Boolean);
@@ -1770,6 +1778,7 @@ export default function OrderDetailDispatchCard({
         : calculatedExtraKmRate;
 
     const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
+    const ticketsLine = ticketsLabel ? `\n🎫 *Tickets (Customer Pays):* ${ticketsLabel}` : "";
     const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
     const routeBlock = buildRouteMessageBlock();
     const vehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
@@ -1783,13 +1792,13 @@ ${routeBlock}
 ${vIcon} *Vehicle Required:* ${vehicleLabel}
 💰 *Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
-📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${notesLine}
+📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${ticketsLine}${notesLine}
 👤 *Customer:* ${order.customer_name}
-📞 *Contact Hotline:* 0775996191
+📞 *Hotline:* 0775996191
 ━━━━━━━━━━━━━━━━━━━━
 💰 *Commission:* 10%
 ━━━━━━━━━━━━━━━━━━━━
-📸 මෙම ගමන යාමට හැකිනම්, ඇමතුමක් ගැනීමට පෙර ඔබගේ වාහනයේ ඡායාරූපයක් Hotline අංකයට (0775996191) WhatsApp කරන්න. ${vIcon}💨`;
+📸 මෙම ගමන යාමට හැකිනම්, ඔබගේ වාහනයේ ඡායාරූපයක් Hotline අංකයට (0775996191) WhatsApp කරන්න. ${vIcon}💨`;
   };
 
   const validateRequiredDistricts = (): boolean => {
@@ -2032,6 +2041,7 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
 
       // 2. SEND WhatsApp booking summary to customer
       const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
+      const ticketsLine = ticketsLabel ? `\n🎫 *Tickets (Customer Pays):* ${ticketsLabel}` : "";
       const routeBlock = buildRouteMessageBlock();
 
       const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
@@ -2044,7 +2054,7 @@ ${routeBlock}
 ${vIcon} *Vehicle:* ${vehicleLabel}
 💰 *Estimated Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
-📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${notesLine}
+📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${ticketsLine}${notesLine}
 ━━━━━━━━━━━━━━━━━━━━
 Please reply *OK* to confirm this booking summary so we can assign a driver for you! 🙏
 📞 *Hotline:* 0775996191`;
