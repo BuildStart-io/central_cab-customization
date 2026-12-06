@@ -110,6 +110,7 @@ export default function DriverAssignConfirmModal({
     order?.custom_fields?.assigned_driver_license_url || ""
   );
   const [isUploadingLicense, setIsUploadingLicense] = useState(false);
+  const [isDraggingLicense, setIsDraggingLicense] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Update defaults when order changes
@@ -122,9 +123,7 @@ export default function DriverAssignConfirmModal({
     }
   }, [order]);
 
-  const handleLicenseFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const uploadLicenseFile = async (file: File) => {
     if (!file.type.startsWith("image/")) {
       toast({
         title: "Invalid File",
@@ -149,7 +148,24 @@ export default function DriverAssignConfirmModal({
       });
     } finally {
       setIsUploadingLicense(false);
-      e.target.value = "";
+    }
+  };
+
+  const handleLicenseFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await uploadLicenseFile(file);
+    e.target.value = "";
+  };
+
+  const handleLicenseDrop = async (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingLicense(false);
+    if (isUploadingLicense) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      await uploadLicenseFile(file);
     }
   };
 
@@ -533,7 +549,24 @@ export default function DriverAssignConfirmModal({
                     </button>
                   </div>
                 ) : (
-                  <label className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-md border border-dashed border-slate-300 dark:border-slate-700 bg-background hover:bg-muted/50 cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground transition-colors">
+                  <label
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!isDraggingLicense) setIsDraggingLicense(true);
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsDraggingLicense(false);
+                    }}
+                    onDrop={handleLicenseDrop}
+                    className={`flex items-center justify-center gap-1.5 h-9 px-3 rounded-md border border-dashed cursor-pointer text-xs font-medium transition-colors ${
+                      isDraggingLicense
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-slate-300 dark:border-slate-700 bg-background hover:bg-muted/50 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
                     {isUploadingLicense ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
@@ -542,7 +575,7 @@ export default function DriverAssignConfirmModal({
                     ) : (
                       <>
                         <Upload className="h-3.5 w-3.5 text-primary" />
-                        <span>Upload License Photo</span>
+                        <span>{isDraggingLicense ? "Drop Photo Here" : "Upload / Drop License Photo"}</span>
                       </>
                     )}
                     <input

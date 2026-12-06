@@ -39,6 +39,14 @@ import {
   ArrowDown,
 } from "lucide-react";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -56,6 +64,7 @@ import {
   DEFAULT_PRICING,
   DEFAULT_SURCHARGES,
   isSurchargeApplicableToVehicle,
+  computeConditionCharge,
   PricingConfigMap,
   VehiclePricing,
   VehicleModel,
@@ -281,6 +290,9 @@ function detectVehicleCategory(rawVehicle: string): VehicleCategoryKey {
 
 interface ConditionOptions {
   isAc?: boolean;
+  isNonAc?: boolean;
+  isHighwayTickets?: boolean;
+  isParkingTickets?: boolean;
   isHighroof?: boolean;
   isMountainArea?: boolean;
   isCountryArea?: boolean;
@@ -399,13 +411,51 @@ function calculateModelFare(
     totalFare = Math.max(0, totalFare - roundTripDiscount);
   }
 
-  // Dynamic Surcharges (+) & Multi-Day Driver Charges (+) / Facility Deductions (-) from Settings
+  // Dynamic Surcharges (+) & Non-AC / Ticket / Multi-Day Driver Deductions (-) from Settings
   // Strictly scoped to the vehicles/models configured under each surcharge in Admin Settings!
   const modelId = model.id;
   if (conditions?.isAc && isSurchargeApplicableToVehicle(surchargesConfig, "ac_vehicles", settingsKey, modelId)) {
-    const fixedAc = Number(surchargesConfig?.ac_extra_charge ?? 1000);
-    const perKmAc = Number(surchargesConfig?.ac_rate_per_km ?? 0);
-    totalFare += fixedAc + (perKmAc * effectiveDistance);
+    totalFare += computeConditionCharge(
+      surchargesConfig,
+      "ac_by_vehicle",
+      Number(surchargesConfig?.ac_extra_charge ?? 1000),
+      Number(surchargesConfig?.ac_rate_per_km ?? 0),
+      settingsKey,
+      modelId,
+      effectiveDistance
+    );
+  } else if (conditions?.isNonAc && isSurchargeApplicableToVehicle(surchargesConfig, "non_ac_vehicles", settingsKey, modelId)) {
+    totalFare -= computeConditionCharge(
+      surchargesConfig,
+      "non_ac_by_vehicle",
+      Number(surchargesConfig?.non_ac_discount_charge ?? 1000),
+      Number(surchargesConfig?.non_ac_rate_per_km ?? 0),
+      settingsKey,
+      modelId,
+      effectiveDistance
+    );
+  }
+  if (conditions?.isHighwayTickets === false && isSurchargeApplicableToVehicle(surchargesConfig, "highway_tickets_vehicles", settingsKey, modelId)) {
+    totalFare -= computeConditionCharge(
+      surchargesConfig,
+      "highway_tickets_by_vehicle",
+      Number(surchargesConfig?.highway_tickets_charge ?? 0),
+      Number(surchargesConfig?.highway_tickets_rate_per_km ?? 0),
+      settingsKey,
+      modelId,
+      effectiveDistance
+    );
+  }
+  if (conditions?.isParkingTickets === false && isSurchargeApplicableToVehicle(surchargesConfig, "parking_tickets_vehicles", settingsKey, modelId)) {
+    totalFare -= computeConditionCharge(
+      surchargesConfig,
+      "parking_tickets_by_vehicle",
+      Number(surchargesConfig?.parking_tickets_charge ?? 0),
+      Number(surchargesConfig?.parking_tickets_rate_per_km ?? 0),
+      settingsKey,
+      modelId,
+      effectiveDistance
+    );
   }
   if (conditions?.isHighroof && isSurchargeApplicableToVehicle(surchargesConfig, "highroof_vehicles", settingsKey, modelId)) {
     totalFare += Number(surchargesConfig?.highroof_extra_charge ?? 1500);
@@ -671,10 +721,10 @@ export default function OrderDetailDispatchCard({
   const [routeLegs, setRouteLegs] = useState<DispatchRouteLeg[]>(initialMultiStopData.normalizedLegs);
   const [fromLoc, setFromLoc] = useState(order.pickup_address || "");
   const [toLoc, setToLoc] = useState(order.dropoff_address || "");
-  const [fromDistrict, setFromDistrict] = useState("");
-  const [fromVillage, setFromVillage] = useState("");
-  const [toDistrict, setToDistrict] = useState("");
-  const [toVillage, setToVillage] = useState("");
+  const [fromDistrict, setFromDistrict] = useState(String(order.custom_fields?.pickup_district || ""));
+  const [fromVillage, setFromVillage] = useState(String(order.custom_fields?.pickup_village || ""));
+  const [toDistrict, setToDistrict] = useState(String(order.custom_fields?.dropoff_district || ""));
+  const [toVillage, setToVillage] = useState(String(order.custom_fields?.dropoff_village || ""));
   const [fromDate, setFromDate] = useState(initialFromDate);
   const [toDate, setToDate] = useState(initialToDate);
   const [distanceKm, setDistanceKm] = useState<number>(() => {
@@ -714,8 +764,11 @@ export default function OrderDetailDispatchCard({
     order.custom_fields?.manual_extra_km != null ? Number(order.custom_fields.manual_extra_km) : null
   );
 
-  // Send Customer quotation loading state + Default Edit Lock (both Manual & WhatsApp orders open locked)
+  // Send Customer quotation loading state + Multi-number modal + Default Edit Lock
   const [isSendingCustomer, setIsSendingCustomer] = useState(false);
+  const [showSendCustomerModal, setShowSendCustomerModal] = useState(false);
+  const [customerSendNumbers, setCustomerSendNumbers] = useState<string[]>([order.customer_phone || ""]);
+  const [pendingSendPayload, setPendingSendPayload] = useState<{ vehicleCategory: string; variationName: string; fare: number } | null>(null);
   const [isLockedForEdit, setIsLockedForEdit] = useState<boolean>(true);
   const [showUnlockDialog, setShowUnlockDialog] = useState(false);
 
@@ -765,6 +818,13 @@ export default function OrderDetailDispatchCard({
   const [isPeakSeason, setIsPeakSeason] = useState(Boolean(order.custom_fields?.is_peak_season));
   const [isDAccommodation, setIsDAccommodation] = useState(Boolean(order.custom_fields?.is_d_accommodation));
   const [isDMeals, setIsDMeals] = useState(Boolean(order.custom_fields?.is_d_meals));
+  const [isHighwayTickets, setIsHighwayTickets] = useState(
+    order.custom_fields?.is_highway_tickets !== undefined ? Boolean(order.custom_fields.is_highway_tickets) : true
+  );
+  const [isParkingTickets, setIsParkingTickets] = useState(
+    order.custom_fields?.is_parking_tickets !== undefined ? Boolean(order.custom_fields.is_parking_tickets) : true
+  );
+  const [specialInstructions, setSpecialInstructions] = useState(order.special_instructions || "");
 
   // Auto-detect multi-day Nights (Days - 1) whenever user updates From Date / To Date
   useEffect(() => {
@@ -993,6 +1053,9 @@ export default function OrderDetailDispatchCard({
     const newVars: Record<string, VehicleVariation[]> = {};
     const conditionsObj: ConditionOptions = {
       isAc,
+      isNonAc,
+      isHighwayTickets,
+      isParkingTickets,
       isHighroof,
       isMountainArea,
       isCountryArea,
@@ -1059,6 +1122,8 @@ export default function OrderDetailDispatchCard({
     isRoundTrip,
     isAc,
     isNonAc,
+    isHighwayTickets,
+    isParkingTickets,
     isHighroof,
     isFlatroof,
     isMoreDay,
@@ -1619,9 +1684,16 @@ export default function OrderDetailDispatchCard({
     return list.join(" • ");
   }, [isDAccommodation, isDMeals]);
 
-  // Helper to format route block for WhatsApp messages (supports both Single Drop & Multi-Stop legs)
+  // Helper to format route block for WhatsApp messages (supports both Single Drop & Multi-Stop legs + District labels)
   const buildRouteMessageBlock = () => {
     const validStops = stops.map((s) => s.text.trim()).filter(Boolean);
+    const fromDistrictTag = fromDistrict && !fromLoc.toLowerCase().includes(fromDistrict.toLowerCase())
+      ? ` (${fromDistrict}${fromVillage.trim() ? `, ${fromVillage.trim()}` : ""})`
+      : "";
+    const toDistrictTag = toDistrict && !toLoc.toLowerCase().includes(toDistrict.toLowerCase())
+      ? ` (${toDistrict}${toVillage.trim() ? `, ${toVillage.trim()}` : ""})`
+      : "";
+
     if (isMultiStop && validStops.length >= 2) {
       if (routeLegs.length > 0) {
         const legLines = routeLegs
@@ -1631,12 +1703,12 @@ export default function OrderDetailDispatchCard({
               : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`
           )
           .join("\n");
-        return `📍 *From:* ${fromLoc || "N/A"}\n🗺️ *Multi-Stop Route (${validStops.length} Stops):*\n${legLines}`;
+        return `📍 *From:* ${fromLoc || "N/A"}${fromDistrictTag}\n🗺️ *Multi-Stop Route (${validStops.length} Stops):*\n${legLines}`;
       }
       const stopLines = validStops.map((s, i) => `   ${i + 1}. ${s}`).join("\n");
-      return `📍 *From:* ${fromLoc || "N/A"}\n🗺️ *Stops (${validStops.length}):*\n${stopLines}`;
+      return `📍 *From:* ${fromLoc || "N/A"}${fromDistrictTag}\n🗺️ *Stops (${validStops.length}):*\n${stopLines}`;
     }
-    return `📍 *From:* ${fromLoc || "N/A"}\n🏁 *To:* ${toLoc || "N/A"}`;
+    return `📍 *From:* ${fromLoc || "N/A"}${fromDistrictTag}\n🏁 *To:* ${toLoc || "N/A"}${toDistrictTag}`;
   };
 
   // Helper to build multi-stop custom_fields payload for DB persistence
@@ -1697,6 +1769,7 @@ export default function OrderDetailDispatchCard({
         : calculatedExtraKmRate;
 
     const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
+    const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
     const routeBlock = buildRouteMessageBlock();
     const vehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
 
@@ -1709,13 +1782,33 @@ ${routeBlock}
 ${vIcon} *Vehicle Required:* ${vehicleLabel}
 💰 *Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
-📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}
+📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${notesLine}
 👤 *Customer:* ${order.customer_name}
 📞 *Contact Hotline:* 0775996191
 ━━━━━━━━━━━━━━━━━━━━
 💰 *Commission:* 10%
 ━━━━━━━━━━━━━━━━━━━━
 📸 මෙම ගමන යාමට හැකිනම්, ඇමතුමක් ගැනීමට පෙර ඔබගේ වාහනයේ ඡායාරූපයක් Hotline අංකයට (0775996191) WhatsApp කරන්න. ${vIcon}💨`;
+  };
+
+  const validateRequiredDistricts = (): boolean => {
+    if (!fromDistrict) {
+      toast({
+        title: "Pickup District Required",
+        description: "Please select the Pickup District (දිස්ත්‍රික්කය) before proceeding.",
+        variant: "destructive",
+      });
+      return false;
+    }
+    if (!isMultiStop && !order.service_type?.includes("rent") && !toDistrict) {
+      toast({
+        title: "Drop-off District Required",
+        description: "Please select the Drop-off District (දිස්ත්‍රික්කය) before proceeding.",
+        variant: "destructive",
+      });
+      return false;
+    }
+    return true;
   };
 
   // Standalone Save (saves all current booking details to DB silently without sending WhatsApp to customer)
@@ -1725,6 +1818,7 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
     variationName: string,
     fare: number
   ) => {
+    if (!validateRequiredDistricts()) return;
     try {
       setIsSavingOnly(true);
       const effectiveDist = effectiveTotalDistance;
@@ -1755,6 +1849,7 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
           trip_type: isRoundTrip ? "round_trip" : "one_way",
           total_fare: effectiveFare,
           vehicle_type: vehicleLabel,
+          special_instructions: specialInstructions.trim() || null,
           custom_fields: {
             ...(order.custom_fields || {}),
             vehicle_model_id: selectedModelIdForSave,
@@ -1780,6 +1875,12 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
             is_peak_season: isPeakSeason,
             is_d_accommodation: isDAccommodation,
             is_d_meals: isDMeals,
+            is_highway_tickets: isHighwayTickets,
+            is_parking_tickets: isParkingTickets,
+            pickup_district: fromDistrict || null,
+            pickup_village: fromVillage.trim() || null,
+            dropoff_district: toDistrict || null,
+            dropoff_village: toVillage.trim() || null,
             ...buildMultiStopCustomFields(),
           },
           updated_at: new Date().toISOString(),
@@ -1805,17 +1906,37 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
     }
   };
 
-  // Save ALL current booking details to DB AND send WhatsApp summary to Customer (locks order against accidental edits)
-  const handleSendToCustomer = async (
+  // Save ALL current booking details to DB AND send WhatsApp summary to Customer(s)
+  const openSendCustomerModal = (
     vehicleCategory: string,
     variationName: string,
     fare: number
   ) => {
-    const cleanCustomerPhone = (order.whatsapp_phone || order.customer_phone || "").trim();
-    if (!cleanCustomerPhone) {
+    if (!validateRequiredDistricts()) return;
+    const defaultPhone = (order.whatsapp_phone || order.customer_phone || "").trim();
+    setCustomerSendNumbers([defaultPhone]);
+    setPendingSendPayload({ vehicleCategory, variationName, fare });
+    setShowSendCustomerModal(true);
+  };
+
+  const handleSendToCustomer = async (
+    vehicleCategory: string,
+    variationName: string,
+    fare: number,
+    targetPhones?: string[]
+  ) => {
+    if (!validateRequiredDistricts()) return;
+    const phonesToSend = (targetPhones && targetPhones.length > 0
+      ? targetPhones
+      : [(order.whatsapp_phone || order.customer_phone || "").trim()]
+    )
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+
+    if (phonesToSend.length === 0) {
       toast({
         title: "Customer Phone Missing",
-        description: "No WhatsApp phone number found for this customer.",
+        description: "Please enter at least one valid WhatsApp phone number.",
         variant: "destructive",
       });
       return;
@@ -1870,6 +1991,7 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
           scheduled_time: combinedScheduledTime,
           total_fare: effectiveFare,
           vehicle_type: vehicleLabel,
+          special_instructions: specialInstructions.trim() || null,
           custom_fields: {
             ...(order.custom_fields || {}),
             vehicle_model_id: selectedModelIdForSave,
@@ -1893,6 +2015,12 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
             is_peak_season: isPeakSeason,
             is_d_accommodation: isDAccommodation,
             is_d_meals: isDMeals,
+            is_highway_tickets: isHighwayTickets,
+            is_parking_tickets: isParkingTickets,
+            pickup_district: fromDistrict || null,
+            pickup_village: fromVillage.trim() || null,
+            dropoff_district: toDistrict || null,
+            dropoff_village: toVillage.trim() || null,
             ...buildMultiStopCustomFields(),
           },
           updated_at: new Date().toISOString(),
@@ -1905,6 +2033,7 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
       const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
       const routeBlock = buildRouteMessageBlock();
 
+      const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
       const customerSummaryMsg = `🔴🟠🟢*Ceylon Central Cabs* 🚖
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
@@ -1914,26 +2043,28 @@ ${routeBlock}
 ${vIcon} *Vehicle:* ${vehicleLabel}
 💰 *Estimated Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
-📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}
+📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${notesLine}
 ━━━━━━━━━━━━━━━━━━━━
 Please reply *OK* to confirm this booking summary so we can assign a driver for you! 🙏
 📞 *Hotline:* 0775996191`;
 
-      const { error } = await supabase.functions.invoke("send-whatsapp-central_cab", {
-        body: {
-          to: cleanCustomerPhone,
-          message: customerSummaryMsg,
-        },
-      });
-
-      if (error) throw error;
+      for (const phone of phonesToSend) {
+        const { error } = await supabase.functions.invoke("send-whatsapp-central_cab", {
+          body: {
+            to: phone,
+            message: customerSummaryMsg,
+          },
+        });
+        if (error) throw error;
+      }
 
       // 3. LOCK order against accidental edits (requires explicit permission dialog to edit again)
       setIsLockedForEdit(true);
+      setShowSendCustomerModal(false);
 
       toast({
         title: "✅ Saved & Sent to Customer!",
-        description: `Order #${order.order_code} saved to database, sent to ${order.customer_name} (${cleanCustomerPhone}), and locked for editing.`,
+        description: `Order #${order.order_code} saved & sent to ${phonesToSend.join(", ")}.`,
       });
       onOrderUpdated();
     } catch (err: any) {
@@ -2005,6 +2136,12 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             is_peak_season: isPeakSeason,
             is_d_accommodation: isDAccommodation,
             is_d_meals: isDMeals,
+            is_highway_tickets: isHighwayTickets,
+            is_parking_tickets: isParkingTickets,
+            pickup_district: fromDistrict || null,
+            pickup_village: fromVillage.trim() || null,
+            dropoff_district: toDistrict || null,
+            dropoff_village: toVillage.trim() || null,
             ...buildMultiStopCustomFields(),
           },
           updated_at: new Date().toISOString(),
@@ -2051,6 +2188,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
     variationName: string,
     fare: number
   ) => {
+    if (!validateRequiredDistricts()) return;
     if (isCancelled) {
       toast({
         title: "Order Cancelled",
@@ -2618,13 +2756,16 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                       onChange={(e) => {
                         const d = e.target.value;
                         setFromDistrict(d);
-                        const combined = buildDistrictVillageLocation(d, fromVillage);
-                        if (combined) handleFromChange(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(fromLoc) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(fromLoc);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(d, fromVillage);
+                          if (combined) handleFromChange(combined);
+                        }
                       }}
                       className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                      title="Select Pickup District (works even without village)"
+                      title="Select Pickup District (Required)"
                     >
-                      <option value="">District (දිස්ත්‍රික්කය)</option>
+                      <option value="">District (දිස්ත්‍රික්කය) *</option>
                       {SRI_LANKA_DISTRICTS.map((dist) => (
                         <option key={dist} value={dist}>
                           {dist}
@@ -2636,8 +2777,11 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                       onChange={(e) => {
                         const v = e.target.value;
                         setFromVillage(v);
-                        const combined = buildDistrictVillageLocation(fromDistrict, v);
-                        if (combined) handleFromChange(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(fromLoc) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(fromLoc);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(fromDistrict, v);
+                          if (combined) handleFromChange(combined);
+                        }
                       }}
                       placeholder="Town / Village (ගම - Optional)"
                       className="h-7 text-[11px]"
@@ -2686,13 +2830,16 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                       onChange={(e) => {
                         const d = e.target.value;
                         setToDistrict(d);
-                        const combined = buildDistrictVillageLocation(d, toVillage);
-                        if (combined) handleToChange(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(toLoc) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(toLoc);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(d, toVillage);
+                          if (combined) handleToChange(combined);
+                        }
                       }}
                       className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                      title="Select Drop-off District (works even without village)"
+                      title="Select Drop-off District (Required)"
                     >
-                      <option value="">District (දිස්ත්‍රික්කය)</option>
+                      <option value="">District (දිස්ත්‍රික්කය) *</option>
                       {SRI_LANKA_DISTRICTS.map((dist) => (
                         <option key={dist} value={dist}>
                           {dist}
@@ -2704,8 +2851,11 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                       onChange={(e) => {
                         const v = e.target.value;
                         setToVillage(v);
-                        const combined = buildDistrictVillageLocation(toDistrict, v);
-                        if (combined) handleToChange(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(toLoc) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(toLoc);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(toDistrict, v);
+                          if (combined) handleToChange(combined);
+                        }
                       }}
                       placeholder="Town / Village (ගම - Optional)"
                       className="h-7 text-[11px]"
@@ -2773,8 +2923,11 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                       onChange={(e) => {
                         const v = e.target.value;
                         setFromVillage(v);
-                        const combined = buildDistrictVillageLocation(fromDistrict, v);
-                        if (combined) handleFromChange(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(fromLoc) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(fromLoc);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(fromDistrict, v);
+                          if (combined) handleFromChange(combined);
+                        }
                       }}
                       placeholder="Town / Village (ගම)"
                       className="h-8 text-[11px]"
@@ -3270,6 +3423,39 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 />
                 <span>D-Meals (−)</span>
               </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 px-2 py-1 rounded border border-indigo-200 dark:border-indigo-800/50">
+                <Checkbox
+                  checked={isHighwayTickets}
+                  onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
+                    setIsHighwayTickets(!!v);
+                  }}
+                />
+                <span>Highway Tickets (Customer Pays)</span>
+              </label>
+
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 px-2 py-1 rounded border border-indigo-200 dark:border-indigo-800/50">
+                <Checkbox
+                  checked={isParkingTickets}
+                  onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
+                    setIsParkingTickets(!!v);
+                  }}
+                />
+                <span>Parking Tickets (Customer Pays)</span>
+              </label>
+            </div>
+
+            {/* Special Instructions / Note (shown in Hire Summary & Customer Summary) */}
+            <div className="flex items-center gap-2 pt-1">
+              <Label className="text-[11px] font-bold text-muted-foreground shrink-0">📝 Note:</Label>
+              <Input
+                value={specialInstructions}
+                onChange={(e) => setSpecialInstructions(e.target.value)}
+                placeholder="Special instructions / note (included in summary)..."
+                className="h-7 text-xs bg-background"
+              />
             </div>
 
             {/* Multi-day Overnight Driver Charges Bar (Days - 1 Nights) */}
@@ -3592,6 +3778,13 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                   });
                 }}
                 selectedVariationId={currentSelectedId}
+                onSelectVehicleNameOnly={(id) => {
+                  hasUserEditedPricingRef.current = true;
+                  setSelectedVarIds((prev) => {
+                    const nextId = prev[activeVehicleCategory] === id ? "" : id;
+                    return { ...prev, [activeVehicleCategory]: nextId };
+                  });
+                }}
                 onSelectVariation={(id) => {
                   hasUserEditedPricingRef.current = true;
                   setSelectedVarIds((prev) => {
@@ -3663,7 +3856,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 }
                 isSavingOnly={isSavingOnly}
                 onSendCustomer={() =>
-                  handleSendToCustomer(
+                  openSendCustomerModal(
                     activeMeta.label,
                     currentVariationName,
                     currentPrice
@@ -3680,6 +3873,81 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             );
           })()}
         </div>
+
+        {/* Save & Send Customer Multi-Number Dialog */}
+        <Dialog open={showSendCustomerModal} onOpenChange={setShowSendCustomerModal}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold flex items-center gap-2">
+                <MessageSquare className="h-4 w-4 text-blue-600" />
+                Save & Send Summary to Customer
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Review or edit the customer WhatsApp number(s) for Order #{order.order_code}. You can add extra numbers using +.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2 py-2">
+              {customerSendNumbers.map((num, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <Input
+                    value={num}
+                    onChange={(e) => {
+                      const next = [...customerSendNumbers];
+                      next[idx] = e.target.value;
+                      setCustomerSendNumbers(next);
+                    }}
+                    placeholder="e.g. 94771234567"
+                    className="h-8 text-xs font-mono"
+                  />
+                  {customerSendNumbers.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setCustomerSendNumbers((prev) => prev.filter((_, i) => i !== idx))}
+                      className="h-8 w-8 p-0 text-destructive"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCustomerSendNumbers((prev) => [...prev, ""])}
+                className="h-7 text-xs gap-1"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Another Number
+              </Button>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowSendCustomerModal(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={isSendingCustomer}
+                onClick={() => {
+                  if (pendingSendPayload) {
+                    handleSendToCustomer(
+                      pendingSendPayload.vehicleCategory,
+                      pendingSendPayload.variationName,
+                      pendingSendPayload.fare,
+                      customerSendNumbers
+                    );
+                  }
+                }}
+                className="bg-blue-600 hover:bg-blue-700 text-white"
+              >
+                {isSendingCustomer ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : null}
+                OK & Send
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Locked Notice Dialog (Info-Only — NO Unlock button here! Admin must click dedicated Unlock button) */}
         <AlertDialog open={showUnlockDialog} onOpenChange={setShowUnlockDialog}>
@@ -3746,6 +4014,7 @@ interface VehicleDispatchSectionProps {
   setVariations: React.Dispatch<React.SetStateAction<VehicleVariation[]>>;
   selectedVariationId: string;
   onSelectVariation: (id: string) => void;
+  onSelectVehicleNameOnly?: (id: string) => void;
   currentPrice: number;
   onChangePrice: (val: number) => void;
   hireMessage: string;
@@ -3769,6 +4038,7 @@ function VehicleDispatchSection({
   setVariations,
   selectedVariationId,
   onSelectVariation,
+  onSelectVehicleNameOnly,
   currentPrice,
   onChangePrice,
   hireMessage,
@@ -3825,19 +4095,52 @@ function VehicleDispatchSection({
                     : "bg-white/70 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 hover:border-slate-300"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    Variation {idx + 1}: {v.name}
-                  </span>
-                  <div
-                    className={`h-4 w-4 rounded-full border flex items-center justify-center transition-colors ${
+                <div className="flex items-center justify-between gap-2">
+                  {isSelected ? (
+                    <Input
+                      type="text"
+                      value={v.name}
+                      readOnly={isLockedForEdit}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isLockedForEdit && onRequestUnlock) onRequestUnlock();
+                      }}
+                      onChange={(e) => {
+                        const newName = e.target.value;
+                        setVariations((prev) =>
+                          prev.map((item) => (item.id === v.id ? { ...item, name: newName } : item))
+                        );
+                      }}
+                      className="h-7 text-xs font-bold bg-background flex-1"
+                    />
+                  ) : (
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      Variation {idx + 1}: {v.name}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isLockedForEdit && onRequestUnlock) {
+                        onRequestUnlock();
+                        return;
+                      }
+                      if (onSelectVehicleNameOnly) {
+                        onSelectVehicleNameOnly(v.id);
+                      } else {
+                        onSelectVariation(v.id);
+                      }
+                    }}
+                    title="Select vehicle name only (keep current fare)"
+                    className={`h-4 w-4 shrink-0 rounded-full border flex items-center justify-center transition-colors ${
                       isSelected
                         ? "bg-primary border-primary text-white"
-                        : "border-slate-300 dark:border-slate-600"
+                        : "border-slate-300 dark:border-slate-600 hover:border-primary"
                     }`}
                   >
                     {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
-                  </div>
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-1.5 pt-1">

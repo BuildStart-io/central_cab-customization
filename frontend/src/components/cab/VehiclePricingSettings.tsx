@@ -78,61 +78,97 @@ export interface VehiclePricing {
   auto_average_models?: boolean;
 }
 
+export interface VehicleRateOverride {
+  fixed: number;
+  per_km: number;
+}
+
 export interface TripConditionSurcharges {
   ac_extra_charge: number;
   ac_rate_per_km: number;
+  ac_by_vehicle?: Record<string, VehicleRateOverride>;
+  non_ac_discount_charge?: number;
+  non_ac_rate_per_km?: number;
+  non_ac_by_vehicle?: Record<string, VehicleRateOverride>;
   highroof_extra_charge: number;
   mountain_area_extra_charge: number;
   country_area_extra_charge: number;
   peak_season_extra_charge: number;
   driver_accommodation_per_day: number;
   driver_meals_per_day: number;
+  highway_tickets_charge?: number;
+  highway_tickets_rate_per_km?: number;
+  highway_tickets_by_vehicle?: Record<string, VehicleRateOverride>;
+  parking_tickets_charge?: number;
+  parking_tickets_rate_per_km?: number;
+  parking_tickets_by_vehicle?: Record<string, VehicleRateOverride>;
   round_trip_multiplier: number;
   // Admin default auto-apply toggles (when ticked, auto-applied in Bot price check & default-checked in booking forms)
   auto_apply_ac?: boolean;
+  auto_apply_non_ac?: boolean;
   auto_apply_highroof?: boolean;
   auto_apply_mountain?: boolean;
   auto_apply_country?: boolean;
   auto_apply_peak_season?: boolean;
   auto_apply_driver_accommodation?: boolean;
   auto_apply_driver_meals?: boolean;
+  auto_apply_highway_tickets?: boolean;
+  auto_apply_parking_tickets?: boolean;
   // Target vehicle categories / models (e.g. "car", "van", "van:kdh_highroof") each surcharge applies to
   ac_vehicles?: string[];
+  non_ac_vehicles?: string[];
   highroof_vehicles?: string[];
   mountain_vehicles?: string[];
   country_vehicles?: string[];
   peak_season_vehicles?: string[];
   driver_accommodation_vehicles?: string[];
   driver_meals_vehicles?: string[];
+  highway_tickets_vehicles?: string[];
+  parking_tickets_vehicles?: string[];
 }
 
 export type SurchargeVehiclesField =
   | "ac_vehicles"
+  | "non_ac_vehicles"
   | "highroof_vehicles"
   | "mountain_vehicles"
   | "country_vehicles"
   | "peak_season_vehicles"
   | "driver_accommodation_vehicles"
-  | "driver_meals_vehicles";
+  | "driver_meals_vehicles"
+  | "highway_tickets_vehicles"
+  | "parking_tickets_vehicles";
 
 export const DEFAULT_SURCHARGES: TripConditionSurcharges = {
   ac_extra_charge: 1000,
   ac_rate_per_km: 0,
+  non_ac_discount_charge: 1000,
+  non_ac_rate_per_km: 0,
   highroof_extra_charge: 1500,
   mountain_area_extra_charge: 2000,
   country_area_extra_charge: 1000,
   peak_season_extra_charge: 5000,
   driver_accommodation_per_day: 2500,
   driver_meals_per_day: 1500,
+  highway_tickets_charge: 0,
+  highway_tickets_rate_per_km: 0,
+  parking_tickets_charge: 0,
+  parking_tickets_rate_per_km: 0,
   round_trip_multiplier: 2.0,
   auto_apply_ac: false,
+  auto_apply_non_ac: false,
   auto_apply_highroof: false,
   auto_apply_mountain: false,
   auto_apply_country: false,
   auto_apply_peak_season: false,
   auto_apply_driver_accommodation: false,
   auto_apply_driver_meals: false,
+  auto_apply_highway_tickets: true,
+  auto_apply_parking_tickets: true,
   ac_vehicles: ["car", "van", "bus"],
+  non_ac_vehicles: ["car", "van", "bus"],
+  highway_tickets_vehicles: ["car", "van", "lorry", "bus"],
+  parking_tickets_vehicles: ["car", "van", "lorry", "bus"],
   highroof_vehicles: ["van"],
   mountain_vehicles: ["car", "van", "lorry", "bus"],
   country_vehicles: ["car", "van", "lorry", "bus"],
@@ -156,6 +192,28 @@ export function isSurchargeApplicableToVehicle(
   if (allowed.includes(vehicleSettingsKey)) return true;
   if (modelId && allowed.includes(`${vehicleSettingsKey}:${modelId}`)) return true;
   return false;
+}
+
+/**
+ * Compute condition charge (fixed + per-KM * distanceKm) using per-vehicle override if configured,
+ * falling back to the global fixed & per-KM defaults.
+ */
+export function computeConditionCharge(
+  surcharges: Partial<TripConditionSurcharges> | undefined,
+  byVehicleField: "ac_by_vehicle" | "non_ac_by_vehicle" | "highway_tickets_by_vehicle" | "parking_tickets_by_vehicle",
+  globalFixed: number,
+  globalPerKm: number,
+  vehicleSettingsKey: string,
+  modelId: string | undefined,
+  distanceKm: number
+): number {
+  const byVeh = surcharges?.[byVehicleField];
+  const override =
+    (modelId && byVeh?.[`${vehicleSettingsKey}:${modelId}`]) ||
+    byVeh?.[vehicleSettingsKey];
+  const fixed = override ? Number(override.fixed) || 0 : Number(globalFixed) || 0;
+  const perKm = override ? Number(override.per_km) || 0 : Number(globalPerKm) || 0;
+  return fixed + perKm * Math.max(0, Number(distanceKm) || 0);
 }
 
 export type PricingConfigMap = Record<string, any>;
@@ -1694,6 +1752,275 @@ export default function VehiclePricingSettings() {
                   }))
                 }
               />
+              <PerVehicleRateOverrides
+                pricing={pricing}
+                byVehicle={pricing._surcharges?.ac_by_vehicle}
+                title="Per-Vehicle A/C Rates (Optional Override)"
+                onChange={(next) =>
+                  setPricing((prev) => ({
+                    ...prev,
+                    _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, ac_by_vehicle: next },
+                  }))
+                }
+              />
+            </CardContent>
+          </Card>
+
+          <Card className="border border-sky-200 dark:border-sky-800/60 bg-sky-50/30 dark:bg-sky-950/10 shadow-sm">
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-bold flex items-center gap-2 text-sky-900 dark:text-sky-200">
+                    🌬️ Non-AC Discount (−) from Middle / Normal Rate
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Deducted from the Normal middle rate when Non-AC is selected (e.g. Normal Rs 5,000 → Non-AC Rs 3,000).
+                  </CardDescription>
+                </div>
+                <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer bg-sky-100 dark:bg-sky-900/50 border border-sky-300 dark:border-sky-700 px-2.5 py-1 rounded-md text-sky-900 dark:text-sky-200">
+                  <Checkbox
+                    checked={Boolean(pricing._surcharges?.auto_apply_non_ac)}
+                    onCheckedChange={(v) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          auto_apply_non_ac: !!v,
+                        },
+                      }))
+                    }
+                  />
+                  <span>Default Non-AC (−)</span>
+                </label>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Fixed Non-AC Reduction (− LKR)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="50"
+                    value={pricing._surcharges?.non_ac_discount_charge ?? DEFAULT_SURCHARGES.non_ac_discount_charge ?? 1000}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          non_ac_discount_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
+                    placeholder="1000"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Per KM Non-AC Reduction (− LKR / km)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="5"
+                    value={pricing._surcharges?.non_ac_rate_per_km ?? DEFAULT_SURCHARGES.non_ac_rate_per_km ?? 0}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          non_ac_rate_per_km: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
+                    placeholder="0"
+                  />
+                </div>
+              </div>
+              <SurchargeVehiclePicker
+                pricing={pricing}
+                selected={pricing._surcharges?.non_ac_vehicles ?? DEFAULT_SURCHARGES.non_ac_vehicles ?? []}
+                onChange={(next) =>
+                  setPricing((prev) => ({
+                    ...prev,
+                    _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, non_ac_vehicles: next },
+                  }))
+                }
+              />
+              <PerVehicleRateOverrides
+                pricing={pricing}
+                byVehicle={pricing._surcharges?.non_ac_by_vehicle}
+                title="Per-Vehicle Non-AC Reduction Rates (Optional Override)"
+                onChange={(next) =>
+                  setPricing((prev) => ({
+                    ...prev,
+                    _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, non_ac_by_vehicle: next },
+                  }))
+                }
+              />
+            </CardContent>
+          </Card>
+
+          <Card className="border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/30 dark:bg-indigo-950/10 shadow-sm">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-bold flex items-center gap-2 text-indigo-900 dark:text-indigo-200">
+                🛣️ Highway Tickets & Parking Tickets (Customer Pays)
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Ticked by default in bookings. When unticked by admin, the configured Fixed + Per-KM amount is reduced from the fare.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2 p-3 rounded-lg border bg-white/70 dark:bg-slate-900/50">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-bold">🛣️ Highway Tickets</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-indigo-700 dark:text-indigo-300">
+                      <Checkbox
+                        checked={pricing._surcharges?.auto_apply_highway_tickets ?? true}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, auto_apply_highway_tickets: !!v },
+                          }))
+                        }
+                      />
+                      <span>Default Ticked</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Fixed (LKR)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="50"
+                        value={pricing._surcharges?.highway_tickets_charge ?? 0}
+                        onChange={(e) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highway_tickets_charge: Math.max(0, Number(e.target.value) || 0) },
+                          }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Per KM (LKR/km)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="5"
+                        value={pricing._surcharges?.highway_tickets_rate_per_km ?? 0}
+                        onChange={(e) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highway_tickets_rate_per_km: Math.max(0, Number(e.target.value) || 0) },
+                          }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.highway_tickets_vehicles ?? DEFAULT_SURCHARGES.highway_tickets_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highway_tickets_vehicles: next },
+                      }))
+                    }
+                  />
+                  <PerVehicleRateOverrides
+                    pricing={pricing}
+                    byVehicle={pricing._surcharges?.highway_tickets_by_vehicle}
+                    title="Per-Vehicle Highway Ticket Rates"
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highway_tickets_by_vehicle: next },
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="space-y-2 p-3 rounded-lg border bg-white/70 dark:bg-slate-900/50">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-bold">🅿️ Parking Tickets</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-indigo-700 dark:text-indigo-300">
+                      <Checkbox
+                        checked={pricing._surcharges?.auto_apply_parking_tickets ?? true}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, auto_apply_parking_tickets: !!v },
+                          }))
+                        }
+                      />
+                      <span>Default Ticked</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Fixed (LKR)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="50"
+                        value={pricing._surcharges?.parking_tickets_charge ?? 0}
+                        onChange={(e) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, parking_tickets_charge: Math.max(0, Number(e.target.value) || 0) },
+                          }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Per KM (LKR/km)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="5"
+                        value={pricing._surcharges?.parking_tickets_rate_per_km ?? 0}
+                        onChange={(e) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, parking_tickets_rate_per_km: Math.max(0, Number(e.target.value) || 0) },
+                          }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.parking_tickets_vehicles ?? DEFAULT_SURCHARGES.parking_tickets_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, parking_tickets_vehicles: next },
+                      }))
+                    }
+                  />
+                  <PerVehicleRateOverrides
+                    pricing={pricing}
+                    byVehicle={pricing._surcharges?.parking_tickets_by_vehicle}
+                    title="Per-Vehicle Parking Ticket Rates"
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, parking_tickets_by_vehicle: next },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
             </CardContent>
           </Card>
 
@@ -2176,6 +2503,111 @@ export default function VehiclePricingSettings() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+// Collapsible Per-Vehicle Fixed & Per-KM Rate Overrides for AC, Non-AC, Highway & Parking Tickets
+function PerVehicleRateOverrides({
+  pricing,
+  byVehicle,
+  title,
+  onChange,
+}: {
+  pricing: PricingConfigMap;
+  byVehicle?: Record<string, VehicleRateOverride>;
+  title: string;
+  onChange: (next: Record<string, VehicleRateOverride>) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  const vehicleCategories = Object.keys(pricing)
+    .filter(
+      (k) =>
+        k !== "_surcharges" &&
+        !k.startsWith("delivery_") &&
+        k !== "rent_a_car" &&
+        k !== "driver_hire" &&
+        pricing[k] &&
+        typeof pricing[k] === "object"
+    )
+    .map((key) => ({
+      key,
+      label: pricing[key]?.label || key,
+      icon: pricing[key]?.icon || "🚗",
+    }));
+
+  const current = byVehicle || {};
+  const overrideCount = Object.keys(current).length;
+
+  const updateVehicleRate = (vehKey: string, field: "fixed" | "per_km", val: number) => {
+    const existing = current[vehKey] || { fixed: 0, per_km: 0 };
+    const updated = { ...existing, [field]: Math.max(0, val) };
+    onChange({ ...current, [vehKey]: updated });
+  };
+
+  const clearVehicleRate = (vehKey: string) => {
+    const copy = { ...current };
+    delete copy[vehKey];
+    onChange(copy);
+  };
+
+  return (
+    <div className="pt-1.5 border-t border-dashed">
+      <button
+        type="button"
+        onClick={() => setExpanded((p) => !p)}
+        className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-1"
+      >
+        <span>{expanded ? "▾" : "▸"} {title}</span>
+        {overrideCount > 0 && (
+          <span className="px-1.5 py-0.2 rounded-full bg-primary/10 text-primary text-[10px] font-bold">
+            {overrideCount} custom
+          </span>
+        )}
+      </button>
+      {expanded && (
+        <div className="mt-2 space-y-1.5 max-h-56 overflow-y-auto pr-1">
+          {vehicleCategories.map((cat) => {
+            const ov = current[cat.key];
+            return (
+              <div key={cat.key} className="grid grid-cols-12 items-center gap-1.5 text-[11px] bg-background/80 p-1.5 rounded border">
+                <span className="col-span-5 font-medium truncate">
+                  {cat.icon} {cat.label}
+                </span>
+                <Input
+                  type="number"
+                  min="0"
+                  placeholder="Fixed"
+                  value={ov ? ov.fixed : ""}
+                  onChange={(e) => updateVehicleRate(cat.key, "fixed", Number(e.target.value) || 0)}
+                  className="col-span-3 h-7 text-[11px] px-1.5"
+                />
+                <Input
+                  type="number"
+                  min="0"
+                  placeholder="/KM"
+                  value={ov ? ov.per_km : ""}
+                  onChange={(e) => updateVehicleRate(cat.key, "per_km", Number(e.target.value) || 0)}
+                  className="col-span-3 h-7 text-[11px] px-1.5"
+                />
+                {ov ? (
+                  <button
+                    type="button"
+                    onClick={() => clearVehicleRate(cat.key)}
+                    className="col-span-1 text-[10px] text-destructive hover:underline font-bold"
+                    title="Reset to global default"
+                  >
+                    ✕
+                  </button>
+                ) : (
+                  <span className="col-span-1" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

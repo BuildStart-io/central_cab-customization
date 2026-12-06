@@ -41,6 +41,7 @@ import {
   DEFAULT_PRICING,
   DEFAULT_SURCHARGES,
   isSurchargeApplicableToVehicle,
+  computeConditionCharge,
   VehiclePricing,
   VehicleModel,
   PricingConfigMap,
@@ -182,6 +183,8 @@ export default function CreateManualOrderModal({
   const [isPeakSeason, setIsPeakSeason] = useState(false);
   const [isDAccommodation, setIsDAccommodation] = useState(false);
   const [isDMeals, setIsDMeals] = useState(false);
+  const [isHighwayTickets, setIsHighwayTickets] = useState(true);
+  const [isParkingTickets, setIsParkingTickets] = useState(true);
   const [specialInstructions, setSpecialInstructions] = useState("");
 
   // Submitting
@@ -238,13 +241,15 @@ export default function CreateManualOrderModal({
           // Apply Admin Settings Auto-Apply defaults for fresh booking
           const sc = merged._surcharges;
           setIsAc(Boolean(sc.auto_apply_ac));
-          setIsNonAc(false);
+          setIsNonAc(Boolean(sc.auto_apply_non_ac) && !Boolean(sc.auto_apply_ac));
           setIsHighroof(Boolean(sc.auto_apply_highroof));
           setIsMountainArea(Boolean(sc.auto_apply_mountain));
           setIsCountryArea(Boolean(sc.auto_apply_country));
           setIsPeakSeason(Boolean(sc.auto_apply_peak_season));
           setIsDAccommodation(Boolean(sc.auto_apply_driver_accommodation));
           setIsDMeals(Boolean(sc.auto_apply_driver_meals));
+          setIsHighwayTickets(sc.auto_apply_highway_tickets ?? true);
+          setIsParkingTickets(sc.auto_apply_parking_tickets ?? true);
         }
       } catch (err) {
         console.warn("Failed to load cab_pricing in CreateManualOrderModal:", err);
@@ -371,12 +376,50 @@ export default function CreateManualOrderModal({
       calculated = Math.max(0, calculated - discount);
     }
 
-    // Condition & Terrain Surcharges (+) — scoped strictly to vehicles/models enabled in Admin Settings
+    // Condition & Terrain Surcharges (+) and Non-AC / Ticket Reductions (−)
     const modelId = activeModel?.id;
     if (isAc && isSurchargeApplicableToVehicle(surcharges, "ac_vehicles", selectedVehicleKey, modelId)) {
-      const fixedAc = Number(surcharges?.ac_extra_charge ?? 1000);
-      const perKmAc = Number(surcharges?.ac_rate_per_km ?? 0);
-      calculated += fixedAc + perKmAc * effectiveDistance;
+      calculated += computeConditionCharge(
+        surcharges,
+        "ac_by_vehicle",
+        Number(surcharges?.ac_extra_charge ?? 1000),
+        Number(surcharges?.ac_rate_per_km ?? 0),
+        selectedVehicleKey,
+        modelId,
+        effectiveDistance
+      );
+    } else if (isNonAc && isSurchargeApplicableToVehicle(surcharges, "non_ac_vehicles", selectedVehicleKey, modelId)) {
+      calculated -= computeConditionCharge(
+        surcharges,
+        "non_ac_by_vehicle",
+        Number(surcharges?.non_ac_discount_charge ?? 1000),
+        Number(surcharges?.non_ac_rate_per_km ?? 0),
+        selectedVehicleKey,
+        modelId,
+        effectiveDistance
+      );
+    }
+    if (!isHighwayTickets && isSurchargeApplicableToVehicle(surcharges, "highway_tickets_vehicles", selectedVehicleKey, modelId)) {
+      calculated -= computeConditionCharge(
+        surcharges,
+        "highway_tickets_by_vehicle",
+        Number(surcharges?.highway_tickets_charge ?? 0),
+        Number(surcharges?.highway_tickets_rate_per_km ?? 0),
+        selectedVehicleKey,
+        modelId,
+        effectiveDistance
+      );
+    }
+    if (!isParkingTickets && isSurchargeApplicableToVehicle(surcharges, "parking_tickets_vehicles", selectedVehicleKey, modelId)) {
+      calculated -= computeConditionCharge(
+        surcharges,
+        "parking_tickets_by_vehicle",
+        Number(surcharges?.parking_tickets_charge ?? 0),
+        Number(surcharges?.parking_tickets_rate_per_km ?? 0),
+        selectedVehicleKey,
+        modelId,
+        effectiveDistance
+      );
     }
     if (isHighroof && isSurchargeApplicableToVehicle(surcharges, "highroof_vehicles", selectedVehicleKey, modelId)) {
       calculated += Number(surcharges?.highroof_extra_charge ?? 1500);
@@ -422,6 +465,9 @@ export default function CreateManualOrderModal({
     tripType,
     isFareOverridden,
     isAc,
+    isNonAc,
+    isHighwayTickets,
+    isParkingTickets,
     isHighroof,
     isMountainArea,
     isCountryArea,
@@ -680,6 +726,15 @@ export default function CreateManualOrderModal({
       return;
     }
 
+    if (!pickupDistrict) {
+      toast({
+        title: "Pickup District Required",
+        description: "Please select the Pickup District (දිස්ත්‍රික්කය) before creating the order.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     const validMultiStops = stops.filter((s) => s.address.trim().length > 0);
     if (isMultiStop) {
       if (validMultiStops.length < 2) {
@@ -692,6 +747,13 @@ export default function CreateManualOrderModal({
       }
     } else if (serviceType !== "rent_a_car" && !dropoffAddress.trim()) {
       toast({ title: "Drop-off Location Required", description: "Please provide a drop-off location.", variant: "destructive" });
+      return;
+    } else if (serviceType !== "rent_a_car" && !dropoffDistrict) {
+      toast({
+        title: "Drop-off District Required",
+        description: "Please select the Drop-off District (දිස්ත්‍රික්කය) before creating the order.",
+        variant: "destructive",
+      });
       return;
     }
 
@@ -775,6 +837,12 @@ export default function CreateManualOrderModal({
         is_peak_season: isPeakSeason,
         is_d_accommodation: isDAccommodation,
         is_d_meals: isDMeals,
+        is_highway_tickets: isHighwayTickets,
+        is_parking_tickets: isParkingTickets,
+        pickup_district: pickupDistrict || null,
+        pickup_village: pickupVillage.trim() || null,
+        dropoff_district: dropoffDistrict || null,
+        dropoff_village: dropoffVillage.trim() || null,
         is_multi_stop: isMultiStop,
         stops: isMultiStop
           ? validMultiStops.map((s) => ({
@@ -847,18 +915,29 @@ export default function CreateManualOrderModal({
 
         const val = sysSetting?.value || {};
         const adminNumbers = new Set<string>();
-        if (val.admin_phone) adminNumbers.add(String(val.admin_phone).trim());
+        [
+          val.admin_phone,
+          val.admin_whatsapp_number,
+          val.hire_admin_number,
+          val.rent_admin_number,
+          val.driver_hire_admin_number,
+        ].forEach((n) => {
+          if (n && String(n).trim()) adminNumbers.add(String(n).trim());
+        });
         if (Array.isArray(val.admin_whatsapp_numbers)) {
           val.admin_whatsapp_numbers.forEach((n: any) => {
             if (n && String(n).trim()) adminNumbers.add(String(n).trim());
           });
         }
 
+        const pickupDistrictTag = pickupDistrict ? ` (${pickupDistrict}${pickupVillage.trim() ? `, ${pickupVillage.trim()}` : ""})` : "";
+        const dropoffDistrictTag = dropoffDistrict ? ` (${dropoffDistrict}${dropoffVillage.trim() ? `, ${dropoffVillage.trim()}` : ""})` : "";
         const routeSummaryAdmin = isMultiStop && routeLegs.length > 0
-          ? `📍 *From:* ${pickupAddress.trim()}\n🗺️ *Multi-Stop Route (${validMultiStops.length} Stops):*\n${routeLegs.map((l, i) => (l.is_return_leg ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distance_km} km)` : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`)).join("\n")}`
-          : `📍 *From:* ${pickupAddress.trim()}\n🏁 *To:* ${finalDropoffAddress}`;
+          ? `📍 *From:* ${pickupAddress.trim()}${pickupDistrictTag}\n🗺️ *Multi-Stop Route (${validMultiStops.length} Stops):*\n${routeLegs.map((l, i) => (l.is_return_leg ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distance_km} km)` : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`)).join("\n")}`
+          : `📍 *From:* ${pickupAddress.trim()}${pickupDistrictTag}\n🏁 *To:* ${finalDropoffAddress}${dropoffDistrictTag}`;
 
-        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${finalCustomerName} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━`;
+        const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
+        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${finalCustomerName} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}${notesLine}\n━━━━━━━━━━━━━━━━━━━━`;
         for (const adminNum of adminNumbers) {
           if (adminNum) {
             supabase.functions
@@ -1102,13 +1181,16 @@ export default function CreateManualOrderModal({
                       onChange={(e) => {
                         const d = e.target.value;
                         setPickupDistrict(d);
-                        const combined = buildDistrictVillageLocation(d, pickupVillage);
-                        if (combined) setPickupAddress(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(pickupAddress) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(pickupAddress);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(d, pickupVillage);
+                          if (combined) setPickupAddress(combined);
+                        }
                       }}
                       className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                      title="Select Pickup District (works even without village)"
+                      title="Select Pickup District (Required)"
                     >
-                      <option value="">District (දිස්ත්‍රික්කය)</option>
+                      <option value="">District (දිස්ත්‍රික්කය) *</option>
                       {SRI_LANKA_DISTRICTS.map((dist) => (
                         <option key={dist} value={dist}>
                           {dist}
@@ -1120,8 +1202,11 @@ export default function CreateManualOrderModal({
                       onChange={(e) => {
                         const v = e.target.value;
                         setPickupVillage(v);
-                        const combined = buildDistrictVillageLocation(pickupDistrict, v);
-                        if (combined) setPickupAddress(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(pickupAddress) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(pickupAddress);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(pickupDistrict, v);
+                          if (combined) setPickupAddress(combined);
+                        }
                       }}
                       placeholder="Town / Village (ගම)"
                       className="h-7 text-[11px]"
@@ -1145,13 +1230,16 @@ export default function CreateManualOrderModal({
                       onChange={(e) => {
                         const d = e.target.value;
                         setDropoffDistrict(d);
-                        const combined = buildDistrictVillageLocation(d, dropoffVillage);
-                        if (combined) setDropoffAddress(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(dropoffAddress) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(dropoffAddress);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(d, dropoffVillage);
+                          if (combined) setDropoffAddress(combined);
+                        }
                       }}
                       className="h-7 rounded-md border border-input bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                      title="Select Drop-off District (works even without village)"
+                      title="Select Drop-off District (Required)"
                     >
-                      <option value="">District (දිස්ත්‍රික්කය)</option>
+                      <option value="">District (දිස්ත්‍රික්කය) *</option>
                       {SRI_LANKA_DISTRICTS.map((dist) => (
                         <option key={dist} value={dist}>
                           {dist}
@@ -1163,8 +1251,11 @@ export default function CreateManualOrderModal({
                       onChange={(e) => {
                         const v = e.target.value;
                         setDropoffVillage(v);
-                        const combined = buildDistrictVillageLocation(dropoffDistrict, v);
-                        if (combined) setDropoffAddress(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(dropoffAddress) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(dropoffAddress);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(dropoffDistrict, v);
+                          if (combined) setDropoffAddress(combined);
+                        }
                       }}
                       placeholder="Town / Village (ගම)"
                       className="h-7 text-[11px]"
@@ -1208,8 +1299,11 @@ export default function CreateManualOrderModal({
                       onChange={(e) => {
                         const v = e.target.value;
                         setPickupVillage(v);
-                        const combined = buildDistrictVillageLocation(pickupDistrict, v);
-                        if (combined) setPickupAddress(combined);
+                        const hasUrlOrCoords = /https?:\/\//i.test(pickupAddress) || /^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(pickupAddress);
+                        if (!hasUrlOrCoords) {
+                          const combined = buildDistrictVillageLocation(pickupDistrict, v);
+                          if (combined) setPickupAddress(combined);
+                        }
                       }}
                       placeholder="Town / Village (ගම)"
                       className="h-8 text-[11px]"
@@ -1813,6 +1907,14 @@ export default function CreateManualOrderModal({
                 <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-1 rounded border border-emerald-200 dark:border-emerald-800/50">
                   <Checkbox checked={isDMeals} onCheckedChange={(v) => setIsDMeals(!!v)} />
                   <span>D-Meals (−)</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 px-2 py-1 rounded border border-indigo-200 dark:border-indigo-800/50">
+                  <Checkbox checked={isHighwayTickets} onCheckedChange={(v) => setIsHighwayTickets(!!v)} />
+                  <span>Highway Tickets (Customer Pays)</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 px-2 py-1 rounded border border-indigo-200 dark:border-indigo-800/50">
+                  <Checkbox checked={isParkingTickets} onCheckedChange={(v) => setIsParkingTickets(!!v)} />
+                  <span>Parking Tickets (Customer Pays)</span>
                 </label>
               </div>
 
