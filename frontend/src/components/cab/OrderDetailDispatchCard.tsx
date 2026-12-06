@@ -427,18 +427,12 @@ function calculateModelFare(
   if (conditions?.isMoreDay) {
     const nights = Math.max(1, Number(conditions.multiDayNights) || 1);
     totalFare += nights * (accommPerNight + mealsPerNight);
+    // Deduct only when multi-day overnight charges were added and customer provides them
     if (conditions?.isDAccommodation) {
       totalFare -= nights * accommPerNight;
     }
     if (conditions?.isDMeals) {
       totalFare -= nights * mealsPerNight;
-    }
-  } else {
-    if (conditions?.isDAccommodation) {
-      totalFare -= accommPerNight;
-    }
-    if (conditions?.isDMeals) {
-      totalFare -= mealsPerNight;
     }
   }
 

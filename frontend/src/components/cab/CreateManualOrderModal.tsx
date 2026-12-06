@@ -400,19 +400,12 @@ export default function CreateManualOrderModal({
       const nights = Math.max(1, Number(multiDayNights) || 1);
       // Add driver accommodation + meals for all overnight nights (Days - 1)
       calculated += nights * (accommPerNight + mealsPerNight);
-      // Deduct if customer provides driver accommodation / meals
+      // Deduct only when multi-day overnight charges were added and customer provides them
       if (isDAccommodation) {
         calculated -= nights * accommPerNight;
       }
       if (isDMeals) {
         calculated -= nights * mealsPerNight;
-      }
-    } else {
-      if (isDAccommodation) {
-        calculated -= accommPerNight;
-      }
-      if (isDMeals) {
-        calculated -= mealsPerNight;
       }
     }
 
