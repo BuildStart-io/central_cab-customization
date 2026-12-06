@@ -766,6 +766,7 @@ export default function OrderDetailDispatchCard({
 
   // Send Customer quotation loading state + Multi-number modal + Default Edit Lock
   const [isSendingCustomer, setIsSendingCustomer] = useState(false);
+  const [nameOnlySelectedCats, setNameOnlySelectedCats] = useState<Record<string, boolean>>({});
   const [showSendCustomerModal, setShowSendCustomerModal] = useState(false);
   const [customerSendNumbers, setCustomerSendNumbers] = useState<string[]>([order.customer_phone || ""]);
   const [pendingSendPayload, setPendingSendPayload] = useState<{ vehicleCategory: string; variationName: string; fare: number } | null>(null);
@@ -1684,14 +1685,14 @@ export default function OrderDetailDispatchCard({
     return list.join(" • ");
   }, [isDAccommodation, isDMeals]);
 
-  // Helper to format route block for WhatsApp messages (supports both Single Drop & Multi-Stop legs + District labels)
+  // Helper to format route block for WhatsApp messages (supports both Single Drop & Multi-Stop legs + District labels before link)
   const buildRouteMessageBlock = () => {
     const validStops = stops.map((s) => s.text.trim()).filter(Boolean);
-    const fromDistrictTag = fromDistrict && !fromLoc.toLowerCase().includes(fromDistrict.toLowerCase())
-      ? ` (${fromDistrict}${fromVillage.trim() ? `, ${fromVillage.trim()}` : ""})`
+    const fromPrefix = fromDistrict && !fromLoc.toLowerCase().includes(fromDistrict.toLowerCase())
+      ? `${fromDistrict}${fromVillage.trim() ? `, ${fromVillage.trim()}` : ""} — `
       : "";
-    const toDistrictTag = toDistrict && !toLoc.toLowerCase().includes(toDistrict.toLowerCase())
-      ? ` (${toDistrict}${toVillage.trim() ? `, ${toVillage.trim()}` : ""})`
+    const toPrefix = toDistrict && !toLoc.toLowerCase().includes(toDistrict.toLowerCase())
+      ? `${toDistrict}${toVillage.trim() ? `, ${toVillage.trim()}` : ""} — `
       : "";
 
     if (isMultiStop && validStops.length >= 2) {
@@ -1703,12 +1704,12 @@ export default function OrderDetailDispatchCard({
               : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`
           )
           .join("\n");
-        return `📍 *From:* ${fromLoc || "N/A"}${fromDistrictTag}\n🗺️ *Multi-Stop Route (${validStops.length} Stops):*\n${legLines}`;
+        return `📍 *From:* ${fromPrefix}${fromLoc || "N/A"}\n🗺️ *Multi-Stop Route (${validStops.length} Stops):*\n${legLines}`;
       }
       const stopLines = validStops.map((s, i) => `   ${i + 1}. ${s}`).join("\n");
-      return `📍 *From:* ${fromLoc || "N/A"}${fromDistrictTag}\n🗺️ *Stops (${validStops.length}):*\n${stopLines}`;
+      return `📍 *From:* ${fromPrefix}${fromLoc || "N/A"}\n🗺️ *Stops (${validStops.length}):*\n${stopLines}`;
     }
-    return `📍 *From:* ${fromLoc || "N/A"}${fromDistrictTag}\n🏁 *To:* ${toLoc || "N/A"}${toDistrictTag}`;
+    return `📍 *From:* ${fromPrefix}${fromLoc || "N/A"}\n🏁 *To:* ${toPrefix}${toLoc || "N/A"}`;
   };
 
   // Helper to build multi-stop custom_fields payload for DB persistence
@@ -3778,15 +3779,25 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                   });
                 }}
                 selectedVariationId={currentSelectedId}
+                isNameOnlySelection={Boolean(nameOnlySelectedCats[activeVehicleCategory])}
                 onSelectVehicleNameOnly={(id) => {
                   hasUserEditedPricingRef.current = true;
-                  setSelectedVarIds((prev) => {
-                    const nextId = prev[activeVehicleCategory] === id ? "" : id;
-                    return { ...prev, [activeVehicleCategory]: nextId };
-                  });
+                  const isDeselect = selectedVarIds[activeVehicleCategory] === id;
+                  setSelectedVarIds((prev) => ({
+                    ...prev,
+                    [activeVehicleCategory]: isDeselect ? "" : id,
+                  }));
+                  setNameOnlySelectedCats((prev) => ({
+                    ...prev,
+                    [activeVehicleCategory]: !isDeselect,
+                  }));
                 }}
                 onSelectVariation={(id) => {
                   hasUserEditedPricingRef.current = true;
+                  setNameOnlySelectedCats((prev) => ({
+                    ...prev,
+                    [activeVehicleCategory]: false,
+                  }));
                   setSelectedVarIds((prev) => {
                     const nextId = prev[activeVehicleCategory] === id ? "" : id;
                     return { ...prev, [activeVehicleCategory]: nextId };
@@ -4013,6 +4024,7 @@ interface VehicleDispatchSectionProps {
   variations: VehicleVariation[];
   setVariations: React.Dispatch<React.SetStateAction<VehicleVariation[]>>;
   selectedVariationId: string;
+  isNameOnlySelection?: boolean;
   onSelectVariation: (id: string) => void;
   onSelectVehicleNameOnly?: (id: string) => void;
   currentPrice: number;
@@ -4037,6 +4049,7 @@ function VehicleDispatchSection({
   variations,
   setVariations,
   selectedVariationId,
+  isNameOnlySelection,
   onSelectVariation,
   onSelectVehicleNameOnly,
   currentPrice,
@@ -4079,6 +4092,7 @@ function VehicleDispatchSection({
         <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
           {variations.map((v, idx) => {
             const isSelected = selectedVariationId === v.id;
+            const isCardHighlighted = isSelected && !isNameOnlySelection;
             return (
               <div
                 key={v.id}
@@ -4090,7 +4104,7 @@ function VehicleDispatchSection({
                   onSelectVariation(v.id);
                 }}
                 className={`p-3 rounded-lg border-2 cursor-pointer transition-all flex flex-col justify-between gap-2 shadow-2xs ${
-                  isSelected
+                  isCardHighlighted
                     ? "bg-white dark:bg-slate-800 border-primary ring-2 ring-primary/20"
                     : "bg-white/70 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 hover:border-slate-300"
                 }`}

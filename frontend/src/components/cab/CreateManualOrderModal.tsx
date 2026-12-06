@@ -930,11 +930,15 @@ export default function CreateManualOrderModal({
           });
         }
 
-        const pickupDistrictTag = pickupDistrict ? ` (${pickupDistrict}${pickupVillage.trim() ? `, ${pickupVillage.trim()}` : ""})` : "";
-        const dropoffDistrictTag = dropoffDistrict ? ` (${dropoffDistrict}${dropoffVillage.trim() ? `, ${dropoffVillage.trim()}` : ""})` : "";
+        const pickupPrefix = pickupDistrict && !pickupAddress.toLowerCase().includes(pickupDistrict.toLowerCase())
+          ? `${pickupDistrict}${pickupVillage.trim() ? `, ${pickupVillage.trim()}` : ""} — `
+          : "";
+        const dropoffPrefix = dropoffDistrict && !finalDropoffAddress.toLowerCase().includes(dropoffDistrict.toLowerCase())
+          ? `${dropoffDistrict}${dropoffVillage.trim() ? `, ${dropoffVillage.trim()}` : ""} — `
+          : "";
         const routeSummaryAdmin = isMultiStop && routeLegs.length > 0
-          ? `📍 *From:* ${pickupAddress.trim()}${pickupDistrictTag}\n🗺️ *Multi-Stop Route (${validMultiStops.length} Stops):*\n${routeLegs.map((l, i) => (l.is_return_leg ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distance_km} km)` : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`)).join("\n")}`
-          : `📍 *From:* ${pickupAddress.trim()}${pickupDistrictTag}\n🏁 *To:* ${finalDropoffAddress}${dropoffDistrictTag}`;
+          ? `📍 *From:* ${pickupPrefix}${pickupAddress.trim()}\n🗺️ *Multi-Stop Route (${validMultiStops.length} Stops):*\n${routeLegs.map((l, i) => (l.is_return_leg ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distance_km} km)` : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`)).join("\n")}`
+          : `📍 *From:* ${pickupPrefix}${pickupAddress.trim()}\n🏁 *To:* ${dropoffPrefix}${finalDropoffAddress}`;
 
         const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
         const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${finalCustomerName} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}${notesLine}\n━━━━━━━━━━━━━━━━━━━━`;
