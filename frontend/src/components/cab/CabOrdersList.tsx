@@ -625,7 +625,7 @@ export default function CabOrdersList() {
                   <TableHead className="min-w-[200px] font-bold">Route (Pickup → Drop)</TableHead>
                   <TableHead className="w-[120px] font-bold">Distance & Fare</TableHead>
                   <TableHead className="w-[120px] font-bold">Status</TableHead>
-                  <TableHead className="w-[130px] font-bold">Broadcast Info</TableHead>
+                  <TableHead className="w-[155px] font-bold">Broadcast & Customer Info</TableHead>
                   <TableHead className="w-[150px] text-right font-bold">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -743,16 +743,41 @@ export default function CabOrdersList() {
                         <TableCell>{getStatusBadge(order)}</TableCell>
 
                         <TableCell>
-                          {isBroadcasted ? (
-                            <div className="flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 w-fit">
-                              <CheckCircle2 className="h-3 w-3" />
-                              <span>Sent ({order.broadcasted_groups?.length} Grps)</span>
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 font-medium">
-                              Not Sent Yet
-                            </span>
-                          )}
+                          <div className="space-y-1">
+                            {isBroadcasted ? (
+                              <div className="flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 w-fit">
+                                <CheckCircle2 className="h-3 w-3" />
+                                <span>Sent ({order.broadcasted_groups?.length} Grps)</span>
+                              </div>
+                            ) : (
+                              <span className="inline-block text-[11px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 font-medium">
+                                Not Sent Yet
+                              </span>
+                            )}
+                            {(() => {
+                              const custSentCount =
+                                Number(order.custom_fields?.customer_sent_count) > 0
+                                  ? Number(order.custom_fields.customer_sent_count)
+                                  : order.custom_fields?.saved_and_sent_to_customer
+                                  ? 1
+                                  : 0;
+                              return custSentCount > 0 ? (
+                                <div className="flex items-center gap-1 text-[11px] text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded border border-blue-200 w-fit">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  <span>Customer: Sent ({custSentCount})</span>
+                                </div>
+                              ) : (
+                                <span className="inline-block text-[11px] text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 font-medium">
+                                  Customer: Not Sent
+                                </span>
+                              );
+                            })()}
+                            {order.assigned_voice_url && (
+                              <div className="flex items-center gap-1 text-[11px] text-purple-700 font-bold bg-purple-100 px-2 py-0.5 rounded border border-purple-300 w-fit animate-pulse">
+                                <span>🎙️ Voice Uploaded</span>
+                              </div>
+                            )}
+                          </div>
                         </TableCell>
 
                         <TableCell className="text-right space-x-1.5" onClick={(e) => e.stopPropagation()}>

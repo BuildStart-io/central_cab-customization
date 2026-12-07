@@ -591,6 +591,25 @@ export default function DriverAssignConfirmModal({
             </div>
           </div>
 
+          {/* Voice Note Attachment Preview */}
+          {order.assigned_voice_url ? (
+            <div className="bg-purple-50 dark:bg-purple-950/30 border border-purple-300 dark:border-purple-700 rounded-xl p-3 text-xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
+                  🎙️ Voice Note Selected (Attached)
+                </span>
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-purple-200/80 text-purple-900">
+                  Will Forward to Groups
+                </span>
+              </div>
+              <audio controls src={order.assigned_voice_url} className="w-full h-8" />
+            </div>
+          ) : (
+            <div className="bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-[11px] text-muted-foreground">
+              🎙️ No driver voice note attached — assignment will proceed with text notice only.
+            </div>
+          )}
+
           {/* 3-Way Notification Preview Info Card */}
           <div className="bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 rounded-xl p-3.5 text-xs space-y-1.5">
             <p className="font-semibold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">

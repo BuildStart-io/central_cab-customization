@@ -763,6 +763,16 @@ export default function OrderDetailDispatchCard({
   const [manualExtraKmOverride, setManualExtraKmOverride] = useState<number | null>(
     order.custom_fields?.manual_extra_km != null ? Number(order.custom_fields.manual_extra_km) : null
   );
+  const [discountAmount, setDiscountAmount] = useState<number | null>(
+    order.custom_fields?.discount_amount != null ? Number(order.custom_fields.discount_amount) : null
+  );
+
+  const computeEffectiveFare = (baseFare: number): number => {
+    if (manualFareOverride !== null) return Number(manualFareOverride);
+    const raw = Number(baseFare) || 0;
+    const disc = discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0;
+    return Math.max(0, raw - disc);
+  };
 
   // Send Customer quotation loading state + Multi-number modal + Default Edit Lock
   const [isSendingCustomer, setIsSendingCustomer] = useState(false);
@@ -1769,7 +1779,13 @@ export default function OrderDetailDispatchCard({
     else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
 
     const effectiveDist = effectiveTotalDistance;
-    const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
+    const rawFare = Number(fare) || 0;
+    const appliedDiscount = manualFareOverride === null && discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0;
+    const effectiveFare = computeEffectiveFare(rawFare);
+    const fareLine =
+      appliedDiscount > 0
+        ? `💵 *Original Fare:* Rs ${rawFare.toLocaleString("en-US")}\n🏷️ *Discount:* -Rs ${appliedDiscount.toLocaleString("en-US")}\n💰 *Final Fare:* Rs ${effectiveFare.toLocaleString("en-US")}`
+        : `💰 *Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}`;
     const extraKmVal =
       manualExtraKmOverride !== null
         ? manualExtraKmOverride
@@ -1790,7 +1806,7 @@ ${routeBlock}
 📅 *Date / Time:* ${dateLine}
 🛣️ *Distance:* ${effectiveDist} KM
 ${vIcon} *Vehicle Required:* ${vehicleLabel}
-💰 *Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
+${fareLine}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
 📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${ticketsLine}${notesLine}
 👤 *Customer:* ${order.customer_name}
@@ -1832,7 +1848,7 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
     try {
       setIsSavingOnly(true);
       const effectiveDist = effectiveTotalDistance;
-      const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
+      const effectiveFare = computeEffectiveFare(fare);
       const extraKmVal =
         manualExtraKmOverride !== null
           ? manualExtraKmOverride
@@ -1869,6 +1885,7 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
             manual_distance_km: manualDistanceKm,
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
+            discount_amount: discountAmount,
             saved_total_fare: effectiveFare,
             saved_distance_km: effectiveDist,
             scheduled_start_date: fromDate || null,
@@ -1972,7 +1989,13 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
       else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
 
       const effectiveDist = effectiveTotalDistance;
-      const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
+      const rawFareForCust = Number(fare) || 0;
+      const appliedDiscountForCust = manualFareOverride === null && discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0;
+      const effectiveFare = computeEffectiveFare(rawFareForCust);
+      const custFareLine =
+        appliedDiscountForCust > 0
+          ? `💵 *Original Fare:* Rs ${rawFareForCust.toLocaleString("en-US")}\n🏷️ *Discount:* -Rs ${appliedDiscountForCust.toLocaleString("en-US")}\n💰 *Final Fare:* Rs ${effectiveFare.toLocaleString("en-US")}`
+          : `💰 *Estimated Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}`;
       const extraKmVal =
         manualExtraKmOverride !== null
           ? manualExtraKmOverride
@@ -2011,7 +2034,10 @@ ${vIcon} *Vehicle Required:* ${vehicleLabel}
             manual_distance_km: manualDistanceKm,
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
+            discount_amount: discountAmount,
             saved_and_sent_to_customer: true,
+            customer_sent_count: phonesToSend.length,
+            customer_sent_phones: phonesToSend,
             sent_to_customer_at: new Date().toISOString(),
             is_ac: isAc,
             is_non_ac: isNonAc,
@@ -2052,7 +2078,7 @@ ${routeBlock}
 📅 *Date / Time:* ${dateLine}
 🛣️ *Distance:* ${effectiveDist} KM
 ${vIcon} *Vehicle:* ${vehicleLabel}
-💰 *Estimated Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}
+${custFareLine}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
 📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${ticketsLine}${notesLine}
 ━━━━━━━━━━━━━━━━━━━━
@@ -2101,7 +2127,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
         order.total_fare ||
         0;
 
-      const activeFare = manualFareOverride !== null ? Number(manualFareOverride) : baseFare;
+      const activeFare = computeEffectiveFare(baseFare);
       const effectiveDist = effectiveTotalDistance;
       const effectiveExtraKm = manualExtraKmOverride !== null ? Number(manualExtraKmOverride) : effectiveExtraKmRate;
 
@@ -2135,6 +2161,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             manual_distance_km: manualDistanceKm,
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
+            discount_amount: discountAmount,
             is_ac: isAc,
             is_non_ac: isNonAc,
             is_highroof: isHighroof,
@@ -2212,10 +2239,10 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
     try {
       setSendingCategory(vehicleCategory);
 
-      const effectiveFare = manualFareOverride !== null ? Number(manualFareOverride) : fare;
+      const effectiveFare = computeEffectiveFare(fare);
       const effectiveDist = effectiveTotalDistance;
       const effectiveExtraKm = manualExtraKmOverride !== null ? Number(manualExtraKmOverride) : effectiveExtraKmRate;
-      const messageText = generateHireMessage(vehicleCategory, variationName, effectiveFare);
+      const messageText = generateHireMessage(vehicleCategory, variationName, fare);
       const targetChatIds = Array.from(selectedGroupIds);
 
       if (targetChatIds.length === 0) {
@@ -3271,7 +3298,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                   />
                 </div>
 
-                {(manualDistanceKm !== null || manualFareOverride !== null || manualExtraKmOverride !== null || extraKmRateOverride !== null) && (
+                {(manualDistanceKm !== null || manualFareOverride !== null || manualExtraKmOverride !== null || extraKmRateOverride !== null || discountAmount !== null) && (
                   <Button
                     type="button"
                     variant="ghost"
@@ -3281,6 +3308,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                       setManualFareOverride(null);
                       setManualExtraKmOverride(null);
                       setExtraKmRateOverride(null);
+                      setDiscountAmount(null);
                     }}
                     className="h-8 px-2 text-[11px] text-rose-300 hover:text-white hover:bg-rose-900/60 font-semibold"
                     title="Reset manual inputs back to system values"
@@ -3288,11 +3316,29 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                     Clear Manual
                   </Button>
                 )}
+
+                <div className="flex items-center gap-1.5">
+                  <Label className="text-xs font-bold text-slate-200">Discount (Rs):</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    placeholder="0"
+                    value={discountAmount !== null ? discountAmount : ""}
+                    onChange={(e) => {
+                      const val = e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0);
+                      setDiscountAmount(val);
+                    }}
+                    className="w-24 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                    title="Enter discount amount to deduct from calculated fare"
+                  />
+                </div>
               </div>
 
-              {(manualDistanceKm !== null || manualFareOverride !== null || manualExtraKmOverride !== null) && (
+              {(manualDistanceKm !== null || manualFareOverride !== null || manualExtraKmOverride !== null || (discountAmount !== null && discountAmount > 0)) && (
                 <Badge variant="outline" className="text-[11px] font-bold text-amber-300 bg-amber-950/70 border-amber-500">
-                  ⚡ Manual Override Active
+                  {discountAmount && discountAmount > 0 && manualFareOverride === null
+                    ? `🏷️ Discount: -Rs ${discountAmount.toLocaleString("en-US")}`
+                    : "⚡ Manual Override Active"}
                 </Badge>
               )}
             </div>
@@ -3848,7 +3894,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                     }
                   }
                 }}
-                currentPrice={manualFareOverride !== null ? manualFareOverride : currentPrice}
+                currentPrice={computeEffectiveFare(currentPrice)}
                 onChangePrice={(price) => {
                   if (manualFareOverride !== null) {
                     setManualFareOverride(price);
@@ -4007,15 +4053,14 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
           driverGroups={totalAvailableGroups}
           editedPickup={fromLoc}
           editedDropoff={toLoc}
-          editedFare={
-            manualFareOverride !== null
-              ? manualFareOverride
-              : categoryPrices[activeVehicleCategory] ||
-                categoryVariations[activeVehicleCategory]?.find(
-                  (v) => v.id === selectedVarIds[activeVehicleCategory]
-                )?.price ||
-                order.total_fare
-          }
+          editedFare={computeEffectiveFare(
+            categoryPrices[activeVehicleCategory] ||
+              categoryVariations[activeVehicleCategory]?.find(
+                (v) => v.id === selectedVarIds[activeVehicleCategory]
+              )?.price ||
+              order.total_fare ||
+              0
+          )}
           editedVehicleType={`${activeCategoryMeta.label} (${
             categoryVariations[activeVehicleCategory]?.find(
               (v) => v.id === selectedVarIds[activeVehicleCategory]

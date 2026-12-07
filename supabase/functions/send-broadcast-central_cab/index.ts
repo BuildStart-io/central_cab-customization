@@ -108,13 +108,18 @@ serve(async (req: Request) => {
       continue;
     }
 
-    // Verify that the underlying order has not been cancelled
+    // Verify that the underlying order has not been cancelled (and check if it has an attached voice note)
+    let orderVoiceUrl: string | null = null;
     try {
       const { data: orderRow } = await supabase
         .from("orders")
-        .select("status")
+        .select("status, assigned_voice_url")
         .eq("order_code", item.order_code)
         .maybeSingle();
+
+      if (orderRow?.assigned_voice_url) {
+        orderVoiceUrl = String(orderRow.assigned_voice_url);
+      }
 
       if (orderRow && orderRow.status === "cancelled") {
         console.log(`[send-broadcast-central_cab] Skipping broadcast for cancelled order ${item.order_code}`);
@@ -154,6 +159,30 @@ serve(async (req: Request) => {
       const resText = await gRes.text();
 
       if (gRes.ok || gRes.status === 200 || gRes.status === 201) {
+        // If this is a driver-assigned notice and the order has a saved voice note, forward the voice note too
+        if (orderVoiceUrl && item.message_text?.includes("This Hire is Assigned to a Driver")) {
+          try {
+            const vRes = await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${supabaseServiceKey}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                to: item.group_chat_id,
+                mediaUrl: orderVoiceUrl,
+                mediaType: "audio",
+                sessionApiKey: item.session_api_key,
+              }),
+            });
+            if (!vRes.ok) {
+              console.warn(`[send-broadcast-central_cab] Voice forward warning for ${item.order_code} -> ${item.group_name}: ${await vRes.text()}`);
+            }
+          } catch (voiceErr) {
+            console.warn(`[send-broadcast-central_cab] Voice forward error for ${item.order_code}:`, voiceErr);
+          }
+        }
+
         sentCount++;
         await supabase
           .from("order_broadcast_queue")

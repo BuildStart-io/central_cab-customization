@@ -632,6 +632,36 @@ export async function handleAdminMessage(
     const districtText = order.district || order.custom_fields?.district_village || order.custom_fields?.raw_data?.district_village || "";
     const districtLine = districtText ? `🏘️ *දිස්ත්‍රික්කය සහ නගරය:* ${districtText}\n` : "";
 
+    // For standard Hire (transport, non-short-trip) orders, save the voice note only and wait for
+    // the operator to click "Assign Driver" in the dashboard (which previews & dispatches both text + voice).
+    if (isHire && !isShortTrip) {
+      await supabase
+        .schema("central_cab")
+        .from("orders")
+        .update({
+          assigned_voice_url: voiceMediaUrl,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id);
+
+      await supabase
+        .schema("central_cab")
+        .from("bot_sessions")
+        .upsert({
+          phone_number: adminPhoneNumber,
+          user_id: userId,
+          flow_type: "ADMIN_FLOW",
+          current_step: "IDLE",
+          session_data: {},
+          updated_at: new Date().toISOString(),
+        });
+
+      return {
+        handled: true,
+        replyText: `✅ Voice note saved for Order *${targetOrderCode}*.\n\nOpen the dashboard and click *Assign Driver* on this order to preview and dispatch the booking notice + voice note together.`,
+      };
+    }
+
     // Clean group confirmation notice
     let broadcastTag = "";
     if (isRent) {

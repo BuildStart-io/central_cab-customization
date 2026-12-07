@@ -1089,8 +1089,8 @@ export async function runAllAutomatedTests(
       dummyApiKey
     );
     record(
-      "13.12 Hire Cab Order step 2 voice note confirms order",
-      hireRes2.handled && ((hireRes2.replyText?.includes("Voice update for Order *Hir 991*") || hireRes2.replyText?.includes("Voice update for Order *HIR 991*")) ?? false),
+      "13.12 Hire Cab Order step 2 voice note saves voice URL for dashboard assign",
+      hireRes2.handled && ((hireRes2.replyText?.includes("Voice note saved for Order *Hir 991*") || hireRes2.replyText?.includes("Voice note saved for Order *HIR 991*")) ?? false),
       hireRes2.replyText
     );
 
@@ -1102,7 +1102,7 @@ export async function runAllAutomatedTests(
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle();
-    record("13.13 Hire Cab status in DB is confirmed with voice URL", verifiedHire?.status === "confirmed" && verifiedHire?.assigned_voice_url === "https://example.com/test-voice.ogg", `verifiedHire: ${JSON.stringify(verifiedHire)}`);
+    record("13.13 Hire Cab in DB has saved voice URL ready for dashboard assign", verifiedHire?.assigned_voice_url === "https://example.com/test-voice.ogg", `verifiedHire: ${JSON.stringify(verifiedHire)}`);
 
     // 13.14: Service 2 (Rent a Car) Admin Approval Workflow
     await supabase.schema("central_cab").from("orders").insert({

@@ -552,16 +552,16 @@ export default function CabSystemSettings() {
             </div>
           </CardHeader>
           <CardContent className="px-4 pb-4 pt-1">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {/* 1. Hire Admin */}
+            <div className="grid grid-cols-1 gap-3">
+              {/* Single Main Admin WhatsApp Number */}
               <div className="p-3 rounded-lg border bg-muted/20 space-y-2">
                 <div className="flex items-center justify-between">
                   <Label className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
                     <Car className="h-3.5 w-3.5 text-muted-foreground" />
-                    Hire Admin
+                    Admin WhatsApp Number
                   </Label>
                   <Badge variant="secondary" className="text-[10px] font-medium px-1.5 py-0">
-                    Short & Long
+                    All Services
                   </Badge>
                 </div>
                 <Input
@@ -572,53 +572,7 @@ export default function CabSystemSettings() {
                   className="font-mono text-xs h-8 bg-background"
                 />
                 <p className="text-[10px] text-muted-foreground leading-tight">
-                  Tuk, Bike, Car, Van short trips and scheduled cabs.
-                </p>
-              </div>
-
-              {/* 2. Rent a Car Admin */}
-              <div className="p-3 rounded-lg border bg-muted/20 space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
-                    <Car className="h-3.5 w-3.5 text-muted-foreground" />
-                    Rent a Car Admin
-                  </Label>
-                  <Badge variant="secondary" className="text-[10px] font-medium px-1.5 py-0">
-                    Self-Drive
-                  </Badge>
-                </div>
-                <Input
-                  type="text"
-                  value={rentAdminPhone}
-                  onChange={(e) => setRentAdminPhone(e.target.value)}
-                  placeholder="94771234567"
-                  className="font-mono text-xs h-8 bg-background"
-                />
-                <p className="text-[10px] text-muted-foreground leading-tight">
-                  Self-drive and rental car inquiries.
-                </p>
-              </div>
-
-              {/* 3. Driver Hire Admin */}
-              <div className="p-3 rounded-lg border bg-muted/20 space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
-                    <UserCheck className="h-3.5 w-3.5 text-muted-foreground" />
-                    Driver Hire Admin
-                  </Label>
-                  <Badge variant="secondary" className="text-[10px] font-medium px-1.5 py-0">
-                    Chauffeur
-                  </Badge>
-                </div>
-                <Input
-                  type="text"
-                  value={driverHireAdminPhone}
-                  onChange={(e) => setDriverHireAdminPhone(e.target.value)}
-                  placeholder="94771234567"
-                  className="font-mono text-xs h-8 bg-background"
-                />
-                <p className="text-[10px] text-muted-foreground leading-tight">
-                  Hire driver only / chauffeur assignments.
+                  Send Order IDs and forward driver voice notes from this WhatsApp number.
                 </p>
               </div>
             </div>
