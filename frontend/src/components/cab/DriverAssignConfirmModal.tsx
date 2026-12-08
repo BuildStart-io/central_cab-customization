@@ -29,6 +29,7 @@ import {
   Upload,
   X,
   Image as ImageIcon,
+  Download,
 } from "lucide-react";
 import { CabOrder } from "./CabOrdersList";
 import { DriverGroup } from "./CabSystemSettings";
@@ -539,6 +540,29 @@ export default function DriverAssignConfirmModal({
                       />
                       <span className="truncate">View License Photo ↗</span>
                     </a>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const resp = await fetch(licensePhotoUrl);
+                          const blob = await resp.blob();
+                          const blobUrl = URL.createObjectURL(blob);
+                          const a = document.createElement("a");
+                          a.href = blobUrl;
+                          a.download = `license-${order.order_code || "driver"}.jpg`;
+                          document.body.appendChild(a);
+                          a.click();
+                          a.remove();
+                          URL.revokeObjectURL(blobUrl);
+                        } catch {
+                          window.open(licensePhotoUrl, "_blank");
+                        }
+                      }}
+                      className="p-1 text-emerald-700 hover:text-emerald-900 rounded"
+                      title="Download license photo"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => setLicensePhotoUrl("")}

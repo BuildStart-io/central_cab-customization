@@ -789,6 +789,11 @@ export default function CabOrdersList() {
                                 <span>🎙️ Voice Uploaded</span>
                               </div>
                             )}
+                            {order.custom_fields?.assigned_driver_license_url && (
+                              <div className="flex items-center gap-1 text-[11px] text-indigo-700 font-semibold bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200 w-fit">
+                                <span>🪪 License Attached</span>
+                              </div>
+                            )}
                           </div>
                         </TableCell>
 

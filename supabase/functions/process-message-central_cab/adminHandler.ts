@@ -289,8 +289,11 @@ export async function handleAdminMessage(
   console.log(`[AdminHandler] Processing message from Admin (${adminPhoneNumber}), type=${messageType}: ${messageText}`);
 
   let orderCode = extractOrderCode(messageText);
+  const isImage = messageType === "image";
   const isVoice = messageType === "ptt" || messageType === "audio";
-  const voiceMediaUrl = rawPayload?.directMediaUrl || rawPayload?.payload?.media?.url || rawPayload?.media?.url || null;
+  const mediaUrl = rawPayload?.directMediaUrl || rawPayload?.payload?.media?.url || rawPayload?.media?.url || null;
+  const voiceMediaUrl = isVoice ? mediaUrl : (!isImage ? mediaUrl : null);
+  const imageMediaUrl = isImage ? mediaUrl : null;
 
   const lowerText = (messageText || "").trim().toLowerCase();
   const isExplicitConfirm = /\b(confirm|conform|confrm|cnf|confirmed|conformed|accept|accepted|ok|done|yes|book|booked)\b/i.test(lowerText);
@@ -305,6 +308,106 @@ export async function handleAdminMessage(
 
   const isAwaitingDeliveryLocation = adminSession?.current_step === "AWAITING_DELIVERY_SHOP_LOCATION"
     && Boolean(adminSession?.session_data?.pending_admin_order_code);
+  const isAwaitingLicense = adminSession?.current_step === "AWAITING_LICENSE"
+    && Boolean(adminSession?.session_data?.pending_admin_order_code);
+
+  // If Admin is in AWAITING_LICENSE and sends skip/done/cancel
+  if (isAwaitingLicense && !orderCode && !isVoice && !isImage) {
+    if (/^(skip|done|no|cancel|exit)$/i.test(lowerText)) {
+      const pendingCode = adminSession.session_data.pending_admin_order_code;
+      await supabase
+        .schema("central_cab")
+        .from("bot_sessions")
+        .upsert({
+          phone_number: adminPhoneNumber,
+          user_id: userId,
+          flow_type: "ADMIN_FLOW",
+          current_step: "IDLE",
+          session_data: {},
+          updated_at: new Date().toISOString(),
+        });
+      return {
+        handled: true,
+        replyText: `👌 Skipped license photo for Order *${pendingCode}*.\n\nOpen the dashboard and click *Assign Driver* to dispatch the booking notice + voice note.`,
+      };
+    }
+  }
+
+  // Handle Driver License Photo forwarded by Admin (save to order custom_fields only; never broadcast to groups)
+  if (isImage && imageMediaUrl) {
+    const targetLicenseOrderCode = orderCode || adminSession?.session_data?.pending_admin_order_code || null;
+    if (!targetLicenseOrderCode) {
+      return {
+        handled: true,
+        replyText: "⚠️ Please send the Order ID (e.g., Hir 023) first, then forward the voice note and driver license photo.",
+      };
+    }
+
+    let { data: licenseOrder } = await supabase
+      .schema("central_cab")
+      .from("orders")
+      .select("*")
+      .eq("user_id", userId)
+      .ilike("order_code", targetLicenseOrderCode)
+      .maybeSingle();
+
+    if (!licenseOrder) {
+      const cleanCode = targetLicenseOrderCode.replace(/\s+/g, "");
+      const { data: altOrder } = await supabase
+        .schema("central_cab")
+        .from("orders")
+        .select("*")
+        .or(`order_code.ilike.%${targetLicenseOrderCode}%,order_code.ilike.%${cleanCode}%`)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (altOrder) licenseOrder = altOrder;
+    }
+
+    if (!licenseOrder) {
+      return {
+        handled: true,
+        replyText: `⚠️ Could not find Order *${targetLicenseOrderCode}* to attach the license photo.`,
+      };
+    }
+
+    const permanentLicenseUrl = await persistLicenseImageToStorage(
+      supabase,
+      licenseOrder.user_id || userId,
+      licenseOrder.order_code || targetLicenseOrderCode,
+      imageMediaUrl
+    );
+
+    await supabase
+      .schema("central_cab")
+      .from("orders")
+      .update({
+        custom_fields: {
+          ...(licenseOrder.custom_fields || {}),
+          assigned_driver_license_url: permanentLicenseUrl,
+          assigned_driver_license_uploaded_at: new Date().toISOString(),
+        },
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", licenseOrder.id);
+
+    await supabase
+      .schema("central_cab")
+      .from("bot_sessions")
+      .upsert({
+        phone_number: adminPhoneNumber,
+        user_id: userId,
+        flow_type: "ADMIN_FLOW",
+        current_step: "IDLE",
+        session_data: {},
+        updated_at: new Date().toISOString(),
+      });
+
+    return {
+      handled: true,
+      replyText: `✅ Driver License photo saved for Order *${licenseOrder.order_code}*.\n\nOpen the dashboard and click *Assign Driver* (Voice Note will be sent to groups; License Photo is saved internally for viewing/downloading).`,
+    };
+  }
 
   // If Admin is in the middle of assigning Shop Location for a Delivery Order
   if (isAwaitingDeliveryLocation) {
@@ -651,14 +754,14 @@ export async function handleAdminMessage(
           phone_number: adminPhoneNumber,
           user_id: userId,
           flow_type: "ADMIN_FLOW",
-          current_step: "IDLE",
-          session_data: {},
+          current_step: "AWAITING_LICENSE",
+          session_data: { pending_admin_order_code: order.order_code || targetOrderCode },
           updated_at: new Date().toISOString(),
         });
 
       return {
         handled: true,
-        replyText: `✅ Voice note saved for Order *${targetOrderCode}*.\n\nOpen the dashboard and click *Assign Driver* on this order to preview and dispatch the booking notice + voice note together.`,
+        replyText: `✅ Voice note saved for Order *${targetOrderCode}*.\n\n🪪 Now please forward the *Driver License Photo* for this order (or reply *skip* if not needed).`,
       };
     }
 
@@ -1080,5 +1183,62 @@ async function sendWhatsAppVoice(
     }
   } catch (err) {
     console.error(`Failed to send WhatsApp voice to ${to}:`, err);
+  }
+}
+
+/**
+ * Downloads a WhatsApp/WAHA image URL and stores it permanently in Supabase Storage
+ * (`biz-<ownerId>/broadcast/license-...`) so it remains viewable and downloadable after WAHA's 24h file lifetime.
+ */
+async function persistLicenseImageToStorage(
+  supabase: any,
+  ownerId: string,
+  orderCode: string,
+  sourceUrl: string
+): Promise<string> {
+  try {
+    const headers: Record<string, string> = {};
+    const wahaKey = Deno.env.get("WAHA_API_KEY") || "";
+    if (wahaKey && sourceUrl.includes("/api/files/")) {
+      headers["X-Api-Key"] = wahaKey;
+    }
+
+    const res = await fetch(sourceUrl, { headers, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) {
+      console.warn(`[AdminHandler] Failed to fetch license image [${res.status}], keeping sourceUrl`);
+      return sourceUrl;
+    }
+
+    const contentType = res.headers.get("content-type") || "image/jpeg";
+    let ext = "jpg";
+    if (contentType.includes("png")) ext = "png";
+    else if (contentType.includes("webp")) ext = "webp";
+
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const bucket = `biz-${ownerId}`;
+    const { data: b, error: bucketErr } = await supabase.storage.getBucket(bucket);
+    if (bucketErr || !b) {
+      await supabase.storage.createBucket(bucket, {
+        public: true,
+        fileSizeLimit: 50 * 1024 * 1024,
+      });
+    }
+
+    const safeCode = String(orderCode || "order").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const objectPath = `broadcast/license-${safeCode}-${Date.now()}.${ext}`;
+    const { error: uploadErr } = await supabase.storage
+      .from(bucket)
+      .upload(objectPath, bytes, { contentType, upsert: false });
+
+    if (uploadErr) {
+      console.warn("[AdminHandler] License storage upload failed, keeping sourceUrl:", uploadErr);
+      return sourceUrl;
+    }
+
+    const { data: pub } = supabase.storage.from(bucket).getPublicUrl(objectPath);
+    return pub?.publicUrl || sourceUrl;
+  } catch (err) {
+    console.warn("[AdminHandler] persistLicenseImageToStorage error, keeping sourceUrl:", err);
+    return sourceUrl;
   }
 }
