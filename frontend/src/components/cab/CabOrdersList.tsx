@@ -33,11 +33,13 @@ import {
   AlertTriangle,
   UserCheck,
   Plus,
+  Radio,
 } from "lucide-react";
 import OrderDetailDispatchCard from "./OrderDetailDispatchCard";
 import { DriverGroup } from "./CabSystemSettings";
 import DriverAssignConfirmModal from "./DriverAssignConfirmModal";
 import CreateManualOrderModal from "./CreateManualOrderModal";
+import OrderBroadcastStatusModal from "./OrderBroadcastStatusModal";
 
 export interface CabOrder {
   id: string;
@@ -73,6 +75,7 @@ export default function CabOrdersList() {
   const [driverHireGroups, setDriverHireGroups] = useState<DriverGroup[]>([]);
   const [activeServiceTab, setActiveServiceTab] = useState<"all" | "taxi" | "rent" | "driver_hire">("all");
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [broadcastStatusOrderCode, setBroadcastStatusOrderCode] = useState<string | null>(null);
   const [confirmModalOrder, setConfirmModalOrder] = useState<CabOrder | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [activeStageTab, setActiveStageTab] = useState<"all" | "pending" | "dispatched" | "confirmation" | "confirmed" | "cancelled">("all");
@@ -742,18 +745,27 @@ export default function CabOrdersList() {
 
                         <TableCell>{getStatusBadge(order)}</TableCell>
 
-                        <TableCell>
+                        <TableCell onClick={(e) => e.stopPropagation()}>
                           <div className="space-y-1">
-                            {isBroadcasted ? (
-                              <div className="flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 w-fit">
-                                <CheckCircle2 className="h-3 w-3" />
-                                <span>Sent ({order.broadcasted_groups?.length} Grps)</span>
-                              </div>
-                            ) : (
-                              <span className="inline-block text-[11px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 font-medium">
-                                Not Sent Yet
-                              </span>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => setBroadcastStatusOrderCode(order.order_code)}
+                              title="Click to view live broadcast queue status (Sent / Pending / Failed)"
+                              className="block text-left hover:opacity-80 transition-opacity"
+                            >
+                              {isBroadcasted ? (
+                                <div className="flex items-center gap-1 text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 w-fit cursor-pointer">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  <span>Sent ({order.broadcasted_groups?.length} Grps)</span>
+                                  <Radio className="h-2.5 w-2.5 ml-0.5 text-emerald-600" />
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 font-medium cursor-pointer">
+                                  <span>Not Sent Yet</span>
+                                  <Radio className="h-2.5 w-2.5 text-amber-600" />
+                                </span>
+                              )}
+                            </button>
                             {(() => {
                               const custSentCount =
                                 Number(order.custom_fields?.customer_sent_count) > 0
@@ -888,6 +900,13 @@ export default function CabOrdersList() {
           </div>
           </>
         )}
+
+        {/* Live Broadcast Queue Status Modal */}
+        <OrderBroadcastStatusModal
+          orderCode={broadcastStatusOrderCode}
+          isOpen={!!broadcastStatusOrderCode}
+          onClose={() => setBroadcastStatusOrderCode(null)}
+        />
 
         {/* 3-Way Confirmation Modal Triggered from Table Row */}
         {confirmModalOrder && (

@@ -37,7 +37,9 @@ import {
   Route,
   ArrowUp,
   ArrowDown,
+  Radio,
 } from "lucide-react";
+import OrderBroadcastStatusModal from "./OrderBroadcastStatusModal";
 import {
   Dialog,
   DialogContent,
@@ -836,6 +838,8 @@ export default function OrderDetailDispatchCard({
     order.custom_fields?.is_parking_tickets !== undefined ? Boolean(order.custom_fields.is_parking_tickets) : true
   );
   const [specialInstructions, setSpecialInstructions] = useState(order.special_instructions || "");
+  const [pax, setPax] = useState<string>(order.custom_fields?.pax ? String(order.custom_fields.pax) : "");
+  const [showBroadcastMonitor, setShowBroadcastMonitor] = useState(false);
 
   // Auto-detect multi-day Nights (Days - 1) whenever user updates From Date / To Date
   useEffect(() => {
@@ -1795,6 +1799,7 @@ export default function OrderDetailDispatchCard({
 
     const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
     const ticketsLine = ticketsLabel ? `\n🎫 *Tickets (Customer Pays):* ${ticketsLabel}` : "";
+    const paxLine = pax.trim() ? `\n👥 *Pax:* ${pax.trim()}` : "";
     const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
     const routeBlock = buildRouteMessageBlock();
     const vehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
@@ -1805,7 +1810,7 @@ export default function OrderDetailDispatchCard({
 ${routeBlock}
 📅 *Date / Time:* ${dateLine}
 🛣️ *Distance:* ${effectiveDist} KM
-${vIcon} *Vehicle Required:* ${vehicleLabel}
+${vIcon} *Vehicle Required:* ${vehicleLabel}${paxLine}
 ${fareLine}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
 📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${ticketsLine}${notesLine}
@@ -1886,6 +1891,7 @@ ${fareLine}
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
             discount_amount: discountAmount,
+            pax: pax.trim() || null,
             saved_total_fare: effectiveFare,
             saved_distance_km: effectiveDist,
             scheduled_start_date: fromDate || null,
@@ -2035,6 +2041,7 @@ ${fareLine}
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
             discount_amount: discountAmount,
+            pax: pax.trim() || null,
             saved_and_sent_to_customer: true,
             customer_sent_count: phonesToSend.length,
             customer_sent_phones: phonesToSend,
@@ -2070,6 +2077,7 @@ ${fareLine}
       const ticketsLine = ticketsLabel ? `\n🎫 *Tickets (Customer Pays):* ${ticketsLabel}` : "";
       const routeBlock = buildRouteMessageBlock();
 
+      const paxLine = pax.trim() ? `\n👥 *Pax:* ${pax.trim()}` : "";
       const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
       const customerSummaryMsg = `🔴🟠🟢*Ceylon Central Cabs* 🚖
 ━━━━━━━━━━━━━━━━━━━━
@@ -2077,7 +2085,7 @@ ${fareLine}
 ${routeBlock}
 📅 *Date / Time:* ${dateLine}
 🛣️ *Distance:* ${effectiveDist} KM
-${vIcon} *Vehicle:* ${vehicleLabel}
+${vIcon} *Vehicle:* ${vehicleLabel}${paxLine}
 ${custFareLine}
 ➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
 📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${ticketsLine}${notesLine}
@@ -2162,6 +2170,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
             discount_amount: discountAmount,
+            pax: pax.trim() || null,
             is_ac: isAc,
             is_non_ac: isNonAc,
             is_highroof: isHighroof,
@@ -3504,15 +3513,26 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
               </label>
             </div>
 
-            {/* Special Instructions / Note (shown in Hire Summary & Customer Summary) */}
-            <div className="flex items-center gap-2 pt-1">
-              <Label className="text-[11px] font-bold text-muted-foreground shrink-0">📝 Note:</Label>
-              <Input
-                value={specialInstructions}
-                onChange={(e) => setSpecialInstructions(e.target.value)}
-                placeholder="Special instructions / note (included in summary)..."
-                className="h-7 text-xs bg-background"
-              />
+            {/* Pax & Special Instructions / Note (shown in Hire Summary & Customer Summary) */}
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Label className="text-[11px] font-bold text-muted-foreground shrink-0">👥 Pax:</Label>
+                <Input
+                  value={pax}
+                  onChange={(e) => setPax(e.target.value)}
+                  placeholder="e.g. 6"
+                  className="h-7 w-24 text-xs bg-background"
+                />
+              </div>
+              <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                <Label className="text-[11px] font-bold text-muted-foreground shrink-0">📝 Note:</Label>
+                <Input
+                  value={specialInstructions}
+                  onChange={(e) => setSpecialInstructions(e.target.value)}
+                  placeholder="Special instructions / note (included in summary)..."
+                  className="h-7 text-xs bg-background"
+                />
+              </div>
             </div>
 
             {/* Multi-day Overnight Driver Charges Bar (Days - 1 Nights) */}
@@ -4041,7 +4061,17 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
           </AlertDialogContent>
         </AlertDialog>
 
-        {/* 3-Way Driver & Owner Assignment Modal */}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setShowBroadcastMonitor(true)}
+            className="h-7 px-2.5 text-[11px] gap-1 font-semibold border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+          >
+            <Radio className="h-3 w-3" />
+            Live Broadcast Status
+          </Button>
+          {/* 3-Way Driver & Owner Assignment Modal */}
         <DriverAssignConfirmModal
           order={order}
           isOpen={isAssignModalOpen}
@@ -4066,6 +4096,12 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
               (v) => v.id === selectedVarIds[activeVehicleCategory]
             )?.name || "Standard"
           })`}
+        />
+        {/* Live Broadcast Queue Status Modal */}
+        <OrderBroadcastStatusModal
+          orderCode={order.order_code}
+          isOpen={showBroadcastMonitor}
+          onClose={() => setShowBroadcastMonitor(false)}
         />
       </CardContent>
     </Card>

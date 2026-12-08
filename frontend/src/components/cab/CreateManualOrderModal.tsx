@@ -187,6 +187,7 @@ export default function CreateManualOrderModal({
   const [isHighwayTickets, setIsHighwayTickets] = useState(true);
   const [isParkingTickets, setIsParkingTickets] = useState(true);
   const [specialInstructions, setSpecialInstructions] = useState("");
+  const [pax, setPax] = useState("");
 
   // Submitting
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -823,6 +824,7 @@ export default function CreateManualOrderModal({
         manual_fare: manualTotalFare !== null ? Number(manualTotalFare) : (isFareOverridden ? effectiveFare : null),
         manual_extra_km: manualExtraKmRate !== null ? Number(manualExtraKmRate) : extraKmOverride,
         discount_amount: discountAmount,
+        pax: pax.trim() || null,
         saved_total_fare: effectiveFare,
         saved_distance_km: effectiveDistance,
         scheduled_start_date: scheduledDate.trim() || null,
@@ -944,12 +946,13 @@ export default function CreateManualOrderModal({
           ? `📍 *From:* ${pickupPrefix}${pickupAddress.trim()}\n🗺️ *Multi-Stop Route (${validMultiStops.length} Stops):*\n${routeLegs.map((l, i) => (l.is_return_leg ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distance_km} km)` : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`)).join("\n")}`
           : `📍 *From:* ${pickupPrefix}${pickupAddress.trim()}\n🏁 *To:* ${dropoffPrefix}${finalDropoffAddress}`;
 
+        const paxLine = pax.trim() ? `\n👥 *Pax:* ${pax.trim()}` : "";
         const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
         const adminFareLine =
           appliedDiscount > 0
             ? `💵 *Original Fare:* LKR ${rawCalculatedFare.toLocaleString("en-US")}\n🏷️ *Discount:* -LKR ${appliedDiscount.toLocaleString("en-US")}\n💰 *Final Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}`
             : `💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}`;
-        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${finalCustomerName} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n${adminFareLine}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}${notesLine}\n━━━━━━━━━━━━━━━━━━━━`;
+        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${finalCustomerName} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}${paxLine}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n${adminFareLine}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}${notesLine}\n━━━━━━━━━━━━━━━━━━━━`;
         for (const adminNum of adminNumbers) {
           if (adminNum) {
             supabase.functions
@@ -2003,16 +2006,28 @@ export default function CreateManualOrderModal({
             </div>
           </div>
 
-          {/* 6. Special Instructions */}
-          <div className="space-y-1">
-            <Label className="text-xs text-muted-foreground">Special Instructions / Customer Notes (Optional)</Label>
-            <Textarea
-              value={specialInstructions}
-              onChange={(e) => setSpecialInstructions(e.target.value)}
-              placeholder="e.g. Customer requested infant car seat, airport terminal pickup..."
-              rows={2}
-              className="text-xs leading-relaxed"
-            />
+          {/* 6. Pax & Special Instructions */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <div className="space-y-1 sm:col-span-1">
+              <Label className="text-xs text-muted-foreground">👥 Pax (Passengers)</Label>
+              <Input
+                type="text"
+                value={pax}
+                onChange={(e) => setPax(e.target.value)}
+                placeholder="e.g. 4 or 8 Pax"
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="space-y-1 sm:col-span-3">
+              <Label className="text-xs text-muted-foreground">Special Instructions / Customer Notes (Optional)</Label>
+              <Textarea
+                value={specialInstructions}
+                onChange={(e) => setSpecialInstructions(e.target.value)}
+                placeholder="e.g. Customer requested infant car seat, airport terminal pickup..."
+                rows={2}
+                className="text-xs leading-relaxed"
+              />
+            </div>
           </div>
         </div>
 
