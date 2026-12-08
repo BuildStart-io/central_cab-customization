@@ -182,14 +182,49 @@ async function handleSingleMessage(
 
   const isVoiceWithOrderCode = (messageType === "ptt" || messageType === "audio" || Boolean(rawPayload?.directMediaUrl || rawPayload?.payload?.media?.url || rawPayload?.media?.url)) && Boolean(extractOrderCode(messageText));
 
-  // 3. Admin Check: Automated admin bot handling is deactivated per user instructions.
-  // All order review, pricing variations, and driver confirmations are handled via Web Dashboard.
+  // 3. Admin Check: Route admin messages (Order ID selection + Voice Note upload) through handleAdminMessage
   if (isAdminUser(phoneNumber, systemSettings)) {
-    console.log(`[${corrId}] Detected message from Admin (${phoneNumber}). Automated WhatsApp admin bot handling is deactivated; operations are managed via Web Dashboard.`);
-    return new Response(JSON.stringify({ success: true, message: "Admin message logged, automated bot handling deactivated" }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-      status: 200,
-    });
+    console.log(`[${corrId}] Detected message from Admin (${phoneNumber}). Routing to handleAdminMessage...`);
+    const adminResult = await handleAdminMessage(
+      supabase,
+      supabaseUrl,
+      supabaseServiceKey,
+      userId,
+      phoneNumber,
+      messageText || "",
+      messageType || "text",
+      rawPayload,
+      systemSettings,
+      sessionApiKey
+    );
+
+    if (adminResult?.handled && adminResult.replyText) {
+      await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${supabaseServiceKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          to: phoneNumber,
+          message: adminResult.replyText,
+          sessionApiKey,
+        }),
+      });
+
+      await supabase
+        .schema("central_cab")
+        .from("conversations")
+        .insert({
+          user_id: userId,
+          phone_number: phoneNumber,
+          message: adminResult.replyText,
+          direction: "outbound",
+          message_type: "text",
+          metadata: { correlationId: corrId, adminHandled: true },
+        });
+    }
+    return;
   } else {
     // 2.1 Register customer contact in central_cab.contact_usage for billing cycle tracking
     await registerContact(supabase, userId, phoneNumber, corrId);
