@@ -1767,6 +1767,16 @@ export default function OrderDetailDispatchCard({
   }, [manualDistanceKm, distanceKm, isRoundTrip, isMultiStop, roundTripMultiplier]);
 
   // Generate Hire Information Message
+  const isRentOrder = Boolean(
+    order.service_type?.toLowerCase().includes("rent") ||
+      order.order_code?.toUpperCase().startsWith("RNT")
+  );
+  const isDriverHireOrder = Boolean(
+    order.service_type?.toLowerCase().includes("driver") ||
+      order.order_code?.toUpperCase().startsWith("DRV") ||
+      order.order_code?.toUpperCase().startsWith("DH")
+  );
+
   const generateHireMessage = (vehicleCategory: string, variationName: string, fare: number) => {
     const dateStr = fromDate || "Today / Immediate";
     const dateLine =
@@ -1806,7 +1816,34 @@ export default function OrderDetailDispatchCard({
     const routeBlock = buildRouteMessageBlock();
     const vehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
 
-    return `🔴🟠🟢*Ceylon Central Cabs* 🚖
+    if (isRentOrder) {
+      const acStatusLine = isAc ? "\n❄️ *A/C:* Yes" : isNonAc ? "\n💨 *A/C:* Non-AC" : "";
+      const rentLocation = fromLoc.trim() || order.pickup_address || "N/A";
+      return `🚗 *Ceylon Central Cabs — Rent a Car*
+━━━━━━━━━━━━━━━━━━━━
+📌 *Order Code:* #${order.order_code}
+📍 *Location:* ${rentLocation}
+📅 *Date / Duration:* ${dateLine}
+🛣️ *Per Day KM:* ${effectiveDist} KM
+${vIcon} *Vehicle Required:* ${vehicleLabel}${paxLine}
+${fareLine}
+➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}${acStatusLine}${notesLine}
+👤 *Customer:* ${order.customer_name}
+📞 *Hotline:* 0775996191
+━━━━━━━━━━━━━━━━━━━━
+💰 *Commission:* 10%
+━━━━━━━━━━━━━━━━━━━━
+📸 මේ සඳහා වාහනය ඉදිරිපත් කළ හැකි නම්, ඔබගේ වාහනයේ ඡායාරූපයක් Hotline අංකයට (0775996191) WhatsApp කරන්න. ${vIcon}💨`;
+    }
+
+    let serviceHeader = "🔴🟠🟢*Ceylon Central Cabs* 🚖";
+    if (isDriverHireOrder) {
+      serviceHeader = "👨‍✈️ *Ceylon Central Cabs — Driver Hire*";
+    } else if (vLower.includes("bike") || vLower.includes("motor") || vLower.includes("three") || vLower.includes("tuk")) {
+      serviceHeader = `⚡ *Ceylon Central Cabs — ${vehicleCategory}*`;
+    }
+
+    return `${serviceHeader}
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
 ${routeBlock}
@@ -3226,33 +3263,39 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 ) : null}
               </div>
 
-              {/* Trip Direction: One-Way vs Up & Down (Round Trip) */}
-              <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 w-full sm:w-auto sm:shrink-0">
-                <Button
-                  type="button"
-                  variant={!isRoundTrip ? "default" : "ghost"}
-                  size="sm"
-                  onClick={() => {
-                    hasUserEditedPricingRef.current = true;
-                    setTripTypeOverride("one_way");
-                  }}
-                  className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${!isRoundTrip ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
-                >
-                  ➡️ One-Way
-                </Button>
-                <Button
-                  type="button"
-                  variant={isRoundTrip ? "default" : "ghost"}
-                  size="sm"
-                  onClick={() => {
-                    hasUserEditedPricingRef.current = true;
-                    setTripTypeOverride("round_trip");
-                  }}
-                  className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${isRoundTrip ? "shadow-xs bg-amber-500 text-black hover:bg-amber-400" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
-                >
-                  🔄 Up & Down (Round Trip)
-                </Button>
-              </div>
+              {/* Trip Direction: One-Way vs Up & Down (hidden for Rent a Car) */}
+              {isRentOrder ? (
+                <Badge variant="outline" className="text-xs font-bold text-amber-300 bg-amber-950/60 border-amber-500 px-3 py-1">
+                  🚗 Rent a Car (Per Day KM)
+                </Badge>
+              ) : (
+                <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 w-full sm:w-auto sm:shrink-0">
+                  <Button
+                    type="button"
+                    variant={!isRoundTrip ? "default" : "ghost"}
+                    size="sm"
+                    onClick={() => {
+                      hasUserEditedPricingRef.current = true;
+                      setTripTypeOverride("one_way");
+                    }}
+                    className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${!isRoundTrip ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                  >
+                    ➡️ One-Way
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={isRoundTrip ? "default" : "ghost"}
+                    size="sm"
+                    onClick={() => {
+                      hasUserEditedPricingRef.current = true;
+                      setTripTypeOverride("round_trip");
+                    }}
+                    className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${isRoundTrip ? "shadow-xs bg-amber-500 text-black hover:bg-amber-400" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                  >
+                    🔄 Up & Down (Round Trip)
+                  </Button>
+                </div>
+              )}
             </div>
 
             {/* Row 2: Manual Calculation / Custom Override (Strictly Isolated from System Row) */}

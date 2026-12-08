@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   Upload,
 } from "lucide-react";
+import OrderBroadcastStatusModal from "./OrderBroadcastStatusModal";
 
 export interface SimpleGroup {
   id: string;
@@ -52,6 +53,9 @@ export default function BroadcastManager() {
 
   // Message State
   const [messageText, setMessageText] = useState("");
+  const [broadcastNote, setBroadcastNote] = useState("");
+  const [monitorOrderCode, setMonitorOrderCode] = useState("");
+  const [showOrderMonitor, setShowOrderMonitor] = useState(false);
   const [mediaUrl, setMediaUrl] = useState("");
   const [imageError, setImageError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -295,9 +299,13 @@ export default function BroadcastManager() {
           }
         }
 
+        const finalBroadcastMsg = broadcastNote.trim()
+          ? `${messageText.trim()}\n\n📝 *Note:* ${broadcastNote.trim()}`
+          : messageText.trim();
+
         const payload: any = {
           to: grp.chat_id,
-          message: messageText.trim(),
+          message: finalBroadcastMsg,
           sessionApiKey: sessionApiKey || undefined,
         };
         if (finalMediaUrl) {
@@ -371,19 +379,61 @@ export default function BroadcastManager() {
           </p>
         </div>
 
-        <Button
-          onClick={() => {
-            setRefreshing(true);
-            loadGroups();
-          }}
-          variant="outline"
-          size="sm"
-          disabled={refreshing || loading}
-          className="gap-1.5 text-xs"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-          Refresh Groups
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <Input
+              value={monitorOrderCode}
+              onChange={(e) => setMonitorOrderCode(e.target.value)}
+              placeholder="Order ID (e.g. Hir 023)"
+              className="h-8 w-40 text-xs bg-background"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                if (!monitorOrderCode.trim()) {
+                  const { data: latestQ } = await supabase
+                    .schema("central_cab")
+                    .from("order_broadcast_queue")
+                    .select("order_code")
+                    .order("created_at", { ascending: false })
+                    .limit(1)
+                    .maybeSingle();
+                  if (latestQ?.order_code) {
+                    setMonitorOrderCode(latestQ.order_code);
+                    setShowOrderMonitor(true);
+                    return;
+                  }
+                  toast({
+                    title: "Enter Order ID",
+                    description: "Type an Order ID (e.g. Hir 023) to check live group broadcast status.",
+                  });
+                  return;
+                }
+                setShowOrderMonitor(true);
+              }}
+              className="h-8 gap-1.5 text-xs border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+            >
+              <Radio className="h-3.5 w-3.5" />
+              Live Broadcast Status
+            </Button>
+          </div>
+
+          <Button
+            onClick={() => {
+              setRefreshing(true);
+              loadGroups();
+            }}
+            variant="outline"
+            size="sm"
+            disabled={refreshing || loading}
+            className="gap-1.5 text-xs h-8"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            Refresh Groups
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -526,6 +576,16 @@ export default function BroadcastManager() {
                   <span>Formatting: *bold*, _italic_, ~strikethrough~</span>
                   <span>{messageText.length} characters</span>
                 </div>
+              </div>
+
+              <div>
+                <Label className="text-xs font-bold mb-1.5 block">📝 Note (Optional — Appends to bottom of message)</Label>
+                <Input
+                  value={broadcastNote}
+                  onChange={(e) => setBroadcastNote(e.target.value)}
+                  placeholder="Add an extra notice / note to show at the bottom of the hire message..."
+                  className="h-8 text-xs bg-background"
+                />
               </div>
 
               <div>
@@ -697,6 +757,13 @@ export default function BroadcastManager() {
           </Card>
         </div>
       </div>
+
+      {/* Live Order Broadcast Queue Status Modal */}
+      <OrderBroadcastStatusModal
+        orderCode={monitorOrderCode.trim() || null}
+        isOpen={showOrderMonitor}
+        onClose={() => setShowOrderMonitor(false)}
+      />
     </div>
   );
 }
