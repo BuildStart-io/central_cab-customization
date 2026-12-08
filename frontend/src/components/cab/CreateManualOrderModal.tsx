@@ -168,6 +168,7 @@ export default function CreateManualOrderModal({
   const [manualDistanceKm, setManualDistanceKm] = useState<number | null>(null);
   const [manualTotalFare, setManualTotalFare] = useState<number | null>(null);
   const [manualExtraKmRate, setManualExtraKmRate] = useState<number | null>(null);
+  const [discountAmount, setDiscountAmount] = useState<number | null>(null);
   const [isFareOverridden, setIsFareOverridden] = useState(false);
   const [extraKmOverride, setExtraKmOverride] = useState<number | null>(null);
 
@@ -796,7 +797,9 @@ export default function CreateManualOrderModal({
           ? Math.round((systemTotalDistance / roundTripMult) * 10) / 10
           : systemTotalDistance;
       const effectiveDistance = manualDistanceKm !== null ? Number(manualDistanceKm) : systemTotalDistance;
-      const effectiveFare = manualTotalFare !== null ? Number(manualTotalFare) : Number(totalFare || systemCalculatedFare || 0);
+      const rawCalculatedFare = Number(totalFare || systemCalculatedFare || 0);
+      const appliedDiscount = manualTotalFare === null && discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0;
+      const effectiveFare = manualTotalFare !== null ? Number(manualTotalFare) : Math.max(0, rawCalculatedFare - appliedDiscount);
       const computedExtraKm =
         manualExtraKmRate !== null
           ? Number(manualExtraKmRate)
@@ -819,6 +822,7 @@ export default function CreateManualOrderModal({
         manual_distance_km: manualDistanceKm,
         manual_fare: manualTotalFare !== null ? Number(manualTotalFare) : (isFareOverridden ? effectiveFare : null),
         manual_extra_km: manualExtraKmRate !== null ? Number(manualExtraKmRate) : extraKmOverride,
+        discount_amount: discountAmount,
         saved_total_fare: effectiveFare,
         saved_distance_km: effectiveDistance,
         scheduled_start_date: scheduledDate.trim() || null,
@@ -941,7 +945,11 @@ export default function CreateManualOrderModal({
           : `📍 *From:* ${pickupPrefix}${pickupAddress.trim()}\n🏁 *To:* ${dropoffPrefix}${finalDropoffAddress}`;
 
         const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
-        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${finalCustomerName} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}${notesLine}\n━━━━━━━━━━━━━━━━━━━━`;
+        const adminFareLine =
+          appliedDiscount > 0
+            ? `💵 *Original Fare:* LKR ${rawCalculatedFare.toLocaleString("en-US")}\n🏷️ *Discount:* -LKR ${appliedDiscount.toLocaleString("en-US")}\n💰 *Final Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}`
+            : `💰 *Total Fare:* LKR ${Number(effectiveFare).toLocaleString("en-US")}`;
+        const adminMsg = `📋 *[ADMIN COPY - NEW MANUAL BOOKING]*\n━━━━━━━━━━━━━━━━━━━━\n📌 *Order Code:* #${orderCode}\n👤 *Customer:* ${finalCustomerName} (${formattedPhone})\n🚗 *Vehicle:* ${vehicleTypeDisplay}\n${routeSummaryAdmin}\n📅 *Schedule:* ${schedTime}\n🛣️ *Distance:* ${effectiveDistance} KM\n${adminFareLine}\n➕ *Extra per KM:* Rs ${Number(computedExtraKm).toLocaleString("en-US")}${notesLine}\n━━━━━━━━━━━━━━━━━━━━`;
         for (const adminNum of adminNumbers) {
           if (adminNum) {
             supabase.functions
@@ -1802,7 +1810,7 @@ export default function CreateManualOrderModal({
                     />
                   </div>
 
-                  {(manualDistanceKm !== null || manualTotalFare !== null || manualExtraKmRate !== null) && (
+                  {(manualDistanceKm !== null || manualTotalFare !== null || manualExtraKmRate !== null || discountAmount !== null) && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -1811,6 +1819,7 @@ export default function CreateManualOrderModal({
                         setManualDistanceKm(null);
                         setManualTotalFare(null);
                         setManualExtraKmRate(null);
+                        setDiscountAmount(null);
                       }}
                       className="h-8 px-2 text-[11px] text-rose-300 hover:text-white hover:bg-rose-900/60 font-semibold"
                       title="Reset manual fields back to system values"
@@ -1818,6 +1827,19 @@ export default function CreateManualOrderModal({
                       Clear Manual
                     </Button>
                   )}
+
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-xs font-bold text-slate-200">Discount (Rs):</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder="0"
+                      value={discountAmount !== null ? discountAmount : ""}
+                      onChange={(e) => setDiscountAmount(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
+                      className="w-24 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                      title="Enter discount amount to deduct from calculated fare"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -1958,9 +1980,17 @@ export default function CreateManualOrderModal({
                   <div className="inline-flex items-center gap-2 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-4 py-1 shadow-sm">
                     <span className="text-xs font-black text-black">💵 Total Price:</span>
                     <span className="font-black font-mono text-base text-black">
-                      LKR {(manualTotalFare !== null ? Number(manualTotalFare) : Number(totalFare || systemCalculatedFare || 0)).toLocaleString("en-US")}
+                      LKR {(manualTotalFare !== null
+                        ? Number(manualTotalFare)
+                        : Math.max(0, Number(totalFare || systemCalculatedFare || 0) - (discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0))
+                      ).toLocaleString("en-US")}
                     </span>
                   </div>
+                  {manualTotalFare === null && discountAmount !== null && discountAmount > 0 && (
+                    <span className="text-[11px] font-bold text-emerald-300 bg-emerald-950/70 border border-emerald-500/60 rounded px-2 py-0.5">
+                      🏷️ -Rs {discountAmount.toLocaleString("en-US")}
+                    </span>
+                  )}
                 </div>
                 <span className="text-[11px] font-semibold text-slate-300 hidden sm:inline">
                   Total KM:{" "}
