@@ -819,6 +819,7 @@ export default function OrderDetailDispatchCard({
   const [isNonAc, setIsNonAc] = useState(Boolean(order.custom_fields?.is_non_ac) && !Boolean(order.custom_fields?.is_ac));
   const [isHighroof, setIsHighroof] = useState(Boolean(order.custom_fields?.is_highroof));
   const [isFlatroof, setIsFlatroof] = useState(Boolean(order.custom_fields?.is_flatroof) && !Boolean(order.custom_fields?.is_highroof));
+  const [isAnyVan, setIsAnyVan] = useState(Boolean(order.custom_fields?.is_any_van));
   const initialIsMoreDay =
     order.custom_fields?.is_more_day !== undefined
       ? Boolean(order.custom_fields.is_more_day)
@@ -1686,10 +1687,11 @@ export default function OrderDetailDispatchCard({
     const list: string[] = [];
     if (isAc) list.push("AC");
     else if (isNonAc) list.push("Non-AC");
-    if (isHighroof) list.push("High Roof");
+    if (isAnyVan) list.push("Any Van");
+    else if (isHighroof) list.push("High Roof");
     else if (isFlatroof) list.push("Flat Roof");
     return list.join(" • ") || "Standard";
-  }, [isAc, isNonAc, isHighroof, isFlatroof]);
+  }, [isAc, isNonAc, isAnyVan, isHighroof, isFlatroof]);
 
   // Build customer-provided driver facilities label (D-Accomm / D-Meals deductions)
   const driverFacilitiesLabel = useMemo(() => {
@@ -1849,7 +1851,6 @@ ${fareLine}
     variationName: string,
     fare: number
   ) => {
-    if (!validateRequiredDistricts()) return;
     try {
       setIsSavingOnly(true);
       const effectiveDist = effectiveTotalDistance;
@@ -1900,6 +1901,7 @@ ${fareLine}
             is_non_ac: isNonAc,
             is_highroof: isHighroof,
             is_flatroof: isFlatroof,
+            is_any_van: isAnyVan,
             is_single_day: isSingleDay,
             is_more_day: isMoreDay,
             multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
@@ -2050,6 +2052,7 @@ ${fareLine}
             is_non_ac: isNonAc,
             is_highroof: isHighroof,
             is_flatroof: isFlatroof,
+            is_any_van: isAnyVan,
             is_single_day: isSingleDay,
             is_more_day: isMoreDay,
             multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
@@ -2175,6 +2178,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             is_non_ac: isNonAc,
             is_highroof: isHighroof,
             is_flatroof: isFlatroof,
+            is_any_van: isAnyVan,
             is_single_day: isSingleDay,
             is_more_day: isMoreDay,
             multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
@@ -3369,13 +3373,17 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <span>Ac (+)</span>
               </label>
 
-              <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
+              <label className={`flex items-center gap-2 font-semibold ${isAnyVan ? "opacity-40 cursor-not-allowed text-muted-foreground" : "cursor-pointer text-amber-800 dark:text-amber-300"}`}>
                 <Checkbox
                   checked={isHighroof}
+                  disabled={isAnyVan}
                   onCheckedChange={(v) => {
                     hasUserEditedPricingRef.current = true;
                     setIsHighroof(!!v);
-                    if (v) setIsFlatroof(false);
+                    if (v) {
+                      setIsFlatroof(false);
+                      setIsAnyVan(false);
+                    }
                   }}
                 />
                 <span>Highroof (+)</span>
@@ -3439,13 +3447,17 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <span>Non Ac</span>
               </label>
 
-              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+              <label className={`flex items-center gap-2 font-semibold ${isAnyVan ? "opacity-40 cursor-not-allowed text-muted-foreground" : "cursor-pointer"}`}>
                 <Checkbox
                   checked={isFlatroof}
+                  disabled={isAnyVan}
                   onCheckedChange={(v) => {
                     hasUserEditedPricingRef.current = true;
                     setIsFlatroof(!!v);
-                    if (v) setIsHighroof(false);
+                    if (v) {
+                      setIsHighroof(false);
+                      setIsAnyVan(false);
+                    }
                   }}
                 />
                 <span>Flatroof</span>
@@ -3477,7 +3489,21 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <span>Country (+)</span>
               </label>
 
-              <div className="hidden md:block" />
+              <label className="flex items-center gap-2 font-semibold cursor-pointer text-purple-700 dark:text-purple-300">
+                <Checkbox
+                  checked={isAnyVan}
+                  onCheckedChange={(v) => {
+                    hasUserEditedPricingRef.current = true;
+                    const checked = !!v;
+                    setIsAnyVan(checked);
+                    if (checked) {
+                      setIsHighroof(false);
+                      setIsFlatroof(false);
+                    }
+                  }}
+                />
+                <span>Any Van</span>
+              </label>
 
               <label className="flex items-center gap-2 font-semibold cursor-pointer text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-1 rounded border border-emerald-200 dark:border-emerald-800/50">
                 <Checkbox
@@ -3513,26 +3539,15 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
               </label>
             </div>
 
-            {/* Pax & Special Instructions / Note (shown in Hire Summary & Customer Summary) */}
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1">
-              <div className="flex items-center gap-1.5 shrink-0">
-                <Label className="text-[11px] font-bold text-muted-foreground shrink-0">👥 Pax:</Label>
-                <Input
-                  value={pax}
-                  onChange={(e) => setPax(e.target.value)}
-                  placeholder="e.g. 6"
-                  className="h-7 w-24 text-xs bg-background"
-                />
-              </div>
-              <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                <Label className="text-[11px] font-bold text-muted-foreground shrink-0">📝 Note:</Label>
-                <Input
-                  value={specialInstructions}
-                  onChange={(e) => setSpecialInstructions(e.target.value)}
-                  placeholder="Special instructions / note (included in summary)..."
-                  className="h-7 text-xs bg-background"
-                />
-              </div>
+            {/* Special Instructions / Note (shown in Hire Summary & Customer Summary) */}
+            <div className="flex items-center gap-2 pt-1">
+              <Label className="text-[11px] font-bold text-muted-foreground shrink-0">📝 Note:</Label>
+              <Input
+                value={specialInstructions}
+                onChange={(e) => setSpecialInstructions(e.target.value)}
+                placeholder="Special instructions / note (included in summary)..."
+                className="h-7 text-xs bg-background"
+              />
             </div>
 
             {/* Multi-day Overnight Driver Charges Bar (Days - 1 Nights) */}
@@ -3572,6 +3587,22 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             SELECTED VEHICLE CATEGORY & DISPATCH (ONLY SELECTED VEHICLE RENDERED)
            ========================================================================= */}
         <div className="space-y-4">
+          {/* Pax (Passengers) Input Above Vehicle Category */}
+          <div className="flex flex-wrap items-center gap-3 p-2.5 rounded-lg border bg-slate-50/80 dark:bg-slate-900/50">
+            <Label className="text-xs font-bold text-foreground flex items-center gap-1.5 shrink-0">
+              👥 Pax (Passengers):
+            </Label>
+            <Input
+              value={pax}
+              onChange={(e) => setPax(e.target.value)}
+              placeholder="e.g. 4 or 13 Pax"
+              className="h-8 w-36 text-xs font-semibold bg-background"
+            />
+            <span className="text-[11px] text-muted-foreground">
+              Enter passenger count before selecting vehicle category/variation.
+            </span>
+          </div>
+
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pb-2 border-b">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300">

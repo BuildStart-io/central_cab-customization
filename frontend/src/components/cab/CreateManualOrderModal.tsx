@@ -179,6 +179,7 @@ export default function CreateManualOrderModal({
   const [isMoreDay, setIsMoreDay] = useState(false);
   const [isHighroof, setIsHighroof] = useState(false);
   const [isFlatroof, setIsFlatroof] = useState(false);
+  const [isAnyVan, setIsAnyVan] = useState(false);
   const [isMountainArea, setIsMountainArea] = useState(false);
   const [isCountryArea, setIsCountryArea] = useState(false);
   const [isPeakSeason, setIsPeakSeason] = useState(false);
@@ -838,6 +839,7 @@ export default function CreateManualOrderModal({
         multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
         is_highroof: isHighroof,
         is_flatroof: isFlatroof,
+        is_any_van: isAnyVan,
         is_mountain_area: isMountainArea,
         is_country_area: isCountryArea,
         is_peak_season: isPeakSeason,
@@ -1598,9 +1600,21 @@ export default function CreateManualOrderModal({
 
           {/* 5. Vehicle Category, Model Variations (4-in-a-row) & Dual Pricing */}
           <div className="p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3">
-            <div className="font-bold text-foreground flex items-center gap-1.5">
-              <Car className="h-4 w-4 text-blue-600" />
-              <span>Vehicle & Dynamic Pricing</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-foreground flex items-center gap-1.5">
+                <Car className="h-4 w-4 text-blue-600" />
+                <span>Vehicle & Dynamic Pricing</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Label className="text-xs font-bold text-foreground shrink-0">👥 Pax:</Label>
+                <Input
+                  type="text"
+                  value={pax}
+                  onChange={(e) => setPax(e.target.value)}
+                  placeholder="e.g. 4 or 13 Pax"
+                  className="h-8 w-36 text-xs font-semibold bg-background"
+                />
+              </div>
             </div>
 
             {/* Vehicle Category Chips */}
@@ -1860,12 +1874,16 @@ export default function CreateManualOrderModal({
                   />
                   <span>Ac (+)</span>
                 </label>
-                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-amber-800 dark:text-amber-300">
+                <label className={`flex items-center gap-1.5 font-semibold ${isAnyVan ? "opacity-40 cursor-not-allowed text-muted-foreground" : "cursor-pointer text-amber-800 dark:text-amber-300"}`}>
                   <Checkbox
                     checked={isHighroof}
+                    disabled={isAnyVan}
                     onCheckedChange={(v) => {
                       setIsHighroof(!!v);
-                      if (v) setIsFlatroof(false);
+                      if (v) {
+                        setIsFlatroof(false);
+                        setIsAnyVan(false);
+                      }
                     }}
                   />
                   <span>Highroof (+)</span>
@@ -1903,12 +1921,16 @@ export default function CreateManualOrderModal({
                   />
                   <span>Non-AC</span>
                 </label>
-                <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                <label className={`flex items-center gap-1.5 font-semibold ${isAnyVan ? "opacity-40 cursor-not-allowed text-muted-foreground" : "cursor-pointer"}`}>
                   <Checkbox
                     checked={isFlatroof}
+                    disabled={isAnyVan}
                     onCheckedChange={(v) => {
                       setIsFlatroof(!!v);
-                      if (v) setIsHighroof(false);
+                      if (v) {
+                        setIsHighroof(false);
+                        setIsAnyVan(false);
+                      }
                     }}
                   />
                   <span>Flatroof</span>
@@ -1932,7 +1954,20 @@ export default function CreateManualOrderModal({
                   <Checkbox checked={isCountryArea} onCheckedChange={(v) => setIsCountryArea(!!v)} />
                   <span>Country (+)</span>
                 </label>
-                <div className="hidden md:block" />
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-purple-700 dark:text-purple-300">
+                  <Checkbox
+                    checked={isAnyVan}
+                    onCheckedChange={(v) => {
+                      const checked = !!v;
+                      setIsAnyVan(checked);
+                      if (checked) {
+                        setIsHighroof(false);
+                        setIsFlatroof(false);
+                      }
+                    }}
+                  />
+                  <span>Any Van</span>
+                </label>
                 <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-1 rounded border border-emerald-200 dark:border-emerald-800/50">
                   <Checkbox checked={isDMeals} onCheckedChange={(v) => setIsDMeals(!!v)} />
                   <span>D-Meals (−)</span>
@@ -2006,28 +2041,16 @@ export default function CreateManualOrderModal({
             </div>
           </div>
 
-          {/* 6. Pax & Special Instructions */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-            <div className="space-y-1 sm:col-span-1">
-              <Label className="text-xs text-muted-foreground">👥 Pax (Passengers)</Label>
-              <Input
-                type="text"
-                value={pax}
-                onChange={(e) => setPax(e.target.value)}
-                placeholder="e.g. 4 or 8 Pax"
-                className="h-9 text-xs"
-              />
-            </div>
-            <div className="space-y-1 sm:col-span-3">
-              <Label className="text-xs text-muted-foreground">Special Instructions / Customer Notes (Optional)</Label>
-              <Textarea
-                value={specialInstructions}
-                onChange={(e) => setSpecialInstructions(e.target.value)}
-                placeholder="e.g. Customer requested infant car seat, airport terminal pickup..."
-                rows={2}
-                className="text-xs leading-relaxed"
-              />
-            </div>
+          {/* 6. Special Instructions */}
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Special Instructions / Customer Notes (Optional)</Label>
+            <Textarea
+              value={specialInstructions}
+              onChange={(e) => setSpecialInstructions(e.target.value)}
+              placeholder="e.g. Customer requested infant car seat, airport terminal pickup..."
+              rows={2}
+              className="text-xs leading-relaxed"
+            />
           </div>
         </div>
 

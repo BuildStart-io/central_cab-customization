@@ -765,8 +765,10 @@ export async function processCustomerChatStep(
       };
     }
 
-    // If user asked a question at the Main Menu, answer it and re-display Category Poll
-    if (isPossibleQuestion(trimmed)) {
+    // If user asked a question or typed a free-text trip/vehicle inquiry at the Main Menu,
+    // answer via FAQ/AI without spamming the Category Poll on every message.
+    const looksLikeTripInquiry = /\b(tour|van|car|bus|cab|tuk|bike|ac|non[\s-]?ac|pax|km|days?)\b|දවස්|දෙනෙක්|යන්න|ඉඳන්|සිට|වාහන|වෑන්|කාර්|බස්/i.test(trimmed);
+    if (isPossibleQuestion(trimmed) || looksLikeTripInquiry) {
       const answer = await queryFaqsAndAi(
         supabase,
         userId,
@@ -778,12 +780,11 @@ export async function processCustomerChatStep(
         phoneNumber
       );
       const followUpNote = lang === "en"
-        ? "\n\n❓ *Would you like to know anything else?*\n💡 Feel free to ask another question or select a service from the menu below:"
-        : "\n\n❓ *තවත් යමක් දැනගැනීමට අවශ්‍යද?*\n💡 ඔබට වෙනත් ප්‍රශ්නයක් ඇත්නම් Type කරන්න හෝ පහත මෙනුවෙන් සේවාවක් තෝරන්න:";
+        ? "\n\n💡 Our team will assist you shortly. Type *Menu* anytime to open the booking options."
+        : "\n\n💡 අපගේ නියෝජිතයෙකු ඉක්මනින් ඔබට සහය වනු ඇත. Booking මෙනුව විවෘත කිරීමට *Menu* Type කරන්න.";
       return {
         replyText: `${answer}${followUpNote}`,
-        poll: getCategoryPoll(lang),
-        sendTextWithPoll: true,
+        sendTextWithPoll: false,
         nextFlow: "IDLE",
         nextStep: "CATEGORY_CHOICE",
         sessionData: data,
