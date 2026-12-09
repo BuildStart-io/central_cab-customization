@@ -60,6 +60,9 @@ export interface VehicleModel {
   coverage_km: number;
   discount_percentage?: number;
   discount_slabs?: DistanceDiscountSlab[];
+  rent_daily_rate?: number;
+  rent_per_day_km?: number;
+  rent_extra_km_rate?: number;
 }
 
 export interface VehiclePricing {
@@ -68,6 +71,9 @@ export interface VehiclePricing {
   badge_color?: string;
   accent_color?: string;
   is_ride_now?: boolean;
+  rent_daily_rate?: number;
+  rent_per_day_km?: number;
+  rent_extra_km_rate?: number;
   is_delivery?: boolean;
   base_price: number;
   per_km_rate: number;
@@ -657,7 +663,7 @@ function SlabEditor({
 
 export default function VehiclePricingSettings() {
   const [pricing, setPricing] = useState<PricingConfigMap>(DEFAULT_PRICING);
-  const [activeTab, setActiveTab] = useState<"ride_now" | "ride_later" | "surcharges">("ride_now");
+  const [activeTab, setActiveTab] = useState<"ride_now" | "ride_later" | "surcharges" | "rent_a_car">("ride_now");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { user } = useAuth();
@@ -1132,7 +1138,7 @@ export default function VehiclePricingSettings() {
 
       {/* Tabs: Ride Now vs Ride Later vs Surcharges */}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
-        <TabsList className="grid grid-cols-3 h-auto p-1 bg-muted rounded-lg gap-1 max-w-xl">
+        <TabsList className="grid grid-cols-2 sm:grid-cols-4 h-auto p-1 bg-muted rounded-lg gap-1 max-w-2xl">
           <TabsTrigger
             value="ride_now"
             className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
@@ -1145,6 +1151,13 @@ export default function VehiclePricingSettings() {
             className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
           >
             Ride Later ({scheduleKeys.length})
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="rent_a_car"
+            className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
+          >
+            🚗 Rent a Car
           </TabsTrigger>
 
           <TabsTrigger
@@ -1647,6 +1660,221 @@ export default function VehiclePricingSettings() {
                         </div>
                       )}
                     </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </TabsContent>
+
+        {/* ========================================================================= */}
+        {/* SUB-TAB: RENT A CAR DAILY RATES                                           */}
+        {/* ========================================================================= */}
+        <TabsContent value="rent_a_car" className="space-y-4 pt-4">
+          <div className="p-3.5 rounded-xl border border-blue-300 bg-blue-50/70 dark:bg-blue-950/20 text-xs text-blue-950 dark:text-blue-200 flex items-start gap-2 shadow-2xs">
+            <Info className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Rent a Car Pricing Rules:</span> Set the{" "}
+              <strong>Daily Rate (Rs/Day)</strong>, <strong>Per Day KM Limit</strong>, and{" "}
+              <strong>Extra/KM (Rs)</strong> for each vehicle category &amp; model. Rent-a-Car orders
+              calculate total price as <strong>Days × Daily Rate</strong> (no pickup/drop route KM).
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[...rideNowKeys, ...scheduleKeys].map((catKey) => {
+              const cat = pricing[catKey];
+              if (!cat || typeof cat !== "object") return null;
+              const models = Array.isArray(cat.models) ? cat.models : [];
+
+              return (
+                <Card key={`rent-${catKey}`} className="border shadow-2xs">
+                  <CardHeader className="pb-2 pt-3.5 px-4 flex flex-row items-center justify-between gap-2">
+                    <CardTitle className="text-sm font-bold flex items-center gap-2">
+                      <span>{cat.icon || "🚗"}</span>
+                      <span>{cat.label || catKey}</span>
+                    </CardTitle>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-[11px] gap-1"
+                      onClick={() => {
+                        setPricing((prev) => {
+                          const existing = prev[catKey] || {};
+                          const existingModels = Array.isArray(existing.models) ? existing.models : [];
+                          const newModel: VehicleModel = {
+                            id: `rent_${catKey}_${Date.now()}`,
+                            name: `New ${existing.label || catKey} Model`,
+                            description: "Rent a Car model",
+                            base_price: existing.base_price || 0,
+                            per_km_rate: existing.per_km_rate || 0,
+                            coverage_km: existing.coverage_km || 0,
+                            rent_daily_rate: existing.rent_daily_rate || 0,
+                            rent_per_day_km: existing.rent_per_day_km || 100,
+                            rent_extra_km_rate: existing.rent_extra_km_rate || 0,
+                          };
+                          return {
+                            ...prev,
+                            [catKey]: {
+                              ...existing,
+                              models: [...existingModels, newModel],
+                            },
+                          };
+                        });
+                      }}
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add Model
+                    </Button>
+                  </CardHeader>
+
+                  <CardContent className="px-4 pb-4 space-y-3">
+                    {/* Category Default Rent Rates */}
+                    <div className="p-2.5 rounded-lg bg-muted/40 border space-y-2">
+                      <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                        Category Default (Normal Rate)
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <Label className="text-[11px]">Daily Rate (Rs)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            value={cat.rent_daily_rate ?? ""}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                              setPricing((prev) => ({
+                                ...prev,
+                                [catKey]: { ...prev[catKey], rent_daily_rate: val },
+                              }));
+                            }}
+                            className="h-8 text-xs font-mono mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-[11px]">Per Day KM</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            value={cat.rent_per_day_km ?? ""}
+                            placeholder="100"
+                            onChange={(e) => {
+                              const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                              setPricing((prev) => ({
+                                ...prev,
+                                [catKey]: { ...prev[catKey], rent_per_day_km: val },
+                              }));
+                            }}
+                            className="h-8 text-xs font-mono mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-[11px]">Extra/KM (Rs)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            value={cat.rent_extra_km_rate ?? ""}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                              setPricing((prev) => ({
+                                ...prev,
+                                [catKey]: { ...prev[catKey], rent_extra_km_rate: val },
+                              }));
+                            }}
+                            className="h-8 text-xs font-mono mt-0.5"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Models List */}
+                    {models.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                          Models / Variations ({models.length})
+                        </div>
+                        {models.map((m, idx) => (
+                          <div key={m.id || idx} className="p-2.5 rounded-lg border bg-background space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <Input
+                                value={m.name}
+                                onChange={(e) => {
+                                  const nextName = e.target.value;
+                                  setPricing((prev) => {
+                                    const updated = [...(prev[catKey]?.models || [])];
+                                    updated[idx] = { ...updated[idx], name: nextName };
+                                    return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                  });
+                                }}
+                                className="h-7 text-xs font-semibold flex-1"
+                              />
+                              <span className="text-[10px] text-muted-foreground truncate max-w-[120px]">
+                                {m.description}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <Label className="text-[10px] text-muted-foreground">Daily Rate (Rs)</Label>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={m.rent_daily_rate ?? ""}
+                                  placeholder={String(cat.rent_daily_rate || 0)}
+                                  onChange={(e) => {
+                                    const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                                    setPricing((prev) => {
+                                      const updated = [...(prev[catKey]?.models || [])];
+                                      updated[idx] = { ...updated[idx], rent_daily_rate: val };
+                                      return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                    });
+                                  }}
+                                  className="h-7 text-xs font-mono mt-0.5"
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[10px] text-muted-foreground">Per Day KM</Label>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={m.rent_per_day_km ?? ""}
+                                  placeholder={String(cat.rent_per_day_km || 100)}
+                                  onChange={(e) => {
+                                    const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                                    setPricing((prev) => {
+                                      const updated = [...(prev[catKey]?.models || [])];
+                                      updated[idx] = { ...updated[idx], rent_per_day_km: val };
+                                      return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                    });
+                                  }}
+                                  className="h-7 text-xs font-mono mt-0.5"
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[10px] text-muted-foreground">Extra/KM (Rs)</Label>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={m.rent_extra_km_rate ?? ""}
+                                  placeholder={String(cat.rent_extra_km_rate || 0)}
+                                  onChange={(e) => {
+                                    const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                                    setPricing((prev) => {
+                                      const updated = [...(prev[catKey]?.models || [])];
+                                      updated[idx] = { ...updated[idx], rent_extra_km_rate: val };
+                                      return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                    });
+                                  }}
+                                  className="h-7 text-xs font-mono mt-0.5"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
               );

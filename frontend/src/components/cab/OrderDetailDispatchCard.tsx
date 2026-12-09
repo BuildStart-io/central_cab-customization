@@ -756,6 +756,26 @@ export default function OrderDetailDispatchCard({
   );
 
   // Dual Fare / Calculation Overrides (Client requested: System Calculation vs Manual Calculation)
+  const isRentOrder = Boolean(
+    order.service_type?.toLowerCase().includes("rent") ||
+      order.order_code?.toUpperCase().startsWith("RNT")
+  );
+  const isDriverHireOrder = Boolean(
+    order.service_type?.toLowerCase().includes("driver") ||
+      order.order_code?.toUpperCase().startsWith("DRV") ||
+      order.order_code?.toUpperCase().startsWith("DH")
+  );
+
+  const [rentDays, setRentDays] = useState<number>(() => {
+    if (order.custom_fields?.rent_days != null && Number(order.custom_fields.rent_days) > 0) {
+      return Number(order.custom_fields.rent_days);
+    }
+    const rawDur = String(order.scheduled_time || order.custom_fields?.raw_data?.duration || "");
+    const m = rawDur.match(/(\d+)\s*days?/i);
+    if (m) return Math.max(1, parseInt(m[1], 10));
+    return 1;
+  });
+
   const [manualDistanceKm, setManualDistanceKm] = useState<number | null>(
     order.custom_fields?.manual_distance_km != null ? Number(order.custom_fields.manual_distance_km) : null
   );
@@ -1083,14 +1103,28 @@ export default function OrderDetailDispatchCard({
       isMultiStop,
     };
     for (const cat of allCategories) {
-      newVars[cat.key] = buildVariationsForCategory(
-        cat.key,
-        cat.settingsKey,
-        pricingConfig,
-        dist,
-        isRoundTrip,
-        conditionsObj
-      );
+      if (isRentOrder) {
+        const catConf: any = pricingConfig[cat.settingsKey] || DEFAULT_PRICING[cat.settingsKey] || {};
+        const modelsList = Array.isArray(catConf.models) ? catConf.models : [];
+        newVars[cat.key] = modelsList.map((m: any) => {
+          const dailyRate = Number(m.rent_daily_rate ?? catConf.rent_daily_rate ?? 0);
+          return {
+            id: m.id || m.name,
+            name: m.name,
+            description: m.description || `Per Day: Rs ${dailyRate.toLocaleString("en-US")} • ${m.rent_per_day_km ?? catConf.rent_per_day_km ?? 100} KM/day`,
+            price: Math.max(0, rentDays * dailyRate),
+          };
+        });
+      } else {
+        newVars[cat.key] = buildVariationsForCategory(
+          cat.key,
+          cat.settingsKey,
+          pricingConfig,
+          dist,
+          isRoundTrip,
+          conditionsObj
+        );
+      }
     }
     setCategoryVariations(newVars);
 
@@ -1108,6 +1142,10 @@ export default function OrderDetailDispatchCard({
         const currentVar = selId ? list.find((v) => v.id === selId) : undefined;
         if (currentVar) {
           next[cat.key] = currentVar.price;
+        } else if (isRentOrder) {
+          const catConf: any = pricingConfig[cat.settingsKey] || DEFAULT_PRICING[cat.settingsKey] || {};
+          const dailyRate = Number(catConf.rent_daily_rate ?? 0);
+          next[cat.key] = Math.max(0, rentDays * dailyRate);
         } else {
           const catConf = pricingConfig[cat.settingsKey] || DEFAULT_PRICING[cat.settingsKey] || {
             base_price: 500,
@@ -1135,6 +1173,8 @@ export default function OrderDetailDispatchCard({
   }, [
     pricingConfig,
     distanceKm,
+    rentDays,
+    isRentOrder,
     isRoundTrip,
     isAc,
     isNonAc,
@@ -1767,16 +1807,6 @@ export default function OrderDetailDispatchCard({
   }, [manualDistanceKm, distanceKm, isRoundTrip, isMultiStop, roundTripMultiplier]);
 
   // Generate Hire Information Message
-  const isRentOrder = Boolean(
-    order.service_type?.toLowerCase().includes("rent") ||
-      order.order_code?.toUpperCase().startsWith("RNT")
-  );
-  const isDriverHireOrder = Boolean(
-    order.service_type?.toLowerCase().includes("driver") ||
-      order.order_code?.toUpperCase().startsWith("DRV") ||
-      order.order_code?.toUpperCase().startsWith("DH")
-  );
-
   const generateHireMessage = (vehicleCategory: string, variationName: string, fare: number) => {
     const dateStr = fromDate || "Today / Immediate";
     const dateLine =
@@ -1819,15 +1849,23 @@ export default function OrderDetailDispatchCard({
     if (isRentOrder) {
       const acStatusLine = isAc ? "\n❄️ *A/C:* Yes" : isNonAc ? "\n💨 *A/C:* Non-AC" : "";
       const rentLocation = fromLoc.trim() || order.pickup_address || "N/A";
+      const activeCatCfg: any = pricingConfig[activeCategoryMeta.settingsKey] || {};
+      const selModelObj: any = (activeCatCfg.models || []).find((m: any) => (m.id || m.name) === selectedVarIds[activeVehicleCategory]);
+      const perDayKmVal = manualDistanceKm !== null
+        ? manualDistanceKm
+        : Number(selModelObj?.rent_per_day_km ?? activeCatCfg.rent_per_day_km ?? 100);
+      const rentExtraKmVal = manualExtraKmOverride !== null
+        ? manualExtraKmOverride
+        : Number(selModelObj?.rent_extra_km_rate ?? activeCatCfg.rent_extra_km_rate ?? extraKmVal ?? 0);
       return `🚗 *Ceylon Central Cabs — Rent a Car*
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
 📍 *Location:* ${rentLocation}
-📅 *Date / Duration:* ${dateLine}
-🛣️ *Per Day KM:* ${effectiveDist} KM
+📅 *Date / Duration:* ${dateLine} (${rentDays} ${rentDays === 1 ? "Day" : "Days"})
+🛣️ *Per Day KM:* ${perDayKmVal} KM
 ${vIcon} *Vehicle Required:* ${vehicleLabel}${paxLine}
 ${fareLine}
-➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}${acStatusLine}${notesLine}
+➕ *Extra per KM:* Rs ${Number(rentExtraKmVal || 0).toLocaleString("en-US")}${acStatusLine}${notesLine}
 👤 *Customer:* ${order.customer_name}
 📞 *Hotline:* 0775996191
 ━━━━━━━━━━━━━━━━━━━━
@@ -1929,6 +1967,7 @@ ${fareLine}
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
             discount_amount: discountAmount,
+            rent_days: isRentOrder ? rentDays : undefined,
             pax: pax.trim() || null,
             saved_total_fare: effectiveFare,
             saved_distance_km: effectiveDist,
@@ -2080,6 +2119,7 @@ ${fareLine}
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
             discount_amount: discountAmount,
+            rent_days: isRentOrder ? rentDays : undefined,
             pax: pax.trim() || null,
             saved_and_sent_to_customer: true,
             customer_sent_count: phonesToSend.length,
@@ -2210,6 +2250,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
             discount_amount: discountAmount,
+            rent_days: isRentOrder ? rentDays : undefined,
             pax: pax.trim() || null,
             is_ac: isAc,
             is_non_ac: isNonAc,
@@ -2901,6 +2942,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                   )}
                 </div>
 
+                {!isRentOrder && (
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center gap-2">
                     <Label className="text-xs font-bold text-muted-foreground shrink-0 w-8">To</Label>
@@ -2974,6 +3016,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                     )
                   )}
                 </div>
+                )}
               </div>
             ) : (
               <div className="space-y-2">
@@ -3221,6 +3264,37 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
           {/* Dual Calculation Card — Full Dark Container + High-Contrast White/Black Value Boxes */}
           <div className="rounded-xl border-2 border-slate-700 bg-slate-900 text-white p-3.5 sm:p-4 space-y-3 shadow-md">
             {/* Row 1: System Auto Calculation (Pure Reference — Never Overwritten by Manual Edits) */}
+            {isRentOrder ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-700 border-dashed">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                    🚗 Rent a Car Calculation:
+                  </span>
+                  <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2 py-0.5 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-600">Days:</span>
+                    <Input
+                      type="number"
+                      min="1"
+                      value={rentDays}
+                      onChange={(e) => {
+                        hasUserEditedPricingRef.current = true;
+                        setRentDays(Math.max(1, Number(e.target.value) || 1));
+                      }}
+                      className="w-14 h-6 text-xs font-black font-mono text-center border-0 p-0 focus-visible:ring-0"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-2.5 py-1 shadow-xs">
+                    <span className="text-[11px] font-black text-black">💵 Total:</span>
+                    <span className="text-sm font-black font-mono text-black">
+                      Rs {Number(categoryPrices[activeVehicleCategory] || activeFareForExtra || 0).toLocaleString("en-US")}
+                    </span>
+                  </div>
+                </div>
+                <Badge variant="outline" className="text-xs font-bold text-amber-300 bg-amber-950/60 border-amber-500 px-3 py-1">
+                  🚗 Rent a Car (Days × Daily Rate)
+                </Badge>
+              </div>
+            ) : (
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pb-3 border-b border-slate-700 border-dashed">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
@@ -3297,6 +3371,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 </div>
               )}
             </div>
+            )}
 
             {/* Row 2: Manual Calculation / Custom Override (Strictly Isolated from System Row) */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pt-0.5">
