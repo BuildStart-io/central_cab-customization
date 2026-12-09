@@ -51,6 +51,14 @@ export interface DistanceDiscountSlab {
   discount_percentage: number;
 }
 
+export interface RentDiscountSlab {
+  id: string;
+  from_days: number;
+  to_days?: number | null;
+  discount_type: "percent" | "fixed";
+  discount_value: number;
+}
+
 export interface VehicleModel {
   id: string;
   name: string;
@@ -63,6 +71,7 @@ export interface VehicleModel {
   rent_daily_rate?: number;
   rent_per_day_km?: number;
   rent_extra_km_rate?: number;
+  rent_discount_slabs?: RentDiscountSlab[];
 }
 
 export interface VehiclePricing {
@@ -74,6 +83,7 @@ export interface VehiclePricing {
   rent_daily_rate?: number;
   rent_per_day_km?: number;
   rent_extra_km_rate?: number;
+  rent_discount_slabs?: RentDiscountSlab[];
   is_delivery?: boolean;
   base_price: number;
   per_km_rate: number;
@@ -1730,10 +1740,39 @@ export default function VehiclePricingSettings() {
                   </CardHeader>
 
                   <CardContent className="px-4 pb-4 space-y-3">
-                    {/* Category Default Rent Rates */}
-                    <div className="p-2.5 rounded-lg bg-muted/40 border space-y-2">
-                      <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                        Category Default (Normal Rate)
+                    {/* Category Default (Normal Rate) */}
+                    <div className="p-2.5 rounded-lg bg-muted/40 border space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                          <Badge variant="secondary" className="text-[10px] px-1.5 py-0">Normal Rate</Badge>
+                          <span>Category Default</span>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-6 px-2 text-[10px] gap-1"
+                          onClick={() => {
+                            setPricing((prev) => {
+                              const existing = prev[catKey] || {};
+                              const existingSlabs = Array.isArray(existing.rent_discount_slabs) ? existing.rent_discount_slabs : [];
+                              const newSlab: RentDiscountSlab = {
+                                id: `rslab_${Date.now()}`,
+                                from_days: 7,
+                                to_days: null,
+                                discount_type: "percent",
+                                discount_value: 10,
+                              };
+                              return {
+                                ...prev,
+                                [catKey]: { ...existing, rent_discount_slabs: [...existingSlabs, newSlab] },
+                              };
+                            });
+                          }}
+                        >
+                          <Plus className="h-2.5 w-2.5" />
+                          Add Slab
+                        </Button>
                       </div>
                       <div className="grid grid-cols-3 gap-2">
                         <div>
@@ -1788,6 +1827,97 @@ export default function VehiclePricingSettings() {
                           />
                         </div>
                       </div>
+
+                      {/* Category Rent Day-Based Discount Slabs */}
+                      {Array.isArray(cat.rent_discount_slabs) && cat.rent_discount_slabs.length > 0 && (
+                        <div className="space-y-1.5 pt-1 border-t border-dashed">
+                          <div className="text-[10px] font-semibold text-muted-foreground">
+                            Day Discount Slabs (Week / Month):
+                          </div>
+                          {cat.rent_discount_slabs.map((slab, sIdx) => (
+                            <div key={slab.id || sIdx} className="grid grid-cols-12 items-center gap-1.5 text-[11px]">
+                              <Input
+                                type="number"
+                                min="1"
+                                placeholder="From Days"
+                                value={slab.from_days}
+                                onChange={(e) => {
+                                  const v = Math.max(1, Number(e.target.value) || 1);
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs[sIdx] = { ...nextSlabs[sIdx], from_days: v };
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-3 h-7 text-[11px] font-mono px-1.5"
+                                title="From Days (e.g. 7 for weekly, 30 for monthly)"
+                              />
+                              <Input
+                                type="number"
+                                min="1"
+                                placeholder="To (∞)"
+                                value={slab.to_days ?? ""}
+                                onChange={(e) => {
+                                  const v = e.target.value === "" ? null : Math.max(1, Number(e.target.value) || 1);
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs[sIdx] = { ...nextSlabs[sIdx], to_days: v };
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-3 h-7 text-[11px] font-mono px-1.5"
+                                title="To Days (leave blank for unlimited)"
+                              />
+                              <select
+                                value={slab.discount_type}
+                                onChange={(e) => {
+                                  const t = e.target.value === "fixed" ? "fixed" : "percent";
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs[sIdx] = { ...nextSlabs[sIdx], discount_type: t };
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-2 h-7 rounded border bg-background text-[11px] px-1 font-semibold"
+                              >
+                                <option value="percent">%</option>
+                                <option value="fixed">Rs</option>
+                              </select>
+                              <Input
+                                type="number"
+                                min="0"
+                                placeholder="Disc"
+                                value={slab.discount_value}
+                                onChange={(e) => {
+                                  const v = Math.max(0, Number(e.target.value) || 0);
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs[sIdx] = { ...nextSlabs[sIdx], discount_value: v };
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-3 h-7 text-[11px] font-mono px-1.5"
+                                title="Discount value (% or fixed Rs)"
+                              />
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => {
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs.splice(sIdx, 1);
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-1 h-7 w-7 text-destructive hover:bg-destructive/10"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* Models List */}

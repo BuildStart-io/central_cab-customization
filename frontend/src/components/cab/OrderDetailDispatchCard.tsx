@@ -800,6 +800,7 @@ export default function OrderDetailDispatchCard({
   const [isSendingCustomer, setIsSendingCustomer] = useState(false);
   const [nameOnlySelectedCats, setNameOnlySelectedCats] = useState<Record<string, boolean>>({});
   const [showSendCustomerModal, setShowSendCustomerModal] = useState(false);
+  const [sendCustomerMode, setSendCustomerMode] = useState<"update" | "duplicate">("update");
   const [customerSendNumbers, setCustomerSendNumbers] = useState<string[]>([order.customer_phone || ""]);
   const [pendingSendPayload, setPendingSendPayload] = useState<{ vehicleCategory: string; variationName: string; fare: number } | null>(null);
   const [isLockedForEdit, setIsLockedForEdit] = useState<boolean>(true);
@@ -1102,17 +1103,34 @@ export default function OrderDetailDispatchCard({
       isDMeals,
       isMultiStop,
     };
+    const computeRentPriceWithSlabs = (days: number, dailyRate: number, slabs: any[] = []): number => {
+      const gross = Math.max(0, days * dailyRate);
+      if (!Array.isArray(slabs) || slabs.length === 0) return gross;
+      const matched = slabs.find(
+        (s: any) => days >= (Number(s.from_days) || 0) && (s.to_days == null || s.to_days === "" || days <= Number(s.to_days))
+      );
+      if (!matched) return gross;
+      const val = Math.max(0, Number(matched.discount_value) || 0);
+      if (matched.discount_type === "fixed") {
+        return Math.max(0, gross - val);
+      }
+      return Math.max(0, Math.round(gross * (1 - Math.min(100, val) / 100)));
+    };
+
     for (const cat of allCategories) {
       if (isRentOrder) {
         const catConf: any = pricingConfig[cat.settingsKey] || DEFAULT_PRICING[cat.settingsKey] || {};
         const modelsList = Array.isArray(catConf.models) ? catConf.models : [];
         newVars[cat.key] = modelsList.map((m: any) => {
           const dailyRate = Number(m.rent_daily_rate ?? catConf.rent_daily_rate ?? 0);
+          const slabs = Array.isArray(m.rent_discount_slabs) && m.rent_discount_slabs.length > 0
+            ? m.rent_discount_slabs
+            : (catConf.rent_discount_slabs || []);
           return {
             id: m.id || m.name,
             name: m.name,
             description: m.description || `Per Day: Rs ${dailyRate.toLocaleString("en-US")} • ${m.rent_per_day_km ?? catConf.rent_per_day_km ?? 100} KM/day`,
-            price: Math.max(0, rentDays * dailyRate),
+            price: computeRentPriceWithSlabs(rentDays, dailyRate, slabs),
           };
         });
       } else {
@@ -1145,7 +1163,7 @@ export default function OrderDetailDispatchCard({
         } else if (isRentOrder) {
           const catConf: any = pricingConfig[cat.settingsKey] || DEFAULT_PRICING[cat.settingsKey] || {};
           const dailyRate = Number(catConf.rent_daily_rate ?? 0);
-          next[cat.key] = Math.max(0, rentDays * dailyRate);
+          next[cat.key] = computeRentPriceWithSlabs(rentDays, dailyRate, catConf.rent_discount_slabs || []);
         } else {
           const catConf = pricingConfig[cat.settingsKey] || DEFAULT_PRICING[cat.settingsKey] || {
             base_price: 500,
@@ -2026,6 +2044,7 @@ ${fareLine}
     if (!validateRequiredDistricts()) return;
     const defaultPhone = (order.whatsapp_phone || order.customer_phone || "").trim();
     setCustomerSendNumbers([defaultPhone]);
+    setSendCustomerMode(order.custom_fields?.saved_and_sent_to_customer ? "duplicate" : "update");
     setPendingSendPayload({ vehicleCategory, variationName, fare });
     setShowSendCustomerModal(true);
   };
@@ -2034,7 +2053,8 @@ ${fareLine}
     vehicleCategory: string,
     variationName: string,
     fare: number,
-    targetPhones?: string[]
+    targetPhones?: string[],
+    mode: "update" | "duplicate" = "update"
   ) => {
     if (!validateRequiredDistricts()) return;
     const phonesToSend = (targetPhones && targetPhones.length > 0
@@ -2097,60 +2117,114 @@ ${fareLine}
       const vehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
       const selectedModelIdForSave = selectedVarIds[activeVehicleCategory] || null;
 
-      // 1. MANDATORY SAVE to database BEFORE sending to customer
-      const { error: saveErr } = await supabase
-        .schema("central_cab")
-        .from("orders")
-        .update({
-          pickup_address: fromLoc,
-          dropoff_address: toLoc,
-          distance_km: effectiveDist,
-          scheduled_time: combinedScheduledTime,
-          total_fare: effectiveFare,
-          vehicle_type: vehicleLabel,
-          special_instructions: specialInstructions.trim() || null,
-          custom_fields: {
-            ...(order.custom_fields || {}),
-            vehicle_model_id: selectedModelIdForSave,
-            vehicle_variation_name: variationName || null,
-            system_distance_km: Number(distanceKm) || 0,
-            extra_km_rate: extraKmVal,
-            manual_distance_km: manualDistanceKm,
-            manual_fare: manualFareOverride,
-            manual_extra_km: manualExtraKmOverride,
-            discount_amount: discountAmount,
-            rent_days: isRentOrder ? rentDays : undefined,
-            pax: pax.trim() || null,
-            saved_and_sent_to_customer: true,
-            customer_sent_count: phonesToSend.length,
-            customer_sent_phones: phonesToSend,
-            sent_to_customer_at: new Date().toISOString(),
-            is_ac: isAc,
-            is_non_ac: isNonAc,
-            is_highroof: isHighroof,
-            is_flatroof: isFlatroof,
-            is_any_van: isAnyVan,
-            is_single_day: isSingleDay,
-            is_more_day: isMoreDay,
-            multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
-            is_mountain_area: isMountainArea,
-            is_country_area: isCountryArea,
-            is_peak_season: isPeakSeason,
-            is_d_accommodation: isDAccommodation,
-            is_d_meals: isDMeals,
-            is_highway_tickets: isHighwayTickets,
-            is_parking_tickets: isParkingTickets,
-            pickup_district: fromDistrict || null,
-            pickup_village: fromVillage.trim() || null,
-            dropoff_district: toDistrict || null,
-            dropoff_village: toVillage.trim() || null,
-            ...buildMultiStopCustomFields(),
-          },
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", order.id);
+      const updatedCustomFields = {
+        ...(order.custom_fields || {}),
+        vehicle_model_id: selectedModelIdForSave,
+        vehicle_variation_name: variationName || null,
+        system_distance_km: Number(distanceKm) || 0,
+        extra_km_rate: extraKmVal,
+        manual_distance_km: manualDistanceKm,
+        manual_fare: manualFareOverride,
+        manual_extra_km: manualExtraKmOverride,
+        discount_amount: discountAmount,
+        rent_days: isRentOrder ? rentDays : undefined,
+        pax: pax.trim() || null,
+        saved_and_sent_to_customer: true,
+        customer_sent_count: phonesToSend.length,
+        customer_sent_phones: phonesToSend,
+        sent_to_customer_at: new Date().toISOString(),
+        is_ac: isAc,
+        is_non_ac: isNonAc,
+        is_highroof: isHighroof,
+        is_flatroof: isFlatroof,
+        is_any_van: isAnyVan,
+        is_single_day: isSingleDay,
+        is_more_day: isMoreDay,
+        multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
+        is_mountain_area: isMountainArea,
+        is_country_area: isCountryArea,
+        is_peak_season: isPeakSeason,
+        is_d_accommodation: isDAccommodation,
+        is_d_meals: isDMeals,
+        is_highway_tickets: isHighwayTickets,
+        is_parking_tickets: isParkingTickets,
+        pickup_district: fromDistrict || null,
+        pickup_village: fromVillage.trim() || null,
+        dropoff_district: toDistrict || null,
+        dropoff_village: toVillage.trim() || null,
+        ...buildMultiStopCustomFields(),
+      };
 
-      if (saveErr) throw saveErr;
+      let activeOrderCode = order.order_code;
+
+      // 1. MANDATORY SAVE to database BEFORE sending to customer (either update current OR insert duplicate)
+      if (mode === "duplicate") {
+        const baseOrderCode = String(order.order_code || "").replace(/-\d+$/, "").trim();
+        const { data: existingDupes } = await supabase
+          .schema("central_cab")
+          .from("orders")
+          .select("order_code")
+          .ilike("order_code", `${baseOrderCode}-%`);
+
+        let maxSuffix = 0;
+        for (const row of existingDupes || []) {
+          const m = String(row.order_code || "").match(/-(\d+)$/);
+          if (m) {
+            const n = parseInt(m[1], 10);
+            if (n > maxSuffix) maxSuffix = n;
+          }
+        }
+        activeOrderCode = `${baseOrderCode}-${maxSuffix + 1}`;
+
+        const { error: dupErr } = await supabase
+          .schema("central_cab")
+          .from("orders")
+          .insert({
+            user_id: user?.id || (order as any).user_id,
+            order_code: activeOrderCode,
+            service_type: order.service_type,
+            booking_type: order.booking_type || "schedule",
+            customer_name: order.customer_name,
+            customer_phone: order.customer_phone,
+            whatsapp_phone: (order as any).whatsapp_phone || order.customer_phone,
+            trip_type: isRoundTrip ? "round_trip" : "one_way",
+            pickup_address: fromLoc,
+            dropoff_address: toLoc,
+            distance_km: effectiveDist,
+            scheduled_time: combinedScheduledTime,
+            total_fare: effectiveFare,
+            vehicle_type: vehicleLabel,
+            special_instructions: specialInstructions.trim() || null,
+            status: "pending",
+            custom_fields: {
+              ...updatedCustomFields,
+              duplicated_from_order_code: order.order_code,
+              assigned_driver_name: undefined,
+              assigned_driver_phone: undefined,
+              assigned_vehicle_number: undefined,
+              assigned_driver_license_url: undefined,
+            },
+          });
+        if (dupErr) throw dupErr;
+      } else {
+        const { error: saveErr } = await supabase
+          .schema("central_cab")
+          .from("orders")
+          .update({
+            pickup_address: fromLoc,
+            dropoff_address: toLoc,
+            distance_km: effectiveDist,
+            scheduled_time: combinedScheduledTime,
+            total_fare: effectiveFare,
+            vehicle_type: vehicleLabel,
+            special_instructions: specialInstructions.trim() || null,
+            custom_fields: updatedCustomFields,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", order.id);
+
+        if (saveErr) throw saveErr;
+      }
 
       // 2. SEND WhatsApp booking summary to customer
       const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
@@ -2161,7 +2235,7 @@ ${fareLine}
       const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
       const customerSummaryMsg = `🔴🟠🟢*Ceylon Central Cabs* 🚖
 ━━━━━━━━━━━━━━━━━━━━
-📌 *Order Code:* #${order.order_code}
+📌 *Order Code:* #${activeOrderCode}
 ${routeBlock}
 📅 *Date / Time:* ${dateLine}
 🛣️ *Distance:* ${effectiveDist} KM
@@ -2188,8 +2262,8 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
       setShowSendCustomerModal(false);
 
       toast({
-        title: "✅ Saved & Sent to Customer!",
-        description: `Order #${order.order_code} saved & sent to ${phonesToSend.join(", ")}.`,
+        title: mode === "duplicate" ? `✅ Duplicate #${activeOrderCode} Created & Sent!` : "✅ Saved & Sent to Customer!",
+        description: `Order #${activeOrderCode} saved & sent to ${phonesToSend.join(", ")}.`,
       });
       onOrderUpdated();
     } catch (err: any) {
@@ -4122,7 +4196,45 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 Review or edit the customer WhatsApp number(s) for Order #{order.order_code}. You can add extra numbers using +.
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-2 py-2">
+            <div className="space-y-3 py-2">
+              {order.custom_fields?.saved_and_sent_to_customer && (
+                <div className="p-2.5 rounded-lg border border-amber-300 bg-amber-50/80 dark:bg-amber-950/30 space-y-2 text-xs">
+                  <div className="font-bold text-amber-900 dark:text-amber-200">
+                    ⚠️ Already sent to customer once! Choose how to save this quote:
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSendCustomerMode("duplicate")}
+                      className={`p-2 rounded-md border text-left transition-all ${
+                        sendCustomerMode === "duplicate"
+                          ? "border-blue-600 bg-blue-50 text-blue-900 font-bold shadow-2xs"
+                          : "border-slate-300 bg-background text-muted-foreground"
+                      }`}
+                    >
+                      <div className="text-[11px]">📑 Create Duplicate</div>
+                      <div className="text-[10px] font-normal opacity-80">
+                        Keep #{order.order_code} &amp; save new #{String(order.order_code).replace(/-\d+$/, "")}-1
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSendCustomerMode("update")}
+                      className={`p-2 rounded-md border text-left transition-all ${
+                        sendCustomerMode === "update"
+                          ? "border-blue-600 bg-blue-50 text-blue-900 font-bold shadow-2xs"
+                          : "border-slate-300 bg-background text-muted-foreground"
+                      }`}
+                    >
+                      <div className="text-[11px]">✏️ Update Current</div>
+                      <div className="text-[10px] font-normal opacity-80">
+                        Overwrite #{order.order_code}
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {customerSendNumbers.map((num, idx) => (
                 <div key={idx} className="flex items-center gap-2">
                   <Input
@@ -4172,7 +4284,8 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                       pendingSendPayload.vehicleCategory,
                       pendingSendPayload.variationName,
                       pendingSendPayload.fare,
-                      customerSendNumbers
+                      customerSendNumbers,
+                      sendCustomerMode
                     );
                   }
                 }}
