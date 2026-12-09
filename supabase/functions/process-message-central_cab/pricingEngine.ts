@@ -595,11 +595,11 @@ export async function geocodeSriLankaPlace(name: string): Promise<{ lat: number;
   const clean = name.replace(/\+/g, " ").replace(/loc:/i, "").trim();
   if (!clean || clean.length < 2) return null;
 
-  // 1. Direct OpenStreetMap Nominatim search
+  // 1. Direct OpenStreetMap Nominatim search (prefer actual town/city/village place nodes over broad district boundaries)
   try {
     const q = clean.toLowerCase().includes("sri lanka") ? clean : `${clean}, Sri Lanka`;
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&countrycodes=lk&format=json&limit=1`,
+      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&countrycodes=lk&format=json&limit=5`,
       {
         headers: { "User-Agent": "CentralCabService/1.0" },
         signal: AbortSignal.timeout(4000),
@@ -607,12 +607,19 @@ export async function geocodeSriLankaPlace(name: string): Promise<{ lat: number;
     );
     if (res.ok) {
       const data = await res.json();
-      if (Array.isArray(data) && data.length > 0 && data[0].lat && data[0].lon) {
-        const lat = parseFloat(data[0].lat);
-        const lng = parseFloat(data[0].lon);
-        if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
-          console.log(`[geocodeSriLankaPlace] Nominatim direct matched '${clean}': ${lat}, ${lng}`);
-          return { lat, lng };
+      if (Array.isArray(data) && data.length > 0) {
+        const preferred =
+          data.find((d: any) => d.class === "place" && ["city", "town", "village", "suburb", "hamlet"].includes(d.type)) ||
+          data.find((d: any) => d.class === "place") ||
+          data.find((d: any) => !(d.class === "boundary" && String(d.display_name || "").toLowerCase().includes("district"))) ||
+          data[0];
+        if (preferred?.lat && preferred?.lon) {
+          const lat = parseFloat(preferred.lat);
+          const lng = parseFloat(preferred.lon);
+          if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
+            console.log(`[geocodeSriLankaPlace] Nominatim direct matched '${clean}' (${preferred.class}/${preferred.type}): ${lat}, ${lng}`);
+            return { lat, lng };
+          }
         }
       }
     }
@@ -631,7 +638,7 @@ export async function geocodeSriLankaPlace(name: string): Promise<{ lat: number;
     try {
       const refinedQuery = `${geminiResolved.canonical_name}, ${geminiResolved.district}, Sri Lanka`;
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(refinedQuery)}&countrycodes=lk&format=json&limit=1`,
+        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(refinedQuery)}&countrycodes=lk&format=json&limit=5`,
         {
           headers: { "User-Agent": "CentralCabService/1.0" },
           signal: AbortSignal.timeout(4000),
@@ -639,12 +646,18 @@ export async function geocodeSriLankaPlace(name: string): Promise<{ lat: number;
       );
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0 && data[0].lat && data[0].lon) {
-          const lat = parseFloat(data[0].lat);
-          const lng = parseFloat(data[0].lon);
-          if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
-            console.log(`[geocodeSriLankaPlace] Refined Nominatim matched: ${lat}, ${lng}`);
-            return { lat, lng };
+        if (Array.isArray(data) && data.length > 0) {
+          const preferred =
+            data.find((d: any) => d.class === "place" && ["city", "town", "village", "suburb", "hamlet"].includes(d.type)) ||
+            data.find((d: any) => d.class === "place") ||
+            data[0];
+          if (preferred?.lat && preferred?.lon) {
+            const lat = parseFloat(preferred.lat);
+            const lng = parseFloat(preferred.lon);
+            if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
+              console.log(`[geocodeSriLankaPlace] Refined Nominatim matched (${preferred.class}/${preferred.type}): ${lat}, ${lng}`);
+              return { lat, lng };
+            }
           }
         }
       }

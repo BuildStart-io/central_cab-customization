@@ -790,8 +790,7 @@ export default function OrderDetailDispatchCard({
   );
 
   const computeEffectiveFare = (baseFare: number): number => {
-    if (manualFareOverride !== null) return Number(manualFareOverride);
-    const raw = Number(baseFare) || 0;
+    const raw = manualFareOverride !== null ? Number(manualFareOverride) : (Number(baseFare) || 0);
     const disc = discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0;
     return Math.max(0, raw - disc);
   };
@@ -1518,7 +1517,7 @@ export default function OrderDetailDispatchCard({
     new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean))
   );
 
-  // Driver Group Presets ("All", "My Group", "Second Group", "Third Group", etc.)
+  // Driver Group Presets ("All", "My Group", "Second Group", "Third Group", etc.) — supports multi-select union!
   interface DriverGroupPreset {
     id: string;
     name: string;
@@ -1526,6 +1525,7 @@ export default function OrderDetailDispatchCard({
   }
   const [groupPresets, setGroupPresets] = useState<DriverGroupPreset[]>([]);
   const [activePresetId, setActivePresetId] = useState<string>("all");
+  const [activePresetIds, setActivePresetIds] = useState<Set<string>>(new Set());
   const [isAddingPreset, setIsAddingPreset] = useState(false);
   const [newPresetName, setNewPresetName] = useState("");
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
@@ -1536,8 +1536,82 @@ export default function OrderDetailDispatchCard({
     if (livePhoneGroups === null) {
       setSelectedGroupIds(new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean)));
       setActivePresetId("all");
+      setActivePresetIds(new Set());
     }
   }, [driverGroups, livePhoneGroups]);
+
+  // Silently pre-load all WhatsApp phone groups on mount so "All", "My Group", "Other Groups" work immediately without manual Refresh
+  useEffect(() => {
+    let cancelled = false;
+    async function preloadAllPhoneGroups() {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        const token = session?.access_token;
+        if (!token) return;
+        let sessionIdParam = "";
+        try {
+          const { data: sessRow } = await supabase
+            .schema("central_cab")
+            .from("user_wsender_sessions")
+            .select("session_id")
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (sessRow?.session_id) {
+            sessionIdParam = `&sessionId=${encodeURIComponent(sessRow.session_id)}`;
+          }
+        } catch {
+          // ignore
+        }
+        const res = await fetch(
+          `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/wsender-sessions-central_cab?action=list-groups${sessionIdParam}&_t=${Date.now()}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+        if (!res.ok || cancelled) return;
+        const result = await res.json();
+        const rawList: any[] = Array.isArray(result?.data)
+          ? result.data
+          : (result?.data && typeof result.data === "object" ? Object.values(result.data) : []);
+        const mapped: DriverGroup[] = rawList
+          .map((g: any) => {
+            const idStr = typeof g?.id === "object"
+              ? (g.id?._serialized || (g.id?.user && g.id?.server ? `${g.id.user}@${g.id.server}` : "") || "")
+              : String(g?.id || "");
+            const nameStr = typeof g?.name === "string" && g.name.trim()
+              ? g.name.trim()
+              : typeof g?.subject === "string" && g.subject.trim()
+                ? g.subject.trim()
+                : typeof g?.groupMetadata?.subject === "string" && g.groupMetadata.subject.trim()
+                  ? g.groupMetadata.subject.trim()
+                  : (idStr ? `Group (${idStr.replace("@g.us", "")})` : "WhatsApp Group");
+            return { id: idStr, chat_id: idStr, name: nameStr };
+          })
+          .filter((g) => Boolean(g.chat_id && g.name));
+
+        if (!cancelled && mapped.length > 0) {
+          setLivePhoneGroups(mapped);
+          // Keep default selection scoped to order's configured category groups (e.g. Rent-a-Car 5 groups) if available
+          const categoryIds = new Set(driverGroups.map((g) => g.chat_id || g.id).filter(Boolean));
+          if (categoryIds.size > 0) {
+            setSelectedGroupIds(categoryIds);
+            setActivePresetId("custom");
+          }
+        }
+      } catch {
+        // silent fallback to driverGroups
+      }
+    }
+    preloadAllPhoneGroups();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Load saved group presets from central_cab.settings
   useEffect(() => {
@@ -1595,18 +1669,43 @@ export default function OrderDetailDispatchCard({
   const handleSelectAllGroups = () => {
     setSelectedGroupIds(new Set(totalAvailableGroups.map((g) => g.chat_id || g.id).filter(Boolean)));
     setActivePresetId("all");
+    setActivePresetIds(new Set());
   };
 
   const handleClearGroups = () => {
     setSelectedGroupIds(new Set());
     setActivePresetId("custom");
+    setActivePresetIds(new Set());
   };
 
   const handleApplyPreset = (preset: DriverGroupPreset) => {
+    const nextActive = new Set(activePresetIds);
+    if (nextActive.has(preset.id)) {
+      nextActive.delete(preset.id);
+    } else {
+      nextActive.add(preset.id);
+    }
+    setActivePresetIds(nextActive);
+
+    if (nextActive.size === 0) {
+      setSelectedGroupIds(new Set());
+      setActivePresetId("custom");
+      return;
+    }
+
     const validIds = new Set(totalAvailableGroups.map((g) => g.chat_id || g.id).filter(Boolean));
-    const filtered = preset.groupIds.filter((id) => validIds.has(id));
-    setSelectedGroupIds(new Set(filtered.length > 0 ? filtered : preset.groupIds));
-    setActivePresetId(preset.id);
+    const combined = new Set<string>();
+    groupPresets.forEach((p) => {
+      if (nextActive.has(p.id)) {
+        p.groupIds.forEach((id) => {
+          if (validIds.size === 0 || validIds.has(id)) {
+            combined.add(id);
+          }
+        });
+      }
+    });
+    setSelectedGroupIds(combined);
+    setActivePresetId(nextActive.size === 1 ? Array.from(nextActive)[0] : "multi");
   };
 
   const handleSaveNewPreset = async () => {
@@ -1843,8 +1942,8 @@ export default function OrderDetailDispatchCard({
     else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
 
     const effectiveDist = effectiveTotalDistance;
-    const rawFare = Number(fare) || 0;
-    const appliedDiscount = manualFareOverride === null && discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0;
+    const rawFare = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
+    const appliedDiscount = discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0;
     const effectiveFare = computeEffectiveFare(rawFare);
     const fareLine =
       appliedDiscount > 0
@@ -1865,7 +1964,6 @@ export default function OrderDetailDispatchCard({
     const vehicleLabel = variationName ? `${vehicleCategory} (${variationName})` : vehicleCategory;
 
     if (isRentOrder) {
-      const acStatusLine = isAc ? "\n❄️ *A/C:* Yes" : isNonAc ? "\n💨 *A/C:* Non-AC" : "";
       const rentLocation = fromLoc.trim() || order.pickup_address || "N/A";
       const activeCatCfg: any = pricingConfig[activeCategoryMeta.settingsKey] || {};
       const selModelObj: any = (activeCatCfg.models || []).find((m: any) => (m.id || m.name) === selectedVarIds[activeVehicleCategory]);
@@ -1875,15 +1973,21 @@ export default function OrderDetailDispatchCard({
       const rentExtraKmVal = manualExtraKmOverride !== null
         ? manualExtraKmOverride
         : Number(selModelObj?.rent_extra_km_rate ?? activeCatCfg.rent_extra_km_rate ?? extraKmVal ?? 0);
-      return `🚗 *Ceylon Central Cabs — Rent a Car*
+      const perDayFareVal = rentDays > 0 ? Math.round(rawFare / rentDays) : rawFare;
+      const rentFareBlock = appliedDiscount > 0
+        ? `💵 *Per Day Fare:* Rs ${perDayFareVal.toLocaleString("en-US")}\n📅 *Days:* ${rentDays} ${rentDays === 1 ? "Day" : "Days"}\n💵 *Total Fare:* Rs ${rawFare.toLocaleString("en-US")}\n🏷️ *Discount:* -Rs ${appliedDiscount.toLocaleString("en-US")}\n💰 *Final Fare:* Rs ${effectiveFare.toLocaleString("en-US")}`
+        : `💵 *Per Day Fare:* Rs ${perDayFareVal.toLocaleString("en-US")}\n📅 *Days:* ${rentDays} ${rentDays === 1 ? "Day" : "Days"}\n💰 *Total Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}`;
+      return `🔴🟠🟢 *Ceylon Central Cabs* 🚖
+*රියදුරු රහිතව වාහනයක් අවශ්‍යයි*
+🚗 *Rent a Car (Self Drive)*
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
 📍 *Location:* ${rentLocation}
 📅 *Date / Duration:* ${dateLine} (${rentDays} ${rentDays === 1 ? "Day" : "Days"})
 🛣️ *Per Day KM:* ${perDayKmVal} KM
 ${vIcon} *Vehicle Required:* ${vehicleLabel}${paxLine}
-${fareLine}
-➕ *Extra per KM:* Rs ${Number(rentExtraKmVal || 0).toLocaleString("en-US")}${acStatusLine}${notesLine}
+${rentFareBlock}
+➕ *Extra per KM:* Rs ${Number(rentExtraKmVal || 0).toLocaleString("en-US")}${notesLine}
 👤 *Customer:* ${order.customer_name}
 📞 *Hotline:* 0775996191
 ━━━━━━━━━━━━━━━━━━━━
@@ -1892,11 +1996,11 @@ ${fareLine}
 📸 මේ සඳහා වාහනය ඉදිරිපත් කළ හැකි නම්, ඔබගේ වාහනයේ ඡායාරූපයක් Hotline අංකයට (0775996191) WhatsApp කරන්න. ${vIcon}💨`;
     }
 
-    let serviceHeader = "🔴🟠🟢*Ceylon Central Cabs* 🚖";
+    let serviceHeader = "🔴🟠🟢*Ceylon Central Cabs* 🚖\n*රියදුරු සහිතව වාහනයක් අවශ්‍යයි*";
     if (isDriverHireOrder) {
-      serviceHeader = "👨‍✈️ *Ceylon Central Cabs — Driver Hire*";
+      serviceHeader = "🔴🟠🟢*Ceylon Central Cabs* 🚖\n👨‍✈️ *රියදුරු පමණක් අවශ්‍යයි (Driver Hire)*";
     } else if (vLower.includes("bike") || vLower.includes("motor") || vLower.includes("three") || vLower.includes("tuk")) {
-      serviceHeader = `⚡ *Ceylon Central Cabs — ${vehicleCategory}*`;
+      serviceHeader = `🔴🟠🟢*Ceylon Central Cabs* 🚖\n*රියදුරු සහිතව වාහනයක් අවශ්‍යයි (${vehicleCategory})*`;
     }
 
     return `${serviceHeader}
@@ -2093,13 +2197,9 @@ ${fareLine}
       else if (vLower.includes("bus") || vLower.includes("coach") || vLower.includes("rosa")) vIcon = "🚌";
 
       const effectiveDist = effectiveTotalDistance;
-      const rawFareForCust = Number(fare) || 0;
-      const appliedDiscountForCust = manualFareOverride === null && discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0;
+      const rawFareForCust = manualFareOverride !== null ? Number(manualFareOverride) : (Number(fare) || 0);
+      const appliedDiscountForCust = discountAmount !== null ? Math.max(0, Number(discountAmount) || 0) : 0;
       const effectiveFare = computeEffectiveFare(rawFareForCust);
-      const custFareLine =
-        appliedDiscountForCust > 0
-          ? `💵 *Original Fare:* Rs ${rawFareForCust.toLocaleString("en-US")}\n🏷️ *Discount:* -Rs ${appliedDiscountForCust.toLocaleString("en-US")}\n💰 *Final Fare:* Rs ${effectiveFare.toLocaleString("en-US")}`
-          : `💰 *Estimated Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}`;
       const extraKmVal =
         manualExtraKmOverride !== null
           ? manualExtraKmOverride
@@ -2226,26 +2326,86 @@ ${fareLine}
         if (saveErr) throw saveErr;
       }
 
-      // 2. SEND WhatsApp booking summary to customer
-      const facilityLine = driverFacilitiesLabel ? `\n🏨 *Facility:* ${driverFacilitiesLabel}` : "";
-      const ticketsLine = ticketsLabel ? `\n🎫 *Tickets (Customer Pays):* ${ticketsLabel}` : "";
-      const routeBlock = buildRouteMessageBlock();
+      // 2. SEND WhatsApp booking summary to customer (Full Sinhala Format)
+      const fromDisplaySi = [fromDistrict, fromVillage.trim()].filter(Boolean).join(", ") || fromLoc || "N/A";
+      const toDisplaySi = [toDistrict, toVillage.trim()].filter(Boolean).join(", ") || toLoc || "N/A";
+      const validStopsSi = stops.map((s) => s.text.trim()).filter(Boolean);
+      const routeSectionSi = isRentOrder
+        ? `📍 *ස්ථානය:* ${fromDisplaySi}`
+        : isMultiStop && validStopsSi.length >= 2
+          ? `📍 *පිටත්වීම:* ${fromDisplaySi}\n🗺️ *ගමන් නැවතුම්:*\n${validStopsSi.map((s, idx) => `   ${idx + 1}. ${s}`).join("\n")}`
+          : `📍 *පිටත්වීම:* ${fromDisplaySi}\n🏁 *ගමනාන්තය:* ${toDisplaySi}`;
 
-      const paxLine = pax.trim() ? `\n👥 *Pax:* ${pax.trim()}` : "";
-      const notesLine = specialInstructions.trim() ? `\n📝 *Note:* ${specialInstructions.trim()}` : "";
-      const customerSummaryMsg = `🔴🟠🟢*Ceylon Central Cabs* 🚖
-━━━━━━━━━━━━━━━━━━━━
-📌 *Order Code:* #${activeOrderCode}
-${routeBlock}
-📅 *Date / Time:* ${dateLine}
-🛣️ *Distance:* ${effectiveDist} KM
-${vIcon} *Vehicle:* ${vehicleLabel}${paxLine}
-${custFareLine}
-➕ *Extra per KM:* Rs ${Number(extraKmVal || 0).toLocaleString("en-US")}
-📋 *Trip Conditions:* ${tripAttributesLabel}${facilityLine}${ticketsLine}${notesLine}
-━━━━━━━━━━━━━━━━━━━━
-Please reply *OK* to confirm this booking summary so we can assign a driver for you! 🙏
-📞 *Hotline:* 0775996191`;
+      const endDateLineSi =
+        !isRentOrder && toDate && toDate !== "Same Day" && toDate !== "1 Day"
+          ? `\n📅 *ගමන අවසන් වන දිනය:* ${toDate}`
+          : isRentOrder
+            ? `\n📅 *දින ගණන:* ${rentDays} ${rentDays === 1 ? "දිනයක්" : "දින"}`
+            : "";
+
+      const paxLineSi = pax.trim() ? `\n👥 *මගීන් සංඛ්‍යාව:* ${pax.trim()}` : "";
+      const notesLineSi = specialInstructions.trim() ? `\n📝 *විශේෂ සටහන:* ${specialInstructions.trim()}` : "";
+      const perDayFareCust = rentDays > 0 ? Math.round(rawFareForCust / rentDays) : rawFareForCust;
+
+      const fareBlockSi = isRentOrder
+        ? appliedDiscountForCust > 0
+          ? `💵 *දිනක ගාස්තුව:* රු. ${perDayFareCust.toLocaleString("en-US")}\n💵 *මුල් ගාස්තුව:* රු. ${rawFareForCust.toLocaleString("en-US")}\n🏷️ *විශේෂ වට්ටම:* රු. ${appliedDiscountForCust.toLocaleString("en-US")}\n💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`
+          : `💵 *දිනක ගාස්තුව:* රු. ${perDayFareCust.toLocaleString("en-US")}\n💰 *මුළු ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`
+        : appliedDiscountForCust > 0
+          ? `💵 *මුල් ගාස්තුව:* රු. ${rawFareForCust.toLocaleString("en-US")}\n🏷️ *විශේෂ වට්ටම:* රු. ${appliedDiscountForCust.toLocaleString("en-US")}\n💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`
+          : `💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`;
+
+      let facilitiesSectionSi = "";
+      if (!isRentOrder) {
+        const vehFacItems: string[] = [];
+        if (isAc) vehFacItems.push("▪️ වායුසමීකරණය (A/C)");
+        else if (isNonAc) vehFacItems.push("▪️ වායුසමීකරණය රහිත (Non-A/C)");
+        if (isAnyVan) vehFacItems.push("▪️ Any Van (High / Flat Roof)");
+        else if (isHighroof) vehFacItems.push("▪️ උස වහලය (High Roof)");
+        else if (isFlatroof) vehFacItems.push("▪️ සාමාන්‍ය වහලය (Flat Roof)");
+
+        const drvFacItems: string[] = [];
+        if (isDAccommodation) drvFacItems.push("▪️ නවාතැන් පහසුකම්");
+        if (isDMeals) drvFacItems.push("▪️ ආහාරපාන");
+
+        const custTicketItems: string[] = [];
+        if (isHighwayTickets) custTicketItems.push("▪️ අධිවේගී මාර්ග ගාස්තු");
+        if (isParkingTickets) custTicketItems.push("▪️ වාහන නැවැත්වීමේ ගාස්තු");
+
+        const blocks: string[] = [];
+        if (vehFacItems.length > 0) blocks.push(`${vIcon} *වාහනයේ පහසුකම්*\n${vehFacItems.join("\n")}`);
+        if (drvFacItems.length > 0) blocks.push(`🏨 *රියදුරු සඳහා සැපයිය යුතු පහසුකම්*\n${drvFacItems.join("\n")}`);
+        if (custTicketItems.length > 0) blocks.push(`🎫 *පාරිභෝගිකයා විසින් ගෙවිය යුතු අමතර ගාස්තු*\n${custTicketItems.join("\n")}`);
+        if (blocks.length > 0) {
+          facilitiesSectionSi = `\n━━━━━━━━━━━━━━━━\n📋 *පහසුකම් හා කොන්දේසි*\n━━━━━━━━━━━━━━━━\n${blocks.join("\n")}`;
+        }
+      }
+
+      const tripTypeHeaderSi = isRentOrder
+        ? "මෙය රියදුරු රහිත ගමන් වාරයකි (Rent a Car)"
+        : isDriverHireOrder
+          ? "මෙය රියදුරු පමණක් සහිත ගමන් වාරයකි"
+          : "මෙය රියදුරු සහිත ගමන් වාරයකි";
+
+      const customerSummaryMsg = `🔴🟠🟢 Ceylon Central Cabs 🚖
+ ලි.ප. අංකය PV245240
+━━━━━━━━━━━━━━━━
+${tripTypeHeaderSi}
+━━━━━━━━━━━━━━━━
+📌 *වෙන්කිරීමේ අංකය:* #${activeOrderCode}
+${routeSectionSi}
+📅 *පිටත්වන දිනය:* ${dateStr}${endDateLineSi}
+🛣️ *${isRentOrder ? "දිනකට ගමන් දුර:" : "මුළු ගමන් දුර:"}* ${effectiveDist} KM
+${vIcon} *වාහනය:* ${variationName ? variationName.toUpperCase() : vehicleCategory.toUpperCase()}${paxLineSi}
+━━━━━━━━━━━━━━━━
+*ගාස්තු විස්තර*
+━━━━━━━━━━━━━━━
+${fareBlockSi}
+➕ *අමතර කිලෝමීටරයකට:* රු. ${Number(extraKmVal || 0).toLocaleString("en-US")}${facilitiesSectionSi}${notesLineSi}
+
+✅ ඉහත මිල ගණන් හා කොන්දේසි සඳහා ඔබ එකඟ නම්, ඔබගේ ගමන සඳහා රියදුරෙකු වෙන් කිරීමට *OK* ලෙස පිළිතුරක් එවන්න. ස්තූතියි!
+
+📞 *Office Hotline:* 077 599 6191`;
 
       for (const phone of phonesToSend) {
         const { error } = await supabase.functions.invoke("send-whatsapp-central_cab", {
@@ -2485,8 +2645,14 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
       const existingGroups: any[] = Array.isArray(order.broadcasted_groups) ? order.broadcasted_groups : [];
       const mergedGroupsMap = new Map<string, { chat_id?: string; group_name: string; sent_at: string }>();
 
+      const normalizeGroupKey = (chatIdRaw: any, nameRaw: any) => {
+        const cid = String(chatIdRaw || "").trim().toLowerCase();
+        if (cid) return cid.includes("@") ? cid : `${cid}@g.us`;
+        return String(nameRaw || "").trim().toLowerCase();
+      };
+
       existingGroups.forEach((g: any) => {
-        const key = String(g?.chat_id || g?.group_chat_id || g?.group_name || "").trim();
+        const key = normalizeGroupKey(g?.chat_id || g?.group_chat_id, g?.group_name);
         if (!key) return;
         mergedGroupsMap.set(key, {
           chat_id: g?.chat_id || g?.group_chat_id || undefined,
@@ -2497,7 +2663,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
 
       const nowIso = new Date().toISOString();
       queueRows.forEach((q) => {
-        const key = String(q.group_chat_id || q.group_name || "").trim();
+        const key = normalizeGroupKey(q.group_chat_id, q.group_name);
         if (!key) return;
         mergedGroupsMap.set(key, {
           chat_id: q.group_chat_id,
@@ -2507,6 +2673,12 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
       });
 
       const accumulatedBroadcastedGroups = Array.from(mergedGroupsMap.values());
+      const combinedScheduledTimeForDispatch =
+        toDate && toDate !== "Same Day" && toDate !== "1 Day"
+          ? fromDate.toLowerCase().includes(toDate.toLowerCase())
+            ? fromDate
+            : `${fromDate} (${toDate})`
+          : fromDate;
 
       await supabase
         .schema("central_cab")
@@ -2518,6 +2690,9 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
           pickup_address: fromLoc,
           dropoff_address: toLoc,
           distance_km: effectiveDist,
+          scheduled_time: combinedScheduledTimeForDispatch,
+          trip_type: isRoundTrip ? "round_trip" : "one_way",
+          special_instructions: specialInstructions.trim() || null,
           custom_fields: {
             ...(order.custom_fields || {}),
             vehicle_model_id: selectedVarIds[activeVehicleCategory] || null,
@@ -2527,6 +2702,32 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             manual_distance_km: manualDistanceKm,
             manual_fare: manualFareOverride,
             manual_extra_km: manualExtraKmOverride,
+            discount_amount: discountAmount,
+            rent_days: isRentOrder ? rentDays : undefined,
+            pax: pax.trim() || null,
+            saved_total_fare: effectiveFare,
+            saved_distance_km: effectiveDist,
+            scheduled_start_date: fromDate || null,
+            scheduled_end_date: toDate && toDate !== "Same Day" && toDate !== "1 Day" ? toDate : null,
+            is_ac: isAc,
+            is_non_ac: isNonAc,
+            is_highroof: isHighroof,
+            is_flatroof: isFlatroof,
+            is_any_van: isAnyVan,
+            is_single_day: isSingleDay,
+            is_more_day: isMoreDay,
+            multi_day_nights: isMoreDay ? Math.max(1, Number(multiDayNights) || 1) : 0,
+            is_mountain_area: isMountainArea,
+            is_country_area: isCountryArea,
+            is_peak_season: isPeakSeason,
+            is_d_accommodation: isDAccommodation,
+            is_d_meals: isDMeals,
+            is_highway_tickets: isHighwayTickets,
+            is_parking_tickets: isParkingTickets,
+            pickup_district: fromDistrict || null,
+            pickup_village: fromVillage.trim() || null,
+            dropoff_district: toDistrict || null,
+            dropoff_village: toVillage.trim() || null,
             ...buildMultiStopCustomFields(),
           },
           broadcasted_groups: accumulatedBroadcastedGroups,
@@ -3357,6 +3558,12 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                       className="w-14 h-6 text-xs font-black font-mono text-center border-0 p-0 focus-visible:ring-0"
                     />
                   </div>
+                  <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-600">Per Day:</span>
+                    <span className="text-xs font-black font-mono text-black">
+                      Rs {Math.round(Number(manualFareOverride !== null ? manualFareOverride : (categoryPrices[activeVehicleCategory] || activeFareForExtra || 0)) / Math.max(1, rentDays)).toLocaleString("en-US")}
+                    </span>
+                  </div>
                   <div className="flex items-center gap-1.5 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-2.5 py-1 shadow-xs">
                     <span className="text-[11px] font-black text-black">💵 Total:</span>
                     <span className="text-sm font-black font-mono text-black">
@@ -3541,7 +3748,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
 
               {(manualDistanceKm !== null || manualFareOverride !== null || manualExtraKmOverride !== null || (discountAmount !== null && discountAmount > 0)) && (
                 <Badge variant="outline" className="text-[11px] font-bold text-amber-300 bg-amber-950/70 border-amber-500">
-                  {discountAmount && discountAmount > 0 && manualFareOverride === null
+                  {discountAmount && discountAmount > 0
                     ? `🏷️ Discount: -Rs ${discountAmount.toLocaleString("en-US")}`
                     : "⚡ Manual Override Active"}
                 </Badge>
@@ -3549,8 +3756,9 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
             </div>
           </div>
 
-          {/* Color-Coded Checkbox Grid: Surcharges (+) vs Driver Allowance Deductions (−) */}
+          {/* Color-Coded Checkbox Grid: Surcharges (+) vs Driver Allowance Deductions (−) — Hidden for Rent-a-Car flat rate */}
           <div className="pt-2 border-t space-y-2">
+          {!isRentOrder && (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 text-xs">
               {/* Row 1 items */}
               <label className="flex items-center gap-2 font-semibold cursor-pointer text-amber-800 dark:text-amber-300">
@@ -3730,6 +3938,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 <span>Parking Tickets (Customer Pays)</span>
               </label>
             </div>
+          )}
 
             {/* Special Instructions / Note (shown in Hire Summary & Customer Summary) */}
             <div className="flex items-center gap-2 pt-1">
@@ -3975,7 +4184,7 @@ Please reply *OK* to confirm this booking summary so we can assign a driver for 
                 </Button>
 
                 {groupPresets.map((preset) => {
-                  const isActive = activePresetId === preset.id;
+                  const isActive = activePresetIds.has(preset.id) || activePresetId === preset.id;
                   const isEditing = editingPresetId === preset.id;
 
                   if (isEditing) {

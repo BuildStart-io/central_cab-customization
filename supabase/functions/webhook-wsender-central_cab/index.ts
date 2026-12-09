@@ -72,6 +72,67 @@ serve(async (req) => {
     const pollObj = wp.poll || {};
 
     if (wp?.fromMe === true || voteObj?.fromMe === true) {
+      // Detect manual admin WhatsApp replies to 1-on-1 customers -> auto-pause bot for 1 hour
+      const toJid = String(wp.to || wp.chatId || wp._data?.key?.remoteJid || "");
+      const isDirectCustomer = Boolean(toJid) && !/@g\.us$/i.test(toJid) && !/@broadcast$/i.test(toJid) && !/@newsletter$/i.test(toJid) && !/@lid$/i.test(toJid);
+      const targetPhone = isDirectCustomer ? extractPhoneFromJid(toJid) : "";
+      const outBody = String(wp.body || "").trim();
+
+      if (targetPhone && outBody && wp?.fromMe === true) {
+        try {
+          const sinceIso = new Date(Date.now() - 45_000).toISOString();
+          const { data: recentOut } = await supabase
+            .schema("central_cab")
+            .from("conversations")
+            .select("message")
+            .eq("user_id", userId)
+            .eq("phone_number", targetPhone)
+            .eq("direction", "outbound")
+            .gte("created_at", sinceIso)
+            .order("created_at", { ascending: false })
+            .limit(5);
+
+          const isBotSent = (recentOut || []).some((r: any) => String(r.message || "").trim() === outBody);
+          if (!isBotSent) {
+            const digits = targetPhone.replace(/\D/g, "");
+            const { data: existingPauseSetting } = await supabase
+              .schema("central_cab")
+              .from("settings")
+              .select("value")
+              .eq("user_id", userId)
+              .eq("key", "bot_auto_pauses")
+              .maybeSingle();
+
+            const currentMap: Record<string, string> =
+              existingPauseSetting?.value && typeof existingPauseSetting.value === "object"
+                ? { ...existingPauseSetting.value }
+                : {};
+
+            // Prune expired entries & set 1-hour auto-pause for this customer
+            const nowMs = Date.now();
+            for (const [k, v] of Object.entries(currentMap)) {
+              if (!v || new Date(v).getTime() <= nowMs) delete currentMap[k];
+            }
+            currentMap[digits] = new Date(nowMs + 60 * 60 * 1000).toISOString();
+
+            await supabase
+              .schema("central_cab")
+              .from("settings")
+              .upsert(
+                {
+                  user_id: userId,
+                  key: "bot_auto_pauses",
+                  value: currentMap,
+                  updated_at: new Date().toISOString(),
+                },
+                { onConflict: "user_id,key" }
+              );
+            console.log(`[${correlationId}] Manual admin reply detected to ${targetPhone} -> Bot auto-paused for 1 hour.`);
+          }
+        } catch (pauseErr) {
+          console.warn(`[${correlationId}] Auto-pause check failed:`, (pauseErr as Error).message);
+        }
+      }
       return new Response(JSON.stringify({ ok: true, skipped: "fromMe" }), { headers: jsonHeaders });
     }
 

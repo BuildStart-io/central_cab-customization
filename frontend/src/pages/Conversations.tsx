@@ -137,6 +137,32 @@ export default function Conversations() {
           .delete()
           .eq("user_id", effectiveUserId || user.id)
           .eq("phone_number", phoneNumber);
+        // Also clear any active 1-hour auto-pause for this phone
+        try {
+          const digits = phoneNumber.replace(/\D/g, "");
+          const uid = effectiveUserId || user.id;
+          const { data: pauseRow } = await supabase
+            .schema("central_cab")
+            .from("settings")
+            .select("value")
+            .eq("user_id", uid)
+            .eq("key", "bot_auto_pauses")
+            .maybeSingle();
+          if (pauseRow?.value && typeof pauseRow.value === "object") {
+            const nextMap = { ...(pauseRow.value as Record<string, string>) };
+            delete nextMap[digits];
+            delete nextMap[phoneNumber];
+            await supabase
+              .schema("central_cab")
+              .from("settings")
+              .upsert(
+                { user_id: uid, key: "bot_auto_pauses", value: nextMap, updated_at: new Date().toISOString() },
+                { onConflict: "user_id,key" }
+              );
+          }
+        } catch {
+          // ignore
+        }
         setTakenOverChats(prev => {
           const next = new Set(prev);
           next.delete(phoneNumber);

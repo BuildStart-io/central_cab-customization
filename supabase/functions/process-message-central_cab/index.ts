@@ -226,6 +226,33 @@ async function handleSingleMessage(
     }
     return;
   } else {
+    // 2.05 Check Human Takeover (public.chat_takeovers) OR 1-hour Auto-Pause (central_cab.settings -> bot_auto_pauses)
+    const phoneDigits = String(phoneNumber || "").replace(/\D/g, "");
+    const phoneVariants = Array.from(new Set([phoneNumber, phoneDigits, `${phoneDigits}@c.us`].filter(Boolean)));
+    try {
+      const { data: takeoverRows } = await supabase
+        .from("chat_takeovers")
+        .select("is_taken_over")
+        .eq("user_id", userId)
+        .in("phone_number", phoneVariants)
+        .eq("is_taken_over", true)
+        .limit(1);
+
+      if (takeoverRows && takeoverRows.length > 0) {
+        console.log(`[${corrId}] ⏸️ Human takeover active for ${phoneNumber} — skipping bot auto-reply.`);
+        return;
+      }
+
+      const autoPauseMap: Record<string, string> = settingsList?.find((s: any) => s.key === "bot_auto_pauses")?.value || {};
+      const pausedUntilIso = autoPauseMap[phoneDigits] || autoPauseMap[phoneNumber];
+      if (pausedUntilIso && new Date(pausedUntilIso).getTime() > Date.now()) {
+        console.log(`[${corrId}] ⏸️ 1-hour auto-pause active for ${phoneNumber} until ${pausedUntilIso} — skipping bot auto-reply.`);
+        return;
+      }
+    } catch (takeoverErr) {
+      console.warn(`[${corrId}] Takeover check warning:`, (takeoverErr as Error).message);
+    }
+
     // 2.1 Register customer contact in central_cab.contact_usage for billing cycle tracking
     await registerContact(supabase, userId, phoneNumber, corrId);
 
