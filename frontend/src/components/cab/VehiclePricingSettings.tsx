@@ -1801,6 +1801,7 @@ export default function VehiclePricingSettings() {
                             <div className="flex items-center justify-between gap-2">
                               <Input
                                 value={m.name}
+                                placeholder="Variation Name"
                                 onChange={(e) => {
                                   const nextName = e.target.value;
                                   setPricing((prev) => {
@@ -1811,9 +1812,35 @@ export default function VehiclePricingSettings() {
                                 }}
                                 className="h-7 text-xs font-semibold flex-1"
                               />
-                              <span className="text-[10px] text-muted-foreground truncate max-w-[120px]">
-                                {m.description}
-                              </span>
+                              <Input
+                                value={m.description || ""}
+                                placeholder="Description (e.g. A/C, 4 Pax)"
+                                onChange={(e) => {
+                                  const nextDesc = e.target.value;
+                                  setPricing((prev) => {
+                                    const updated = [...(prev[catKey]?.models || [])];
+                                    updated[idx] = { ...updated[idx], description: nextDesc };
+                                    return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                  });
+                                }}
+                                className="h-7 text-xs flex-1"
+                              />
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => {
+                                  setPricing((prev) => {
+                                    const updated = [...(prev[catKey]?.models || [])];
+                                    updated.splice(idx, 1);
+                                    return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                  });
+                                }}
+                                className="h-7 w-7 text-destructive hover:bg-destructive/10 shrink-0"
+                                title="Delete variation"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
                             </div>
                             <div className="grid grid-cols-3 gap-2">
                               <div>
