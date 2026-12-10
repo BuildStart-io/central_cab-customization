@@ -298,6 +298,96 @@ async function handleSingleMessage(
       }
     }
 
+    // 2.2 Handle Customer "OK" confirmation for Dashboard-sent Summaries (including Duplicate orders like #Hir 030-1)
+    const normalizedCustomerMsg = (messageText || "").trim().toLowerCase();
+    const isOkReply = /^(ok|okay|yes|confirm|confirmed|hari|ow|ඔව්|හරි)\.?$/i.test(normalizedCustomerMsg);
+    const isIdleOrCompleted =
+      currentSession.flow_type === "IDLE" ||
+      currentSession.current_step === "WELCOME" ||
+      currentSession.current_step === "BOOKING_COMPLETED" ||
+      currentSession.current_step === "LANGUAGE_CHOICE";
+
+    if (isOkReply && isIdleOrCompleted) {
+      try {
+        const last9 = phoneDigits.slice(-9);
+        const { data: candidateOrders } = await supabase
+          .schema("central_cab")
+          .from("orders")
+          .select("*")
+          .eq("user_id", userId)
+          .in("status", ["pending", "assigned"])
+          .order("updated_at", { ascending: false })
+          .limit(15);
+
+        const matchedOrder = (candidateOrders || []).find((ord: any) => {
+          const cf = ord.custom_fields || {};
+          if (!cf.saved_and_sent_to_customer || cf.customer_confirmed_ok) return false;
+          const phones: string[] = [
+            ord.customer_phone,
+            ord.whatsapp_phone,
+            ...(Array.isArray(cf.customer_sent_phones) ? cf.customer_sent_phones : []),
+          ].map((p: any) => String(p || "").replace(/\D/g, ""));
+          return phones.some((d) => d && (d === phoneDigits || (last9.length >= 7 && d.endsWith(last9))));
+        });
+
+        if (matchedOrder) {
+          const nowIso = new Date().toISOString();
+          await supabase
+            .schema("central_cab")
+            .from("orders")
+            .update({
+              custom_fields: {
+                ...(matchedOrder.custom_fields || {}),
+                customer_confirmed_ok: true,
+                customer_confirmed_ok_at: nowIso,
+              },
+              updated_at: nowIso,
+            })
+            .eq("id", matchedOrder.id);
+
+          const ackMsg = `✅ ඔබගේ වෙන්කිරීම (*#${matchedOrder.order_code}*) තහවුරු කරන ලදී! අපගේ කණ්ඩායම ඉක්මනින් රියදුරෙකු සම්බන්ධ කරනු ඇත. ස්තූතියි! 🙏`;
+          await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${supabaseServiceKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ to: phoneNumber, message: ackMsg, sessionApiKey }),
+          });
+          await supabase
+            .schema("central_cab")
+            .from("conversations")
+            .insert({
+              user_id: userId,
+              phone_number: phoneNumber,
+              message: ackMsg,
+              direction: "outbound",
+              message_type: "text",
+              metadata: { correlationId: corrId, orderCode: matchedOrder.order_code, customerOkAck: true },
+            });
+
+          const svc = String(matchedOrder.service_type || "").toLowerCase();
+          const targetAdminPhone = (
+            svc.includes("rent")
+              ? (systemSettings?.rent_admin_number || systemSettings?.admin_whatsapp_number)
+              : svc.includes("driver")
+                ? (systemSettings?.driver_hire_admin_number || systemSettings?.admin_whatsapp_number)
+                : (systemSettings?.hire_admin_number || systemSettings?.admin_whatsapp_number)
+          )?.trim();
+
+          if (targetAdminPhone) {
+            const adminAlert = `✅ *Customer Confirmed Summary (#${matchedOrder.order_code})*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${matchedOrder.customer_name || "Guest"} (${phoneNumber})\n🚗 *Vehicle:* ${matchedOrder.vehicle_type || "N/A"}\n📍 *Route:* ${matchedOrder.pickup_address || "N/A"}${matchedOrder.dropoff_address ? ` → ${matchedOrder.dropoff_address}` : ""}\n💰 *Fare:* Rs ${Number(matchedOrder.total_fare || 0).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━\nCustomer replied *OK*. Ready to dispatch to driver groups!`;
+            await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${supabaseServiceKey}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ to: targetAdminPhone, message: adminAlert, sessionApiKey }),
+            }).catch((e) => console.warn(`[${corrId}] Admin OK alert warning:`, e));
+          }
+          console.log(`[${corrId}] ✅ Customer OK matched dashboard-sent order #${matchedOrder.order_code}; Admin notified.`);
+          return;
+        }
+      } catch (okErr) {
+        console.warn(`[${corrId}] Customer OK check warning:`, (okErr as Error).message);
+      }
+    }
+
     const stepResult = await processCustomerChatStep(
       supabase,
       supabaseUrl,

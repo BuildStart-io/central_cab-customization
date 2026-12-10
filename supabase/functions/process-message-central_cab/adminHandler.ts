@@ -93,8 +93,8 @@ export function isAdminUser(phoneNumber: string, systemSettings: CabSystemSettin
  */
 export function extractOrderCode(text: string): string | null {
   if (!text) return null;
-  // Match HIRS 001, DELR 001, HIR 001, DEL 001, RNT 001 (with optional #, -, _, multiple spaces)
-  const prefixMatch = text.match(/\b(?:#)?(HIRS|HIR|DELR|DEL|RNT)\s*[-_]?\s*(\d{1,6})\b/i);
+  // Match HIRS 001, DELR 001, HIR 001, DEL 001, RNT 001, DRV 001 (with optional #, -, _, multiple spaces, and optional duplicate suffix like -1)
+  const prefixMatch = text.match(/\b(?:#)?(HIRS|HIR|DELR|DEL|RNT|DRV)\s*[-_]?\s*(\d{1,6})(?:-(\d{1,3}))?\b/i);
   if (prefixMatch) {
     const rawPrefix = prefixMatch[1].toUpperCase();
     let prefix = "Hir";
@@ -102,10 +102,12 @@ export function extractOrderCode(text: string): string | null {
     else if (rawPrefix === "DELR") prefix = "Delr";
     else if (rawPrefix === "DEL") prefix = "Del";
     else if (rawPrefix === "RNT") prefix = "Rnt";
+    else if (rawPrefix === "DRV") prefix = "Drv";
     const num = prefixMatch[2].padStart(3, "0");
-    return `${prefix} ${num}`;
+    const dupSuffix = prefixMatch[3] ? `-${prefixMatch[3]}` : "";
+    return `${prefix} ${num}${dupSuffix}`;
   }
-  const match = text.match(/(#\d{1,6})\b/i) || text.match(/(#?ORD[-_\s]?\d{1,6})/i) || text.match(/(#?CAB[-_\s]?[A-Z0-9]{1,8})/i);
+  const match = text.match(/(#\d{1,6}(?:-\d{1,3})?)\b/i) || text.match(/(#?ORD[-_\s]?\d{1,6}(?:-\d{1,3})?)/i) || text.match(/(#?CAB[-_\s]?[A-Z0-9]{1,8}(?:-\d{1,3})?)/i);
   if (match) {
     let code = match[1].trim();
     if (!code.startsWith("#") && !code.toUpperCase().startsWith("CAB")) code = `#${code}`;

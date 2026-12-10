@@ -2000,10 +2000,18 @@ export default function OrderDetailDispatchCard({
         ? manualDeposit
         : Number(selModelObj?.rent_deposit ?? activeCatCfg.rent_deposit ?? 0);
       const depositLine = rentDepositVal > 0 ? `\n🏦 *Deposit:* Rs ${Number(rentDepositVal).toLocaleString("en-US")}` : "";
-      const perDayFareVal = rentDays > 0 ? Math.round(rawFare / rentDays) : rawFare;
-      const rentFareBlock = appliedDiscount > 0
-        ? `💵 *Per Day Fare:* Rs ${perDayFareVal.toLocaleString("en-US")}\n📅 *Days:* ${rentDays} ${rentDays === 1 ? "Day" : "Days"}\n💵 *Total Fare:* Rs ${rawFare.toLocaleString("en-US")}\n🏷️ *Discount:* -Rs ${appliedDiscount.toLocaleString("en-US")}\n💰 *Final Fare:* Rs ${effectiveFare.toLocaleString("en-US")}${depositLine}`
-        : `💵 *Per Day Fare:* Rs ${perDayFareVal.toLocaleString("en-US")}\n📅 *Days:* ${rentDays} ${rentDays === 1 ? "Day" : "Days"}\n💰 *Total Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}${depositLine}`;
+      const dailyRateCfg = Number(selModelObj?.rent_daily_rate ?? activeCatCfg.rent_daily_rate ?? 0);
+      const grossBeforeSlab = manualFareOverride === null && dailyRateCfg > 0 ? rentDays * dailyRateCfg : rawFare;
+      const slabDiscountVal = manualFareOverride === null && grossBeforeSlab > rawFare ? grossBeforeSlab - rawFare : 0;
+      const totalRentDiscount = slabDiscountVal + appliedDiscount;
+      const perDayFareVal =
+        manualPerDayFare !== null
+          ? manualPerDayFare
+          : manualFareOverride !== null
+            ? (rentDays > 0 ? Math.round(rawFare / rentDays) : rawFare)
+            : (dailyRateCfg > 0 ? dailyRateCfg : (rentDays > 0 ? Math.round(rawFare / rentDays) : rawFare));
+      const discountLine = `🏷️ *Discount:* ${totalRentDiscount > 0 ? `-Rs ${totalRentDiscount.toLocaleString("en-US")}` : "Rs 0"}`;
+      const rentFareBlock = `💵 *Per Day Charge:* Rs ${perDayFareVal.toLocaleString("en-US")}\n📅 *Days:* ${rentDays} ${rentDays === 1 ? "Day" : "Days"}\n${discountLine}\n💰 *Total Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}${depositLine}`;
       return `🔴🟠🟢 *Ceylon Central Cabs* 🚖
 *රියදුරු රහිතව වාහනයක් අවශ්‍යයි*
 🚗 *Rent a Car (Self Drive)*
@@ -2374,9 +2382,18 @@ ${fareLine}
 
       const paxLineSi = pax.trim() ? `\n👥 *මගීන් සංඛ්‍යාව:* ${pax.trim()}` : "";
       const notesLineSi = specialInstructions.trim() ? `\n📝 *විශේෂ සටහන:* ${specialInstructions.trim()}` : "";
-      const perDayFareCust = rentDays > 0 ? Math.round(rawFareForCust / rentDays) : rawFareForCust;
       const activeCatCfgCust: any = pricingConfig[activeCategoryMeta.settingsKey] || {};
       const selModelObjCust: any = (activeCatCfgCust.models || []).find((m: any) => (m.id || m.name) === selectedVarIds[activeVehicleCategory]);
+      const dailyRateCust = Number(selModelObjCust?.rent_daily_rate ?? activeCatCfgCust.rent_daily_rate ?? 0);
+      const grossCustBeforeSlab = manualFareOverride === null && dailyRateCust > 0 ? rentDays * dailyRateCust : rawFareForCust;
+      const slabDiscountCust = manualFareOverride === null && grossCustBeforeSlab > rawFareForCust ? grossCustBeforeSlab - rawFareForCust : 0;
+      const totalRentDiscountCust = slabDiscountCust + appliedDiscountForCust;
+      const perDayFareCust =
+        manualPerDayFare !== null
+          ? manualPerDayFare
+          : manualFareOverride !== null
+            ? (rentDays > 0 ? Math.round(rawFareForCust / rentDays) : rawFareForCust)
+            : (dailyRateCust > 0 ? dailyRateCust : (rentDays > 0 ? Math.round(rawFareForCust / rentDays) : rawFareForCust));
       const rentDepositCust = isRentOrder
         ? (manualDeposit !== null ? manualDeposit : Number(selModelObjCust?.rent_deposit ?? activeCatCfgCust.rent_deposit ?? 0))
         : 0;
@@ -2385,9 +2402,7 @@ ${fareLine}
         : "";
 
       const fareBlockSi = isRentOrder
-        ? appliedDiscountForCust > 0
-          ? `💵 *දිනක ගාස්තුව:* රු. ${perDayFareCust.toLocaleString("en-US")}\n💵 *මුල් ගාස්තුව:* රු. ${rawFareForCust.toLocaleString("en-US")}\n🏷️ *විශේෂ වට්ටම:* රු. ${appliedDiscountForCust.toLocaleString("en-US")}\n💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=${depositLineSi}`
-          : `💵 *දිනක ගාස්තුව:* රු. ${perDayFareCust.toLocaleString("en-US")}\n💰 *මුළු ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=${depositLineSi}`
+        ? `💵 *දිනක ගාස්තුව:* රු. ${perDayFareCust.toLocaleString("en-US")}\n🏷️ *විශේෂ වට්ටම:* රු. ${totalRentDiscountCust.toLocaleString("en-US")}\n💰 *මුළු ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=${depositLineSi}`
         : appliedDiscountForCust > 0
           ? `💵 *මුල් ගාස්තුව:* රු. ${rawFareForCust.toLocaleString("en-US")}\n🏷️ *විශේෂ වට්ටම:* රු. ${appliedDiscountForCust.toLocaleString("en-US")}\n💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`
           : `💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`;
@@ -2452,6 +2467,39 @@ ${fareBlockSi}
           },
         });
         if (error) throw error;
+      }
+
+      // 2.5 If Duplicate order was created, also notify Admin WhatsApp so Admin receives the new duplicate hire
+      if (mode === "duplicate") {
+        try {
+          let sysQuery = supabase
+            .schema("central_cab")
+            .from("settings")
+            .select("value")
+            .eq("key", "cab_system_settings");
+          if (user?.id) sysQuery = sysQuery.eq("user_id", user.id);
+          const { data: sysData } = await sysQuery.order("updated_at", { ascending: false }).limit(1).maybeSingle();
+          const sysVal: any = sysData?.value || {};
+          const adminTargets = new Set<string>();
+          if (sysVal.admin_whatsapp_number) adminTargets.add(String(sysVal.admin_whatsapp_number).trim());
+          if (isRentOrder && sysVal.rent_admin_number) adminTargets.add(String(sysVal.rent_admin_number).trim());
+          if (!isRentOrder && !isDriverHireOrder && sysVal.hire_admin_number) adminTargets.add(String(sysVal.hire_admin_number).trim());
+          if (isDriverHireOrder && sysVal.driver_hire_admin_number) adminTargets.add(String(sysVal.driver_hire_admin_number).trim());
+          if (Array.isArray(sysVal.admin_whatsapp_numbers)) {
+            sysVal.admin_whatsapp_numbers.forEach((n: any) => {
+              if (n && String(n).trim()) adminTargets.add(String(n).trim());
+            });
+          }
+          const dupAdminMsg = `📋 *[DUPLICATE HIRE CREATED - #${activeOrderCode}]*\n👤 *Customer:* ${order.customer_name || "Guest"} (${phonesToSend.join(", ")})\n🚗 *Vehicle:* ${vehicleLabel}\n💰 *Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}\n📍 *Route:* ${fromLoc || "N/A"}${!isRentOrder && toLoc ? ` → ${toLoc}` : ""}\n📅 *Date:* ${dateLine}`;
+          for (const adm of adminTargets) {
+            if (!adm) continue;
+            await supabase.functions.invoke("send-whatsapp-central_cab", {
+              body: { to: adm, message: dupAdminMsg },
+            }).catch((e) => console.warn("Duplicate admin alert warning:", e));
+          }
+        } catch (dupAdminErr) {
+          console.warn("Failed to notify admin for duplicate order:", dupAdminErr);
+        }
       }
 
       // 3. LOCK order against accidental edits (requires explicit permission dialog to edit again)
