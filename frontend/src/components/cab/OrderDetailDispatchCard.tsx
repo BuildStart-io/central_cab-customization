@@ -602,9 +602,12 @@ export default function OrderDetailDispatchCard({
 
     // Priority 0: Exact saved dates from Manual Hire Form (never alter saved From/To dates)
     if (cf.scheduled_start_date || cf.scheduled_end_date) {
-      const fromCombined = [cf.scheduled_start_date, cf.scheduled_clock_time]
-        .filter(Boolean)
-        .join(" at ");
+      const startRaw = String(cf.scheduled_start_date || "").trim();
+      const clockRaw = String(cf.scheduled_clock_time || "").trim();
+      const fromCombined =
+        startRaw && clockRaw && !startRaw.includes(clockRaw) && !/\bat\s+\d{1,2}:\d{2}/i.test(startRaw)
+          ? `${startRaw} at ${clockRaw}`
+          : (startRaw || clockRaw);
       const toSaved = (cf.scheduled_end_date || "").trim();
       const isMulti =
         cf.is_more_day !== undefined
@@ -767,6 +770,19 @@ export default function OrderDetailDispatchCard({
   );
 
   const [rentDays, setRentDays] = useState<number>(() => {
+    const startRaw = String(order.custom_fields?.scheduled_start_date || "").slice(0, 10);
+    const endRaw = String(order.custom_fields?.scheduled_end_date || "").slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(startRaw) && /^\d{4}-\d{2}-\d{2}$/.test(endRaw)) {
+      const s = new Date(`${startRaw}T00:00:00`);
+      const e = new Date(`${endRaw}T00:00:00`);
+      if (!isNaN(s.getTime()) && !isNaN(e.getTime()) && e >= s) {
+        const diffDays = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+        if (order.custom_fields?.rent_days != null && Number(order.custom_fields.rent_days) > 1) {
+          return Number(order.custom_fields.rent_days);
+        }
+        return Math.max(1, diffDays);
+      }
+    }
     if (order.custom_fields?.rent_days != null && Number(order.custom_fields.rent_days) > 0) {
       return Number(order.custom_fields.rent_days);
     }
@@ -781,6 +797,10 @@ export default function OrderDetailDispatchCard({
   );
   const [manualFareOverride, setManualFareOverride] = useState<number | null>(
     order.custom_fields?.manual_fare != null ? Number(order.custom_fields.manual_fare) : null
+  );
+  const [manualPerDayFare, setManualPerDayFare] = useState<number | null>(null);
+  const [manualDeposit, setManualDeposit] = useState<number | null>(
+    order.custom_fields?.rent_deposit != null ? Number(order.custom_fields.rent_deposit) : null
   );
   const [manualExtraKmOverride, setManualExtraKmOverride] = useState<number | null>(
     order.custom_fields?.manual_extra_km != null ? Number(order.custom_fields.manual_extra_km) : null
@@ -874,6 +894,9 @@ export default function OrderDetailDispatchCard({
       setIsMoreDay(true);
       setIsSingleDay(false);
       setMultiDayNights(detected);
+      if (isRentOrder) {
+        setRentDays(detected + 1);
+      }
     }
   }, [fromDate, toDate]);
 
@@ -1973,10 +1996,14 @@ export default function OrderDetailDispatchCard({
       const rentExtraKmVal = manualExtraKmOverride !== null
         ? manualExtraKmOverride
         : Number(selModelObj?.rent_extra_km_rate ?? activeCatCfg.rent_extra_km_rate ?? extraKmVal ?? 0);
+      const rentDepositVal = manualDeposit !== null
+        ? manualDeposit
+        : Number(selModelObj?.rent_deposit ?? activeCatCfg.rent_deposit ?? 0);
+      const depositLine = rentDepositVal > 0 ? `\n🏦 *Deposit:* Rs ${Number(rentDepositVal).toLocaleString("en-US")}` : "";
       const perDayFareVal = rentDays > 0 ? Math.round(rawFare / rentDays) : rawFare;
       const rentFareBlock = appliedDiscount > 0
-        ? `💵 *Per Day Fare:* Rs ${perDayFareVal.toLocaleString("en-US")}\n📅 *Days:* ${rentDays} ${rentDays === 1 ? "Day" : "Days"}\n💵 *Total Fare:* Rs ${rawFare.toLocaleString("en-US")}\n🏷️ *Discount:* -Rs ${appliedDiscount.toLocaleString("en-US")}\n💰 *Final Fare:* Rs ${effectiveFare.toLocaleString("en-US")}`
-        : `💵 *Per Day Fare:* Rs ${perDayFareVal.toLocaleString("en-US")}\n📅 *Days:* ${rentDays} ${rentDays === 1 ? "Day" : "Days"}\n💰 *Total Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}`;
+        ? `💵 *Per Day Fare:* Rs ${perDayFareVal.toLocaleString("en-US")}\n📅 *Days:* ${rentDays} ${rentDays === 1 ? "Day" : "Days"}\n💵 *Total Fare:* Rs ${rawFare.toLocaleString("en-US")}\n🏷️ *Discount:* -Rs ${appliedDiscount.toLocaleString("en-US")}\n💰 *Final Fare:* Rs ${effectiveFare.toLocaleString("en-US")}${depositLine}`
+        : `💵 *Per Day Fare:* Rs ${perDayFareVal.toLocaleString("en-US")}\n📅 *Days:* ${rentDays} ${rentDays === 1 ? "Day" : "Days"}\n💰 *Total Fare:* Rs ${Number(effectiveFare || 0).toLocaleString("en-US")}${depositLine}`;
       return `🔴🟠🟢 *Ceylon Central Cabs* 🚖
 *රියදුරු රහිතව වාහනයක් අවශ්‍යයි*
 🚗 *Rent a Car (Self Drive)*
@@ -2090,6 +2117,7 @@ ${fareLine}
             manual_extra_km: manualExtraKmOverride,
             discount_amount: discountAmount,
             rent_days: isRentOrder ? rentDays : undefined,
+            rent_deposit: isRentOrder ? manualDeposit : undefined,
             pax: pax.trim() || null,
             saved_total_fare: effectiveFare,
             saved_distance_km: effectiveDist,
@@ -2228,6 +2256,7 @@ ${fareLine}
         manual_extra_km: manualExtraKmOverride,
         discount_amount: discountAmount,
         rent_days: isRentOrder ? rentDays : undefined,
+        rent_deposit: isRentOrder ? manualDeposit : undefined,
         pax: pax.trim() || null,
         saved_and_sent_to_customer: true,
         customer_sent_count: phonesToSend.length,
@@ -2346,11 +2375,19 @@ ${fareLine}
       const paxLineSi = pax.trim() ? `\n👥 *මගීන් සංඛ්‍යාව:* ${pax.trim()}` : "";
       const notesLineSi = specialInstructions.trim() ? `\n📝 *විශේෂ සටහන:* ${specialInstructions.trim()}` : "";
       const perDayFareCust = rentDays > 0 ? Math.round(rawFareForCust / rentDays) : rawFareForCust;
+      const activeCatCfgCust: any = pricingConfig[activeCategoryMeta.settingsKey] || {};
+      const selModelObjCust: any = (activeCatCfgCust.models || []).find((m: any) => (m.id || m.name) === selectedVarIds[activeVehicleCategory]);
+      const rentDepositCust = isRentOrder
+        ? (manualDeposit !== null ? manualDeposit : Number(selModelObjCust?.rent_deposit ?? activeCatCfgCust.rent_deposit ?? 0))
+        : 0;
+      const depositLineSi = isRentOrder && rentDepositCust > 0
+        ? `\n🏦 *ආරක්ෂක තැන්පතුව (Deposit):* රු. ${Number(rentDepositCust).toLocaleString("en-US")}`
+        : "";
 
       const fareBlockSi = isRentOrder
         ? appliedDiscountForCust > 0
-          ? `💵 *දිනක ගාස්තුව:* රු. ${perDayFareCust.toLocaleString("en-US")}\n💵 *මුල් ගාස්තුව:* රු. ${rawFareForCust.toLocaleString("en-US")}\n🏷️ *විශේෂ වට්ටම:* රු. ${appliedDiscountForCust.toLocaleString("en-US")}\n💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`
-          : `💵 *දිනක ගාස්තුව:* රු. ${perDayFareCust.toLocaleString("en-US")}\n💰 *මුළු ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`
+          ? `💵 *දිනක ගාස්තුව:* රු. ${perDayFareCust.toLocaleString("en-US")}\n💵 *මුල් ගාස්තුව:* රු. ${rawFareForCust.toLocaleString("en-US")}\n🏷️ *විශේෂ වට්ටම:* රු. ${appliedDiscountForCust.toLocaleString("en-US")}\n💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=${depositLineSi}`
+          : `💵 *දිනක ගාස්තුව:* රු. ${perDayFareCust.toLocaleString("en-US")}\n💰 *මුළු ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=${depositLineSi}`
         : appliedDiscountForCust > 0
           ? `💵 *මුල් ගාස්තුව:* රු. ${rawFareForCust.toLocaleString("en-US")}\n🏷️ *විශේෂ වට්ටම:* රු. ${appliedDiscountForCust.toLocaleString("en-US")}\n💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`
           : `💰 *අවසාන ගාස්තුව:* රු. ${effectiveFare.toLocaleString("en-US")}/=`;
@@ -2704,6 +2741,7 @@ ${fareBlockSi}
             manual_extra_km: manualExtraKmOverride,
             discount_amount: discountAmount,
             rent_days: isRentOrder ? rentDays : undefined,
+            rent_deposit: isRentOrder ? manualDeposit : undefined,
             pax: pax.trim() || null,
             saved_total_fare: effectiveFare,
             saved_distance_km: effectiveDist,
@@ -3553,7 +3591,11 @@ ${fareBlockSi}
                       value={rentDays}
                       onChange={(e) => {
                         hasUserEditedPricingRef.current = true;
-                        setRentDays(Math.max(1, Number(e.target.value) || 1));
+                        const d = Math.max(1, Number(e.target.value) || 1);
+                        setRentDays(d);
+                        if (manualPerDayFare !== null) {
+                          setManualFareOverride(Math.round(manualPerDayFare * d));
+                        }
                       }}
                       className="w-14 h-6 text-xs font-black font-mono text-center border-0 p-0 focus-visible:ring-0"
                     />
@@ -3562,6 +3604,16 @@ ${fareBlockSi}
                     <span className="text-[11px] font-bold text-slate-600">Per Day:</span>
                     <span className="text-xs font-black font-mono text-black">
                       Rs {Math.round(Number(manualFareOverride !== null ? manualFareOverride : (categoryPrices[activeVehicleCategory] || activeFareForExtra || 0)) / Math.max(1, rentDays)).toLocaleString("en-US")}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-600">Deposit:</span>
+                    <span className="text-xs font-black font-mono text-black">
+                      Rs {(() => {
+                        const cfg: any = pricingConfig[activeCategoryMeta.settingsKey] || {};
+                        const mdl: any = (cfg.models || []).find((m: any) => (m.id || m.name) === selectedVarIds[activeVehicleCategory]);
+                        return Number(manualDeposit !== null ? manualDeposit : (mdl?.rent_deposit ?? cfg.rent_deposit ?? 0)).toLocaleString("en-US");
+                      })()}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-2.5 py-1 shadow-xs">
@@ -3677,21 +3729,68 @@ ${fareBlockSi}
                   />
                 </div>
 
+                {isRentOrder && (
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-xs font-bold text-slate-200">Per Day Fare (Rs):</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder={String(Math.round(Number(categoryPrices[activeVehicleCategory] || activeFareForExtra || 0) / Math.max(1, rentDays)))}
+                      value={manualPerDayFare !== null ? manualPerDayFare : ""}
+                      onChange={(e) => {
+                        if (e.target.value === "") {
+                          setManualPerDayFare(null);
+                          setManualFareOverride(null);
+                        } else {
+                          const perDay = Math.max(0, Number(e.target.value) || 0);
+                          setManualPerDayFare(perDay);
+                          setManualFareOverride(Math.round(perDay * Math.max(1, rentDays)));
+                        }
+                      }}
+                      className="w-24 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                      title="Enter per-day fare; multiplies automatically by Days"
+                    />
+                  </div>
+                )}
+
                 <div className="flex items-center gap-1.5">
-                  <Label className="text-xs font-bold text-slate-200">Manual Fare (Rs):</Label>
+                  <Label className="text-xs font-bold text-slate-200">Manual Total Fare (Rs):</Label>
                   <Input
                     type="number"
                     min="0"
                     placeholder={String(categoryPrices[activeVehicleCategory] || activeFareForExtra || 0)}
                     value={manualFareOverride !== null ? manualFareOverride : ""}
                     onChange={(e) => {
+                      setManualPerDayFare(null);
                       const val = e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0);
                       setManualFareOverride(val);
                     }}
                     className="w-28 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
-                    title="Enter custom fare to override system calculation"
+                    title="Enter custom total fare to override system calculation"
                   />
                 </div>
+
+                {isRentOrder && (
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-xs font-bold text-slate-200">Deposit (Rs):</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder={(() => {
+                        const cfg: any = pricingConfig[activeCategoryMeta.settingsKey] || {};
+                        const mdl: any = (cfg.models || []).find((m: any) => (m.id || m.name) === selectedVarIds[activeVehicleCategory]);
+                        return String(Number(mdl?.rent_deposit ?? cfg.rent_deposit ?? 0));
+                      })()}
+                      value={manualDeposit !== null ? manualDeposit : ""}
+                      onChange={(e) => {
+                        const val = e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0);
+                        setManualDeposit(val);
+                      }}
+                      className="w-24 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                      title="Refundable security deposit for Rent a Car"
+                    />
+                  </div>
+                )}
 
                 <div className="flex items-center gap-1.5">
                   <Label className="text-xs font-bold text-slate-200">Extra/KM (Rs):</Label>
@@ -3710,7 +3809,7 @@ ${fareBlockSi}
                   />
                 </div>
 
-                {(manualDistanceKm !== null || manualFareOverride !== null || manualExtraKmOverride !== null || extraKmRateOverride !== null || discountAmount !== null) && (
+                {(manualDistanceKm !== null || manualFareOverride !== null || manualPerDayFare !== null || manualDeposit !== null || manualExtraKmOverride !== null || extraKmRateOverride !== null || discountAmount !== null) && (
                   <Button
                     type="button"
                     variant="ghost"
@@ -3718,6 +3817,8 @@ ${fareBlockSi}
                     onClick={() => {
                       setManualDistanceKm(null);
                       setManualFareOverride(null);
+                      setManualPerDayFare(null);
+                      setManualDeposit(null);
                       setManualExtraKmOverride(null);
                       setExtraKmRateOverride(null);
                       setDiscountAmount(null);
@@ -3995,7 +4096,17 @@ ${fareBlockSi}
             </Label>
             <Input
               value={pax}
-              onChange={(e) => setPax(e.target.value)}
+              readOnly={isLockedForEdit}
+              onClick={() => {
+                if (isLockedForEdit) setShowUnlockDialog(true);
+              }}
+              onChange={(e) => {
+                if (isLockedForEdit) {
+                  setShowUnlockDialog(true);
+                  return;
+                }
+                setPax(e.target.value);
+              }}
               placeholder="e.g. 4 or 13 Pax"
               className="h-8 w-36 text-xs font-semibold bg-background"
             />
@@ -4016,7 +4127,13 @@ ${fareBlockSi}
                     <button
                       key={cat.key}
                       type="button"
-                      onClick={() => setActiveVehicleCategory(cat.key)}
+                      onClick={() => {
+                        if (isLockedForEdit) {
+                          setShowUnlockDialog(true);
+                          return;
+                        }
+                        setActiveVehicleCategory(cat.key);
+                      }}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
                         isActive
                           ? "bg-white dark:bg-slate-900 text-primary shadow-xs border border-slate-200 dark:border-slate-700"
@@ -4040,7 +4157,19 @@ ${fareBlockSi}
 
           {/* Target Driver Groups & Quick Group Presets Bar */}
           {(totalAvailableGroups.length > 0 || isLoadingPhoneGroups) && (
-            <div className="p-3.5 rounded-xl border bg-slate-50/80 dark:bg-slate-900/60 space-y-3">
+            <div className={`relative p-3.5 rounded-xl border bg-slate-50/80 dark:bg-slate-900/60 space-y-3 ${isLockedForEdit ? "ring-1 ring-amber-300/60" : ""}`}>
+              {isLockedForEdit && (
+                <div
+                  onClick={() => setShowUnlockDialog(true)}
+                  className="absolute inset-0 z-10 rounded-xl bg-slate-900/5 dark:bg-slate-950/20 cursor-pointer flex items-start justify-end p-2.5"
+                  title="Click to unlock and edit target driver groups"
+                >
+                  <Badge className="bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold gap-1 shadow-sm">
+                    <Lock className="h-3 w-3" />
+                    Locked — Click to Unlock
+                  </Badge>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Users className="h-4 w-4 text-primary" />

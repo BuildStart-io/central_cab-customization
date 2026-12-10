@@ -169,6 +169,8 @@ export default function CreateManualOrderModal({
   const [systemCalculatedFare, setSystemCalculatedFare] = useState<number>(0);
   const [manualDistanceKm, setManualDistanceKm] = useState<number | null>(null);
   const [manualTotalFare, setManualTotalFare] = useState<number | null>(null);
+  const [manualPerDayFare, setManualPerDayFare] = useState<number | null>(null);
+  const [manualDeposit, setManualDeposit] = useState<number | null>(null);
   const [manualExtraKmRate, setManualExtraKmRate] = useState<number | null>(null);
   const [discountAmount, setDiscountAmount] = useState<number | null>(null);
   const [isFareOverridden, setIsFareOverridden] = useState(false);
@@ -316,6 +318,23 @@ export default function CreateManualOrderModal({
     if (!selectedModelId) return undefined;
     return availableModels.find((m) => m.id === selectedModelId);
   }, [availableModels, selectedModelId]);
+
+  // Auto-calculate inclusive Rent-a-Car Days whenever scheduledDate or scheduledEndDate changes
+  useEffect(() => {
+    if (!isRentMode) return;
+    if (scheduledDate && scheduledEndDate) {
+      const start = new Date(`${scheduledDate}T00:00:00`);
+      const end = new Date(`${scheduledEndDate}T00:00:00`);
+      if (!isNaN(start.getTime()) && !isNaN(end.getTime()) && end >= start) {
+        const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+        setRentDays(Math.max(1, diffDays));
+        return;
+      }
+    }
+    if (scheduledDate && !scheduledEndDate) {
+      setRentDays(1);
+    }
+  }, [isRentMode, scheduledDate, scheduledEndDate]);
 
   // Auto-calculate system fare whenever distance, model, trip type, or conditions change
   useEffect(() => {
@@ -869,6 +888,11 @@ export default function CreateManualOrderModal({
         manual_extra_km: manualExtraKmRate !== null ? Number(manualExtraKmRate) : extraKmOverride,
         discount_amount: discountAmount,
         rent_days: isRentMode ? Math.max(1, Number(rentDays) || 1) : undefined,
+        rent_deposit: isRentMode
+          ? (manualDeposit !== null
+              ? Number(manualDeposit)
+              : Number((activeModel as any)?.rent_deposit ?? (currentCategoryConfig as any).rent_deposit ?? 0))
+          : undefined,
         pax: pax.trim() || null,
         saved_total_fare: effectiveFare,
         saved_distance_km: effectiveDistance,
@@ -1762,7 +1786,13 @@ export default function CreateManualOrderModal({
                       type="number"
                       min="1"
                       value={rentDays}
-                      onChange={(e) => setRentDays(Math.max(1, Number(e.target.value) || 1))}
+                      onChange={(e) => {
+                        const d = Math.max(1, Number(e.target.value) || 1);
+                        setRentDays(d);
+                        if (manualPerDayFare !== null) {
+                          setManualTotalFare(Math.round(manualPerDayFare * d));
+                        }
+                      }}
                       className="w-14 h-6 text-xs font-black font-mono text-center border-0 p-0 focus-visible:ring-0"
                     />
                   </div>
@@ -1770,6 +1800,12 @@ export default function CreateManualOrderModal({
                     <span className="text-[11px] font-bold text-slate-600">Per Day:</span>
                     <span className="font-black font-mono text-xs text-black">
                       Rs {Math.round(Number(manualTotalFare !== null ? manualTotalFare : systemCalculatedFare) / Math.max(1, rentDays)).toLocaleString("en-US")}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+                    <span className="text-[11px] font-bold text-slate-600">Deposit:</span>
+                    <span className="font-black font-mono text-xs text-black">
+                      Rs {Number(manualDeposit !== null ? manualDeposit : ((activeModel as any)?.rent_deposit ?? (currentCategoryConfig as any).rent_deposit ?? 0)).toLocaleString("en-US")}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 bg-white text-black border border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
@@ -1894,18 +1930,60 @@ export default function CreateManualOrderModal({
                     />
                   </div>
 
+                  {isRentMode && (
+                    <div className="flex items-center gap-1.5">
+                      <Label className="text-xs font-bold text-slate-200">Per Day Fare (Rs):</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        placeholder={String(Math.round(systemCalculatedFare / Math.max(1, rentDays)))}
+                        value={manualPerDayFare !== null ? manualPerDayFare : ""}
+                        onChange={(e) => {
+                          if (e.target.value === "") {
+                            setManualPerDayFare(null);
+                            setManualTotalFare(null);
+                          } else {
+                            const perDay = Math.max(0, Number(e.target.value) || 0);
+                            setManualPerDayFare(perDay);
+                            setManualTotalFare(Math.round(perDay * Math.max(1, rentDays)));
+                          }
+                        }}
+                        className="w-24 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                        title="Enter per-day rate; multiplies automatically by Days"
+                      />
+                    </div>
+                  )}
+
                   <div className="flex items-center gap-1.5">
-                    <Label className="text-xs font-bold text-slate-200">Manual Fare (LKR):</Label>
+                    <Label className="text-xs font-bold text-slate-200">Manual Total Fare (LKR):</Label>
                     <Input
                       type="number"
                       min="0"
                       placeholder={String(systemCalculatedFare)}
                       value={manualTotalFare !== null ? manualTotalFare : ""}
-                      onChange={(e) => setManualTotalFare(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
+                      onChange={(e) => {
+                        setManualPerDayFare(null);
+                        setManualTotalFare(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0));
+                      }}
                       className="w-28 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
-                      title="Enter custom fare to override system calculated fare"
+                      title="Enter custom total fare to override system calculated fare"
                     />
                   </div>
+
+                  {isRentMode && (
+                    <div className="flex items-center gap-1.5">
+                      <Label className="text-xs font-bold text-slate-200">Deposit (Rs):</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        placeholder={String(Number((activeModel as any)?.rent_deposit ?? (currentCategoryConfig as any).rent_deposit ?? 0))}
+                        value={manualDeposit !== null ? manualDeposit : ""}
+                        onChange={(e) => setManualDeposit(e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0))}
+                        className="w-24 h-8 font-black text-xs font-mono text-center bg-white text-black placeholder:text-slate-400 border border-slate-300"
+                        title="Refundable security deposit for Rent a Car"
+                      />
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-1.5">
                     <Label className="text-xs font-bold text-slate-200">Extra/KM (Rs):</Label>
@@ -1920,7 +1998,7 @@ export default function CreateManualOrderModal({
                     />
                   </div>
 
-                  {(manualDistanceKm !== null || manualTotalFare !== null || manualExtraKmRate !== null || discountAmount !== null) && (
+                  {(manualDistanceKm !== null || manualTotalFare !== null || manualPerDayFare !== null || manualDeposit !== null || manualExtraKmRate !== null || discountAmount !== null) && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -1928,6 +2006,8 @@ export default function CreateManualOrderModal({
                       onClick={() => {
                         setManualDistanceKm(null);
                         setManualTotalFare(null);
+                        setManualPerDayFare(null);
+                        setManualDeposit(null);
                         setManualExtraKmRate(null);
                         setDiscountAmount(null);
                       }}

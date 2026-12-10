@@ -71,6 +71,7 @@ export interface VehicleModel {
   rent_daily_rate?: number;
   rent_per_day_km?: number;
   rent_extra_km_rate?: number;
+  rent_deposit?: number;
   rent_discount_slabs?: RentDiscountSlab[];
 }
 
@@ -83,6 +84,7 @@ export interface VehiclePricing {
   rent_daily_rate?: number;
   rent_per_day_km?: number;
   rent_extra_km_rate?: number;
+  rent_deposit?: number;
   rent_discount_slabs?: RentDiscountSlab[];
   is_delivery?: boolean;
   base_price: number;
@@ -1723,6 +1725,7 @@ export default function VehiclePricingSettings() {
                             rent_daily_rate: existing.rent_daily_rate || 0,
                             rent_per_day_km: existing.rent_per_day_km || 100,
                             rent_extra_km_rate: existing.rent_extra_km_rate || 0,
+                            rent_deposit: existing.rent_deposit || 0,
                           };
                           return {
                             ...prev,
@@ -1774,7 +1777,7 @@ export default function VehiclePricingSettings() {
                           Add Slab
                         </Button>
                       </div>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         <div>
                           <Label className="text-[11px]">Daily Rate (Rs)</Label>
                           <Input
@@ -1821,6 +1824,23 @@ export default function VehiclePricingSettings() {
                               setPricing((prev) => ({
                                 ...prev,
                                 [catKey]: { ...prev[catKey], rent_extra_km_rate: val },
+                              }));
+                            }}
+                            className="h-8 text-xs font-mono mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-[11px]">Deposit (Rs)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            value={cat.rent_deposit ?? ""}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                              setPricing((prev) => ({
+                                ...prev,
+                                [catKey]: { ...prev[catKey], rent_deposit: val },
                               }));
                             }}
                             className="h-8 text-xs font-mono mt-0.5"
@@ -1972,7 +1992,7 @@ export default function VehiclePricingSettings() {
                                 <Trash2 className="h-3.5 w-3.5" />
                               </Button>
                             </div>
-                            <div className="grid grid-cols-3 gap-2">
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                               <div>
                                 <Label className="text-[10px] text-muted-foreground">Daily Rate (Rs)</Label>
                                 <Input
@@ -2021,6 +2041,24 @@ export default function VehiclePricingSettings() {
                                     setPricing((prev) => {
                                       const updated = [...(prev[catKey]?.models || [])];
                                       updated[idx] = { ...updated[idx], rent_extra_km_rate: val };
+                                      return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                    });
+                                  }}
+                                  className="h-7 text-xs font-mono mt-0.5"
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[10px] text-muted-foreground">Deposit (Rs)</Label>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={m.rent_deposit ?? ""}
+                                  placeholder={String(cat.rent_deposit || 0)}
+                                  onChange={(e) => {
+                                    const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                                    setPricing((prev) => {
+                                      const updated = [...(prev[catKey]?.models || [])];
+                                      updated[idx] = { ...updated[idx], rent_deposit: val };
                                       return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
                                     });
                                   }}
