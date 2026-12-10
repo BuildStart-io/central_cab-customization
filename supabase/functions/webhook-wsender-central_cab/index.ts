@@ -72,13 +72,15 @@ serve(async (req) => {
     const pollObj = wp.poll || {};
 
     if (wp?.fromMe === true || voteObj?.fromMe === true) {
-      // Detect manual admin WhatsApp replies to 1-on-1 customers -> auto-pause bot for 1 hour
+      // Detect manual admin WhatsApp replies typed from phone/WhatsApp Web (source === "app") -> auto-pause bot for 1 hour.
+      // Messages sent via WAHA API (source === "api") or polls/media are bot-sent and must NEVER trigger auto-pause.
       const toJid = String(wp.to || wp.chatId || wp._data?.key?.remoteJid || "");
       const isDirectCustomer = Boolean(toJid) && !/@g\.us$/i.test(toJid) && !/@broadcast$/i.test(toJid) && !/@newsletter$/i.test(toJid) && !/@lid$/i.test(toJid);
       const targetPhone = isDirectCustomer ? extractPhoneFromJid(toJid) : "";
       const outBody = String(wp.body || "").trim();
+      const isPhoneAppOrigin = wp?.source === "app";
 
-      if (targetPhone && outBody && wp?.fromMe === true) {
+      if (wp?.fromMe === true && isPhoneAppOrigin && !wp?.poll && targetPhone && outBody) {
         try {
           const sinceIso = new Date(Date.now() - 45_000).toISOString();
           const { data: recentOut } = await supabase
