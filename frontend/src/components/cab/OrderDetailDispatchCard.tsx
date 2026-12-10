@@ -2374,8 +2374,8 @@ ${fareLine}
 
         const blocks: string[] = [];
         if (vehFacItems.length > 0) blocks.push(`${vIcon} *වාහනයේ පහසුකම්*\n${vehFacItems.join("\n")}`);
-        if (drvFacItems.length > 0) blocks.push(`🏨 *රියදුරු සඳහා සැපයිය යුතු පහසුකම්*\n${drvFacItems.join("\n")}`);
-        if (custTicketItems.length > 0) blocks.push(`🎫 *පාරිභෝගිකයා විසින් ගෙවිය යුතු අමතර ගාස්තු*\n${custTicketItems.join("\n")}`);
+        if (drvFacItems.length > 0) blocks.push(`🏨 *රියදුරු සඳහා සැපයිය යුතු පහසුකම් (අනිවාර්ය නැත)*\n${drvFacItems.join("\n")}`);
+        if (custTicketItems.length > 0) blocks.push(`🎫 *පාරිභෝගිකයා විසින් ගෙවිය යුතු අමතර ගාස්තු (අනිවාර්ය වේ)*\n${custTicketItems.join("\n")}`);
         if (blocks.length > 0) {
           facilitiesSectionSi = `\n━━━━━━━━━━━━━━━━\n📋 *පහසුකම් හා කොන්දේසි*\n━━━━━━━━━━━━━━━━\n${blocks.join("\n")}`;
         }
