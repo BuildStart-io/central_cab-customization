@@ -4586,6 +4586,8 @@ ${fareBlockSi}
                 isLockedForEdit={isLockedForEdit}
                 onRequestUnlock={() => setShowUnlockDialog(true)}
                 onToggleLock={handleToggleLock}
+                effectiveDistanceKm={effectiveTotalDistance}
+                paxText={pax}
               />
             );
           })()}
@@ -4801,6 +4803,8 @@ interface VehicleDispatchSectionProps {
   isLockedForEdit?: boolean;
   onRequestUnlock?: () => void;
   onToggleLock?: () => void;
+  effectiveDistanceKm?: number;
+  paxText?: string;
 }
 
 function VehicleDispatchSection({
@@ -4826,6 +4830,8 @@ function VehicleDispatchSection({
   isLockedForEdit,
   onRequestUnlock,
   onToggleLock,
+  effectiveDistanceKm = 0,
+  paxText = "",
 }: VehicleDispatchSectionProps) {
   const handleVariationPriceChange = (id: string, price: number) => {
     if (isLockedForEdit && onRequestUnlock) {
@@ -4953,24 +4959,44 @@ function VehicleDispatchSection({
 
           {/* Price & Action Buttons Footer (Save & Send Customer, Assign Driver, Send to Groups) */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-blue-200 dark:border-blue-900">
-            <div className="flex items-center gap-1.5">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Rs</span>
-              <Input
-                type="number"
-                value={currentPrice || ""}
-                readOnly={isLockedForEdit}
-                onClick={() => {
-                  if (isLockedForEdit && onRequestUnlock) onRequestUnlock();
-                }}
-                onChange={(e) => {
-                  if (isLockedForEdit && onRequestUnlock) {
-                    onRequestUnlock();
-                    return;
-                  }
-                  onChangePrice(Number(e.target.value) || 0);
-                }}
-                className="w-24 sm:w-28 h-8 text-xs font-mono font-black bg-white text-black border border-slate-300"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Rs</span>
+                <Input
+                  type="number"
+                  value={currentPrice || ""}
+                  readOnly={isLockedForEdit}
+                  onClick={() => {
+                    if (isLockedForEdit && onRequestUnlock) onRequestUnlock();
+                  }}
+                  onChange={(e) => {
+                    if (isLockedForEdit && onRequestUnlock) {
+                      onRequestUnlock();
+                      return;
+                    }
+                    onChangePrice(Number(e.target.value) || 0);
+                  }}
+                  className="w-24 sm:w-28 h-8 text-xs font-mono font-black bg-white text-black border border-slate-300"
+                />
+              </div>
+              {(() => {
+                const netFare = Number(currentPrice || 0);
+                const distVal = Number(effectiveDistanceKm || 0);
+                const paxMatch = String(paxText || "").match(/\d+/);
+                const paxCount = paxMatch ? parseInt(paxMatch[0], 10) : 0;
+                const perKmCost = netFare > 0 && distVal > 0 ? Math.round(netFare / distVal) : 0;
+                const perPersonCost = netFare > 0 && paxCount > 0 ? Math.round(netFare / paxCount) : 0;
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-100 dark:bg-sky-950/60 border border-sky-300 dark:border-sky-700 text-[11px] font-bold text-sky-900 dark:text-sky-200">
+                      🛣️ Per KM: <strong className="font-mono">{perKmCost > 0 ? `Rs ${perKmCost.toLocaleString("en-US")}` : "—"}</strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
+                      👤 Per Person: <strong className="font-mono">{perPersonCost > 0 ? `Rs ${perPersonCost.toLocaleString("en-US")}` : "—"}</strong>
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
