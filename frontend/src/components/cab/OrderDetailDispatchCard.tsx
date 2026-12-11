@@ -311,6 +311,7 @@ interface DispatchStopItem {
   text: string;
   district?: string;
   village?: string;
+  direction?: "up" | "down";
 }
 
 interface DispatchRouteLeg {
@@ -706,6 +707,7 @@ export default function OrderDetailDispatchCard({
           text: String(s?.text || s?.address || (typeof s === "string" ? s : "")).trim(),
           district: String(s?.district || ""),
           village: String(s?.village || ""),
+          direction: s?.direction === "down" ? "down" : s?.direction === "up" ? "up" : undefined,
         }))
       : [
           { id: "ord-stop-1", text: order.dropoff_address || "", district: "", village: "" },
@@ -1921,15 +1923,23 @@ export default function OrderDetailDispatchCard({
     if (isMultiStop && validStops.length >= 2) {
       if (routeLegs.length > 0) {
         const legLines = routeLegs
-          .map((l, i) =>
-            l.is_return_leg
+          .map((l, i) => {
+            const stopDir = !l.is_return_leg ? stops[i]?.direction : undefined;
+            const dirTag = stopDir === "up" ? " ⬆️ (Up)" : stopDir === "down" ? " ⬇️ (Down)" : "";
+            return l.is_return_leg
               ? `   ↩️ Return: ${l.from} → ${l.to} (${l.distance_km} km)`
-              : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)`
-          )
+              : `   ${i + 1}. ${l.from} → ${l.to} (${l.distance_km} km)${dirTag}`;
+          })
           .join("\n");
         return `📍 *From:* ${fromPrefix}${fromLoc || "N/A"}\n🗺️ *Multi-Stop Route (${validStops.length} Stops):*\n${legLines}`;
       }
-      const stopLines = validStops.map((s, i) => `   ${i + 1}. ${s}`).join("\n");
+      const stopLines = stops
+        .filter((s) => s.text.trim().length > 0)
+        .map((s, i) => {
+          const dirTag = s.direction === "up" ? " ⬆️ (Up)" : s.direction === "down" ? " ⬇️ (Down)" : "";
+          return `   ${i + 1}. ${s.text.trim()}${dirTag}`;
+        })
+        .join("\n");
       return `📍 *From:* ${fromPrefix}${fromLoc || "N/A"}\n🗺️ *Stops (${validStops.length}):*\n${stopLines}`;
     }
     if (isRoundTrip && !isRentOrder) {
@@ -1944,7 +1954,7 @@ export default function OrderDetailDispatchCard({
     return {
       is_multi_stop: isMultiStop,
       stops: isMultiStop
-        ? validStops.map((s) => ({ text: s.text.trim(), district: s.district || "", village: s.village || "" }))
+        ? validStops.map((s) => ({ text: s.text.trim(), district: s.district || "", village: s.village || "", direction: s.direction || undefined }))
         : [],
       route_legs: isMultiStop ? routeLegs : [],
       one_way_distance_km: isMultiStop
@@ -2399,7 +2409,10 @@ ${fareLine}
       const routeSectionSi = isRentOrder
         ? `📍 *ස්ථානය:* ${fromDisplaySi}`
         : isMultiStop && validStopsSi.length >= 2
-          ? `📍 *පිටත්වීම:* ${fromDisplaySi}\n🗺️ *ගමන් නැවතුම්:*\n${validStopsSi.map((s, idx) => `   ${idx + 1}. ${s}`).join("\n")}${isRoundTrip ? `\n↩️ *නැවත පැමිණීම:* ${fromDisplaySi}` : ""}`
+          ? `📍 *පිටත්වීම:* ${fromDisplaySi}\n🗺️ *ගමන් නැවතුම්:*\n${stops.filter((s) => s.text.trim().length > 0).map((s, idx) => {
+              const dirTag = s.direction === "up" ? " ⬆️ (Up)" : s.direction === "down" ? " ⬇️ (Down)" : "";
+              return `   ${idx + 1}. ${s.text.trim()}${dirTag}`;
+            }).join("\n")}${isRoundTrip ? `\n↩️ *නැවත පැමිණීම:* ${fromDisplaySi}` : ""}`
           : isRoundTrip
             ? `📍 *පිටත්වීම:* ${fromDisplaySi}\n🏁 *ගමනාන්තය:* ${toDisplaySi}\n↩️ *නැවත පැමිණීම:* ${fromDisplaySi}`
             : `📍 *පිටත්වීම:* ${fromDisplaySi}\n🏁 *ගමනාන්තය:* ${toDisplaySi}`;
@@ -3490,6 +3503,42 @@ ${fareBlockSi}
                           )}
                         </Label>
                         <div className="flex items-center gap-1">
+                          <Button
+                            type="button"
+                            variant={stop.direction === "up" ? "default" : "outline"}
+                            size="sm"
+                            onClick={() =>
+                              handleUpdateDispatchStop(stop.id, {
+                                direction: stop.direction === "up" ? undefined : "up",
+                              })
+                            }
+                            className={`h-6 px-1.5 text-[10px] font-bold ${
+                              stop.direction === "up"
+                                ? "bg-sky-600 text-white hover:bg-sky-700 border-sky-600"
+                                : "text-slate-600 dark:text-slate-300"
+                            }`}
+                            title="Mark stop as Up (Going)"
+                          >
+                            ⬆️ Up
+                          </Button>
+                          <Button
+                            type="button"
+                            variant={stop.direction === "down" ? "default" : "outline"}
+                            size="sm"
+                            onClick={() =>
+                              handleUpdateDispatchStop(stop.id, {
+                                direction: stop.direction === "down" ? undefined : "down",
+                              })
+                            }
+                            className={`h-6 px-1.5 text-[10px] font-bold ${
+                              stop.direction === "down"
+                                ? "bg-amber-600 text-white hover:bg-amber-700 border-amber-600"
+                                : "text-slate-600 dark:text-slate-300"
+                            }`}
+                            title="Mark stop as Down (Returning)"
+                          >
+                            ⬇️ Down
+                          </Button>
                           <Button
                             type="button"
                             variant="ghost"

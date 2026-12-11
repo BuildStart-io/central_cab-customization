@@ -322,11 +322,30 @@ export default function DriverAssignConfirmModal({
       // 3. DISPATCH TO CUSTOMER PRIVATE WHATSAPP
       // Notifies customer that vehicle/driver is booked with driver contact
       // ====================================================================
+      const isRoundTripConfirm =
+        order.trip_type === "round_trip" ||
+        Boolean(order.custom_fields?.return_leg) ||
+        Boolean(order.custom_fields?.trip_mode && order.custom_fields.trip_mode !== "one_way");
+      const tripModeConfirm = String(order.custom_fields?.trip_mode || (isRoundTripConfirm ? "up_and_down" : "one_way"));
+      const tripTypeConfirmLabel =
+        tripModeConfirm === "round_trip"
+          ? "🗺️ Round Trip (වට සංචාරය)"
+          : isRoundTripConfirm
+            ? "🔄 Up & Down (යාමට සහ ඒමට)"
+            : "➡️ One-Way (යාමට පමණි)";
+      const dropoffWithReturn =
+        isRoundTripConfirm &&
+        activePickup &&
+        activePickup !== "N/A" &&
+        !activeDropoff.toLowerCase().endsWith(activePickup.toLowerCase())
+          ? `${activeDropoff} → ${activePickup}`
+          : activeDropoff;
+
       let customerMessage = "";
       if (isRent) {
         customerMessage = `✅ *Central Cab - Rent a Car Confirmed!*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👤 *Owner / Agent:* ${assigneeName.trim()}\n📞 *Contact Number:* ${cleanAssigneePhone}\n🔢 *Vehicle Details:* ${vehicleIdentifier.trim() || activeVehicle}\n📍 *Handover Location:*\n${activePickup}\n💰 *Total Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\nVehicle owner has been assigned and will contact you shortly.\nThank you for choosing Central Cabs!`;
       } else {
-        customerMessage = `✅ *Central Cab - Ride Confirmed!*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🚗 *Vehicle:* ${activeVehicle}\n👨‍✈️ *Driver Name:* ${assigneeName.trim()}\n📞 *Driver Contact:* ${cleanAssigneePhone}\n🔢 *Vehicle Number:* ${vehicleIdentifier.trim() || "Assigned"}\n📍 *Pickup:* ${activePickup}\n🏁 *Drop-off:* ${activeDropoff}\n📅 *Trip Time:* ${scheduledText}\n💰 *Trip Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\nDriver has been assigned and will arrive promptly.\nThank you for choosing Central Cabs!`;
+        customerMessage = `✅ *Central Cab - Ride Confirmed!*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* #${order.order_code}\n🔄 *Trip Type:* ${tripTypeConfirmLabel}\n🚗 *Vehicle:* ${activeVehicle}\n👨‍✈️ *Driver Name:* ${assigneeName.trim()}\n📞 *Driver Contact:* ${cleanAssigneePhone}\n🔢 *Vehicle Number:* ${vehicleIdentifier.trim() || "Assigned"}\n📍 *Pickup:* ${activePickup}\n🏁 *Drop-off:* ${dropoffWithReturn}\n📅 *Trip Time:* ${scheduledText}\n💰 *Trip Fare:* ${formatLKR(activeFare)}\n━━━━━━━━━━━━━━━━━━━━\nDriver has been assigned and will arrive promptly.\nThank you for choosing Central Cabs!`;
       }
 
       await supabase.functions
