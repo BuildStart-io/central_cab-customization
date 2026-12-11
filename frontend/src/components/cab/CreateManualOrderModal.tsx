@@ -157,6 +157,7 @@ export default function CreateManualOrderModal({
   const [scheduledClockTime, setScheduledClockTime] = useState("");
   const [scheduledTime, setScheduledTime] = useState("");
   const [tripType, setTripType] = useState<"one_way" | "round_trip">("round_trip");
+  const [tripMode, setTripMode] = useState<"one_way" | "up_and_down" | "round_trip">("up_and_down");
   const [multiDayNights, setMultiDayNights] = useState<number>(1);
 
   // Vehicle Category & Model Selection
@@ -900,6 +901,7 @@ export default function CreateManualOrderModal({
         scheduled_end_date: scheduledEndDate.trim() || null,
         scheduled_clock_time: scheduledClockTime.trim() || null,
         trip_type: tripType,
+        trip_mode: tripMode,
         is_ac: isAc,
         is_non_ac: isNonAc,
         is_single_day: isSingleDay,
@@ -964,6 +966,7 @@ export default function CreateManualOrderModal({
             booking_type: bookingType,
             scheduled_time: schedTime,
             trip_type: tripType,
+        trip_mode: tripMode,
             special_instructions: specialInstructions.trim() || null,
             status: "pending",
             broadcasted_groups: [],
@@ -1832,6 +1835,7 @@ export default function CreateManualOrderModal({
                 </Badge>
               </div>
               ) : (
+              <>
               <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-700 border-dashed">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <Badge variant="outline" className="bg-sky-950/80 text-sky-300 border-sky-600 font-bold text-xs px-2.5 py-0.5">
@@ -1859,13 +1863,15 @@ export default function CreateManualOrderModal({
                     </span>
                   </div>
                 </div>
+              </div>
 
-                {/* Trip Direction: One-Way vs Up & Down (Round Trip) — Up & Down is standard; One-Way divides Tour Distance by 2 */}
-                <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 w-full sm:w-auto sm:shrink-0">
+              {/* Centered Trip Type Selector (One-Way / Up & Down / Round Trip) between dashed lines */}
+              <div className="flex items-center justify-center py-2.5 border-b border-slate-700 border-dashed">
+                <div className="flex flex-wrap items-center justify-center gap-1.5 bg-slate-800 p-1 rounded-lg border border-slate-700">
                   <Button
                     type="button"
                     size="sm"
-                    variant={tripType === "one_way" ? "default" : "ghost"}
+                    variant={tripMode === "one_way" ? "default" : "ghost"}
                     onClick={() => {
                       if (tripType !== "one_way") {
                         const mult = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
@@ -1874,16 +1880,17 @@ export default function CreateManualOrderModal({
                         }
                         setTripType("one_way");
                       }
+                      setTripMode("one_way");
                       setIsFareOverridden(false);
                     }}
-                    className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${tripType === "one_way" ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                    className={`h-8 text-xs font-bold px-3.5 ${tripMode === "one_way" ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                   >
                     ➡️ One-Way
                   </Button>
                   <Button
                     type="button"
                     size="sm"
-                    variant={tripType === "round_trip" ? "default" : "ghost"}
+                    variant={tripMode === "up_and_down" ? "default" : "ghost"}
                     onClick={() => {
                       if (tripType !== "round_trip") {
                         const mult = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
@@ -1892,14 +1899,35 @@ export default function CreateManualOrderModal({
                         }
                         setTripType("round_trip");
                       }
+                      setTripMode("up_and_down");
                       setIsFareOverridden(false);
                     }}
-                    className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${tripType === "round_trip" ? "bg-amber-500 text-black hover:bg-amber-400 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                    className={`h-8 text-xs font-bold px-3.5 ${tripMode === "up_and_down" ? "bg-amber-500 text-black hover:bg-amber-400 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
                   >
-                    🔄 Up & Down (Round Trip)
+                    🔄 Up & Down
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={tripMode === "round_trip" ? "default" : "ghost"}
+                    onClick={() => {
+                      if (tripType !== "round_trip") {
+                        const mult = Number((pricingConfig._surcharges || DEFAULT_SURCHARGES).round_trip_multiplier) || 2;
+                        if (!isMultiStop && distanceKm > 0) {
+                          setDistanceKm(Math.round(distanceKm * mult * 10) / 10);
+                        }
+                        setTripType("round_trip");
+                      }
+                      setTripMode("round_trip");
+                      setIsFareOverridden(false);
+                    }}
+                    className={`h-8 text-xs font-bold px-3.5 ${tripMode === "round_trip" ? "bg-sky-400 text-black hover:bg-sky-300 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                  >
+                    🗺️ Round Trip
                   </Button>
                 </div>
               </div>
+              </>
               )}
 
               {/* Row 2: Manual Calculation (Editable Overrides) */}

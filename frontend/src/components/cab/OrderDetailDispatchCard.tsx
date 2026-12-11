@@ -1067,12 +1067,20 @@ export default function OrderDetailDispatchCard({
   }, [allCategories, activeVehicleCategory]);
 
   const [tripTypeOverride, setTripTypeOverride] = useState<"one_way" | "round_trip" | null>(null);
+  const [tripModeOverride, setTripModeOverride] = useState<"one_way" | "up_and_down" | "round_trip" | null>(
+    (order.custom_fields?.trip_mode as any) || null
+  );
 
   const isRoundTrip = useMemo(() => {
     if (tripTypeOverride) return tripTypeOverride === "round_trip";
     const t = (toDate || "").toLowerCase();
     return t.includes("return") || t.includes("round") || order.trip_type === "round_trip";
   }, [tripTypeOverride, toDate, order.trip_type]);
+  const effectiveTripMode: "one_way" | "up_and_down" | "round_trip" = useMemo(() => {
+    if (!isRoundTrip) return "one_way";
+    if (tripModeOverride && tripModeOverride !== "one_way") return tripModeOverride;
+    return "up_and_down";
+  }, [isRoundTrip, tripModeOverride]);
 
   // Dynamic variations per category based on distance and settings
   const [categoryVariations, setCategoryVariations] = useState<Record<string, VehicleVariation[]>>({});
@@ -2052,9 +2060,11 @@ ${rentFareBlock}
       serviceHeader = `🔴🟠🟢*Ceylon Central Cabs* 🚖\n*රියදුරු සහිතව වාහනයක් අවශ්‍යයි (${vehicleCategory})*`;
     }
 
-    const hireTripTypeLine = isRoundTrip
-      ? "🔄 *Trip Type:* Up & Down (Round Trip / යාමට සහ ඒමට)"
-      : "➡️ *Trip Type:* One-Way (Drop / යාමට පමණි)";
+    const hireTripTypeLine = effectiveTripMode === "round_trip"
+      ? "🗺️ *Trip Type:* Round Trip (වට සංචාරය / Tour)"
+      : effectiveTripMode === "up_and_down"
+        ? "🔄 *Trip Type:* Up & Down (යාමට සහ ඒමට)"
+        : "➡️ *Trip Type:* One-Way (Drop / යාමට පමණි)";
 
     return `${serviceHeader}
 ━━━━━━━━━━━━━━━━━━━━
@@ -2454,11 +2464,16 @@ ${fareLine}
         }
       }
 
+      const tripTypeLabelSi = effectiveTripMode === "round_trip"
+        ? "🗺️ *ගමන් වාරය:* Round Trip (වට සංචාරය)"
+        : effectiveTripMode === "up_and_down"
+          ? "🔄 *ගමන් වාරය:* යාමට සහ ඒමට (Up & Down)"
+          : "➡️ *ගමන් වාරය:* යාමට පමණි (One-Way)";
       const tripTypeHeaderSi = isRentOrder
         ? "මෙය රියදුරු රහිත ගමන් වාරයකි (Rent a Car)"
         : isDriverHireOrder
-          ? `මෙය රියදුරු පමණක් සහිත ගමන් වාරයකි\n${isRoundTrip ? "🔄 *ගමන් වාරය:* යාමට සහ ඒමට (Up & Down)" : "➡️ *ගමන් වාරය:* යාමට පමණි (One-Way)"}`
-          : `මෙය රියදුරු සහිත ගමන් වාරයකි\n${isRoundTrip ? "🔄 *ගමන් වාරය:* යාමට සහ ඒමට (Up & Down)" : "➡️ *ගමන් වාරය:* යාමට පමණි (One-Way)"}`;
+          ? `මෙය රියදුරු පමණක් සහිත ගමන් වාරයකි\n${tripTypeLabelSi}`
+          : `මෙය රියදුරු සහිත ගමන් වාරයකි\n${tripTypeLabelSi}`;
 
       const customerSummaryMsg = `🔴🟠🟢 Ceylon Central Cabs 🚖
  ලි.ප. අංකය PV245240
@@ -3697,6 +3712,7 @@ ${fareBlockSi}
                 </Badge>
               </div>
             ) : (
+            <>
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pb-3 border-b border-slate-700 border-dashed">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
@@ -3738,41 +3754,53 @@ ${fareBlockSi}
                   </Badge>
                 ) : null}
               </div>
-
-              {/* Trip Direction: One-Way vs Up & Down (hidden for Rent a Car) */}
-              {isRentOrder ? (
-                <Badge variant="outline" className="text-xs font-bold text-amber-300 bg-amber-950/60 border-amber-500 px-3 py-1">
-                  🚗 Rent a Car (Per Day KM)
-                </Badge>
-              ) : (
-                <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-800 p-1 rounded-lg border border-slate-700 w-full sm:w-auto sm:shrink-0">
-                  <Button
-                    type="button"
-                    variant={!isRoundTrip ? "default" : "ghost"}
-                    size="sm"
-                    onClick={() => {
-                      hasUserEditedPricingRef.current = true;
-                      setTripTypeOverride("one_way");
-                    }}
-                    className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${!isRoundTrip ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
-                  >
-                    ➡️ One-Way
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={isRoundTrip ? "default" : "ghost"}
-                    size="sm"
-                    onClick={() => {
-                      hasUserEditedPricingRef.current = true;
-                      setTripTypeOverride("round_trip");
-                    }}
-                    className={`h-8 sm:h-7 text-[11px] sm:text-xs font-bold px-2 sm:px-3 truncate ${isRoundTrip ? "shadow-xs bg-amber-500 text-black hover:bg-amber-400" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
-                  >
-                    🔄 Up & Down (Round Trip)
-                  </Button>
-                </div>
-              )}
             </div>
+
+            {/* Centered Trip Type Selector (One-Way / Up & Down / Round Trip) between dashed lines */}
+            <div className="flex items-center justify-center py-2.5 border-b border-slate-700 border-dashed">
+              <div className="flex flex-wrap items-center justify-center gap-1.5 bg-slate-800 p-1 rounded-lg border border-slate-700">
+                <Button
+                  type="button"
+                  variant={effectiveTripMode === "one_way" ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => {
+                    hasUserEditedPricingRef.current = true;
+                    setTripTypeOverride("one_way");
+                    setTripModeOverride("one_way");
+                  }}
+                  className={`h-8 text-xs font-bold px-3.5 ${effectiveTripMode === "one_way" ? "bg-white text-black hover:bg-slate-100 shadow-xs" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                >
+                  ➡️ One-Way
+                </Button>
+                <Button
+                  type="button"
+                  variant={effectiveTripMode === "up_and_down" ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => {
+                    hasUserEditedPricingRef.current = true;
+                    setTripTypeOverride("round_trip");
+                    setTripModeOverride("up_and_down");
+                  }}
+                  className={`h-8 text-xs font-bold px-3.5 ${effectiveTripMode === "up_and_down" ? "shadow-xs bg-amber-500 text-black hover:bg-amber-400" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                >
+                  🔄 Up & Down
+                </Button>
+                <Button
+                  type="button"
+                  variant={effectiveTripMode === "round_trip" ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => {
+                    hasUserEditedPricingRef.current = true;
+                    setTripTypeOverride("round_trip");
+                    setTripModeOverride("round_trip");
+                  }}
+                  className={`h-8 text-xs font-bold px-3.5 ${effectiveTripMode === "round_trip" ? "shadow-xs bg-sky-400 text-black hover:bg-sky-300" : "text-slate-300 hover:text-white hover:bg-slate-700"}`}
+                >
+                  🗺️ Round Trip
+                </Button>
+              </div>
+            </div>
+            </>
             )}
 
             {/* Row 2: Manual Calculation / Custom Override (Strictly Isolated from System Row) */}
