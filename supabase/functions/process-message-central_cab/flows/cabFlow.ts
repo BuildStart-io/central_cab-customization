@@ -399,6 +399,19 @@ export async function handleCabFlowStep(
         data.raw_scheduled_time = trimmed;
 
         if (data.pickup_text && data.dropoff_text && data.total_fare) {
+          if (data.booking_type === "schedule") {
+            const paxPrompt = lang === "en"
+              ? "👥 *How many passengers are traveling?* (e.g. 4, 8, or 12)"
+              : (lang === "ta"
+                  ? "👥 *எத்தனை பயணிகள் செல்கிறீர்கள்?* (எ.கா: 4, 8, 12)"
+                  : "👥 *මගීන් කීදෙනෙක් ගමන් කරනවාද?* (උදා: 4, 8, 12)");
+            return {
+              replyText: paxPrompt,
+              nextFlow: "CAB_FLOW",
+              nextStep: "CAB_PAX",
+              sessionData: data,
+            };
+          }
           const summary = getBookingSummaryCard(data, lang, false);
           return {
             replyText: summary,
@@ -449,8 +462,21 @@ export async function handleCabFlowStep(
         : `${datePart} at ${trimmed}`;
       data.raw_scheduled_time = trimmed;
 
-      // In New Price-First 11-Step Flow, Pickup/Dropoff/Fare are already calculated -> go straight to Final Confirmation!
+      // In New Price-First 11-Step Flow, Pickup/Dropoff/Fare are already calculated -> for Scheduled trips ask Pax / Return Date / AC first!
       if (data.pickup_text && data.dropoff_text && data.total_fare) {
+        if (data.booking_type === "schedule") {
+          const paxPrompt = lang === "en"
+            ? "👥 *How many passengers are traveling?* (e.g. 4, 8, or 12)"
+            : (lang === "ta"
+                ? "👥 *எத்தனை பயணிகள் செல்கிறீர்கள்?* (எ.கா: 4, 8, 12)"
+                : "👥 *මගීන් කීදෙනෙක් ගමන් කරනවාද?* (උදා: 4, 8, 12)");
+          return {
+            replyText: paxPrompt,
+            nextFlow: "CAB_FLOW",
+            nextStep: "CAB_PAX",
+            sessionData: data,
+          };
+        }
         const summary = getBookingSummaryCard(data, lang, false);
         return {
           replyText: summary,
@@ -470,6 +496,87 @@ export async function handleCabFlowStep(
         replyText: confirmPrefix + getStepPromptText("CAB_FLOW", "CAB_NAME", lang),
         nextFlow: "CAB_FLOW",
         nextStep: "CAB_NAME",
+        sessionData: data,
+      };
+    }
+
+    case "CAB_PAX": {
+      const paxMatch = trimmed.match(/\d+/);
+      if (!paxMatch) {
+        const errText = lang === "en"
+          ? "⚠️ Please enter the number of passengers (e.g. 4):"
+          : (lang === "ta"
+              ? "⚠️ பயணிகளின் எண்ணிக்கையை Type செய்யவும் (எ.கா: 4):"
+              : "⚠️ කරුණාකර මගීන් සංඛ්‍යාව අංකයෙන් ඇතුළත් කරන්න (උදා: 4):");
+        return await invalidFallback(errText);
+      }
+      data.pax = paxMatch[0];
+
+      if (data.trip_type === "round_trip") {
+        const retPrompt = lang === "en"
+          ? "📅 *What is your return date / number of days?* (e.g. Same Day, 2026/12/28, or 3 Days):"
+          : (lang === "ta"
+              ? "📅 *திரும்பி வரும் தேதி அல்லது நாட்களின் எண்ணிக்கையைக் குறிப்பிடவும்* (எ.கா: Same Day, 2026/12/28, 3 Days):"
+              : "📅 *ආපසු එන දිනය හෝ දින ගණන සඳහන් කරන්න* (උදා: එදිනම / Same Day, 2026/12/28, දින 3):");
+        return {
+          replyText: retPrompt,
+          nextFlow: "CAB_FLOW",
+          nextStep: "CAB_RETURN_DATE",
+          sessionData: data,
+        };
+      }
+
+      const acPrompt = lang === "en"
+        ? "❄️ *Do you prefer A/C or Non-A/C?* (Reply *1* for A/C, *2* for Non-A/C):"
+        : (lang === "ta"
+            ? "❄️ *உங்களுக்கு A/C தேவையா அல்லது Non-A/C தேவையா?* (*1* - A/C, *2* - Non-A/C):"
+            : "❄️ *ඔබට අවශ්‍ය වාහනය A/C ද, Non-A/C ද?*\n1. A/C\n2. Non-A/C");
+      return {
+        replyText: acPrompt,
+        nextFlow: "CAB_FLOW",
+        nextStep: "CAB_AC",
+        sessionData: data,
+      };
+    }
+
+    case "CAB_RETURN_DATE": {
+      if (!trimmed) {
+        return await invalidFallback(lang === "en" ? "Please enter your return date or number of days:" : "ආපසු එන දිනය හෝ දින ගණන සඳහන් කරන්න:");
+      }
+      const parsedRet = extractNaturalDate(trimmed);
+      data.return_date = parsedRet.isRecognized ? parsedRet.formatted : trimmed;
+      if (parsedRet.isRecognized) {
+        data.scheduled_end_date = parsedRet.formatted;
+      }
+      const acPrompt = lang === "en"
+        ? "❄️ *Do you prefer A/C or Non-A/C?* (Reply *1* for A/C, *2* for Non-A/C):"
+        : (lang === "ta"
+            ? "❄️ *உங்களுக்கு A/C தேவையா அல்லது Non-A/C தேவையா?* (*1* - A/C, *2* - Non-A/C):"
+            : "❄️ *ඔබට අවශ්‍ය වාහනය A/C ද, Non-A/C ද?*\n1. A/C\n2. Non-A/C");
+      return {
+        replyText: acPrompt,
+        nextFlow: "CAB_FLOW",
+        nextStep: "CAB_AC",
+        sessionData: data,
+      };
+    }
+
+    case "CAB_AC": {
+      const low = trimmed.toLowerCase();
+      if (low === "2" || low.includes("non") || low.includes("නැත") || low.includes("no")) {
+        data.is_ac = false;
+        data.is_non_ac = true;
+      } else {
+        data.is_ac = true;
+        data.is_non_ac = false;
+      }
+      const summary = getBookingSummaryCard(data, lang, false);
+      return {
+        replyText: summary,
+        poll: getBookingConfirmPoll(lang),
+        sendTextWithPoll: true,
+        nextFlow: "CAB_FLOW",
+        nextStep: "CAB_CONFIRM",
         sessionData: data,
       };
     }
@@ -1286,10 +1393,10 @@ export async function handleCabFlowStep(
       data.price_interest_confirmed = false;
 
       const priceDisplayMsg = lang === "en"
-        ? `😊 *Here are the estimated prices for your trip.*${legBreakdownBlock}\n🛣️ *Total Distance:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nWould you like to book a vehicle at these prices?`
+        ? `😊 *Here are the estimated prices for your trip.*${legBreakdownBlock}\n🛣️ *Total Distance:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\n💡 *Note:* Through this, you can get a rough idea of your trip fare. Our team will send you the exact fare via WhatsApp based on your trip distance, including special discounts.\n\nWould you like to book a vehicle at these prices?`
         : (lang === "ta"
-            ? `😊 *உங்கள் பயணத்திற்கான மதிப்பிடப்பட்ட கட்டண விபரங்கள்.*${legBreakdownBlock}\n🛣️ *மொத்த தூரம்:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nஇந்தக் கட்டணங்களின் அடிப்படையில் வாகனம் முன்பதிவு செய்ய விரும்புகிறீர்களா?`
-            : `😊 *මෙන්න ඔබේ ගමනට ඇස්තමේන්තුගත මිල ගණන්.*${legBreakdownBlock}\n🛣️ *මුළු දුර:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`);
+            ? `😊 *உங்கள் பயணத்திற்கான மதிப்பிடப்பட்ட கட்டண விபரங்கள்.*${legBreakdownBlock}\n🛣️ *மொத்த தூரம்:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\n💡 *குறிப்பு:* இதன் மூலம் உங்கள் பயணக் கட்டணம் குறித்து ஒரு தோராயமான மதிப்பீட்டைப் பெற முடியும். உங்கள் பயண தூரத்திற்கேற்ப சிறப்புத் தள்ளுபடிகளுடன் கூடிய சரியான கட்டணத்தை எங்கள் குழு WhatsApp மூலம் அனுப்பி வைக்கும்.\n\nஇந்தக் கட்டணங்களின் அடிப்படையில் வாகனம் முன்பதிவு செய்ய விரும்புகிறீர்களா?`
+            : `😊 *මෙන්න ඔබේ ගමනට ඇස්තමේන්තුගත මිල ගණන්.*${legBreakdownBlock}\n🛣️ *මුළු දුර:* ${distanceText} (${tripLabel})\n━━━━━━━━━━━━━━━━━━━━\n${priceLines}\n━━━━━━━━━━━━━━━━━━━━\n💡 *සටහන:* ඔබට මෙමඟින් ඔබගේ ගමන් ගාස්තු පිළිබඳව දළ අදහසක් ලබාගත හැක. අපගේ කණ්ඩායම විසින් නිවැරදි ගමන් ගාස්තුව ඔබගේ ගමනට ඇති දුර අනුව විශේෂ වට්ටම්ද ඇතුළුව WhatsApp මගින් එවනු ඇත.\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`);
 
       return {
         replyText: priceDisplayMsg,
@@ -1606,6 +1713,12 @@ export async function saveOrderToDatabase(
           route_legs: Array.isArray(data.route_legs) ? data.route_legs : [],
           one_way_distance_km: data.one_way_distance_km ?? null,
           return_leg: data.return_leg ?? null,
+          pax: data.pax || null,
+          is_ac: data.is_ac !== undefined ? Boolean(data.is_ac) : undefined,
+          is_non_ac: data.is_non_ac !== undefined ? Boolean(data.is_non_ac) : undefined,
+          scheduled_start_date: data.schedule_date || null,
+          scheduled_end_date: data.scheduled_end_date || data.return_date || null,
+          scheduled_clock_time: data.schedule_time_only || null,
         },
       });
 
