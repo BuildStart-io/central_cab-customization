@@ -944,6 +944,7 @@ export default function OrderDetailDispatchCard({
 
   // Load Dynamic Pricing Settings from database
   const [pricingConfig, setPricingConfig] = useState<PricingConfigMap>(DEFAULT_PRICING);
+  const [isPricingLoaded, setIsPricingLoaded] = useState(false);
 
   useEffect(() => {
     async function loadPricing() {
@@ -1030,6 +1031,8 @@ export default function OrderDetailDispatchCard({
         }
       } catch (err) {
         console.warn("Failed to load cab_pricing in OrderDetailDispatchCard:", err);
+      } finally {
+        setIsPricingLoaded(true);
       }
     }
     loadPricing();
@@ -1233,10 +1236,10 @@ export default function OrderDetailDispatchCard({
     allCategories,
   ]);
 
-  // Restore explicitly saved model on initial load (NEVER auto-select list[0] if no model was chosen!)
+  // Restore explicitly saved model on initial load (wait for DB cab_pricing to load so custom model IDs always match!)
   const hasHydratedInitialModelRef = useRef(false);
   useEffect(() => {
-    if (hasHydratedInitialModelRef.current) return;
+    if (!isPricingLoaded || hasHydratedInitialModelRef.current) return;
     const list = categoryVariations[detectedCategory] || [];
     if (list.length === 0) return;
 
@@ -1267,7 +1270,7 @@ export default function OrderDetailDispatchCard({
     if (order.total_fare && order.total_fare > 0) {
       setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: Number(order.total_fare) }));
     }
-  }, [categoryVariations, detectedCategory, order.custom_fields, order.vehicle_type, order.total_fare]);
+  }, [isPricingLoaded, categoryVariations, detectedCategory, order.custom_fields, order.vehicle_type, order.total_fare]);
 
   // Detected & Resolved Coordinates
   const fromCoords = useMemo(() => parseCoordinates(fromLoc), [fromLoc]);
@@ -1913,6 +1916,9 @@ export default function OrderDetailDispatchCard({
       const stopLines = validStops.map((s, i) => `   ${i + 1}. ${s}`).join("\n");
       return `📍 *From:* ${fromPrefix}${fromLoc || "N/A"}\n🗺️ *Stops (${validStops.length}):*\n${stopLines}`;
     }
+    if (isRoundTrip && !isRentOrder) {
+      return `📍 *From:* ${fromPrefix}${fromLoc || "N/A"}\n🏁 *To:* ${toPrefix}${toLoc || "N/A"}\n↩️ *Return:* ${fromPrefix}${fromLoc || "N/A"}`;
+    }
     return `📍 *From:* ${fromPrefix}${fromLoc || "N/A"}\n🏁 *To:* ${toPrefix}${toLoc || "N/A"}`;
   };
 
@@ -2038,9 +2044,14 @@ ${rentFareBlock}
       serviceHeader = `🔴🟠🟢*Ceylon Central Cabs* 🚖\n*රියදුරු සහිතව වාහනයක් අවශ්‍යයි (${vehicleCategory})*`;
     }
 
+    const hireTripTypeLine = isRoundTrip
+      ? "🔄 *Trip Type:* Up & Down (Round Trip / යාමට සහ ඒමට)"
+      : "➡️ *Trip Type:* One-Way (Drop / යාමට පමණි)";
+
     return `${serviceHeader}
 ━━━━━━━━━━━━━━━━━━━━
 📌 *Order Code:* #${order.order_code}
+${hireTripTypeLine}
 ${routeBlock}
 📅 *Date / Time:* ${dateLine}
 🛣️ *Distance:* ${effectiveDist} KM
@@ -2370,8 +2381,10 @@ ${fareLine}
       const routeSectionSi = isRentOrder
         ? `📍 *ස්ථානය:* ${fromDisplaySi}`
         : isMultiStop && validStopsSi.length >= 2
-          ? `📍 *පිටත්වීම:* ${fromDisplaySi}\n🗺️ *ගමන් නැවතුම්:*\n${validStopsSi.map((s, idx) => `   ${idx + 1}. ${s}`).join("\n")}`
-          : `📍 *පිටත්වීම:* ${fromDisplaySi}\n🏁 *ගමනාන්තය:* ${toDisplaySi}`;
+          ? `📍 *පිටත්වීම:* ${fromDisplaySi}\n🗺️ *ගමන් නැවතුම්:*\n${validStopsSi.map((s, idx) => `   ${idx + 1}. ${s}`).join("\n")}${isRoundTrip ? `\n↩️ *නැවත පැමිණීම:* ${fromDisplaySi}` : ""}`
+          : isRoundTrip
+            ? `📍 *පිටත්වීම:* ${fromDisplaySi}\n🏁 *ගමනාන්තය:* ${toDisplaySi}\n↩️ *නැවත පැමිණීම:* ${fromDisplaySi}`
+            : `📍 *පිටත්වීම:* ${fromDisplaySi}\n🏁 *ගමනාන්තය:* ${toDisplaySi}`;
 
       const endDateLineSi =
         !isRentOrder && toDate && toDate !== "Same Day" && toDate !== "1 Day"
@@ -2436,8 +2449,8 @@ ${fareLine}
       const tripTypeHeaderSi = isRentOrder
         ? "මෙය රියදුරු රහිත ගමන් වාරයකි (Rent a Car)"
         : isDriverHireOrder
-          ? "මෙය රියදුරු පමණක් සහිත ගමන් වාරයකි"
-          : "මෙය රියදුරු සහිත ගමන් වාරයකි";
+          ? `මෙය රියදුරු පමණක් සහිත ගමන් වාරයකි\n${isRoundTrip ? "🔄 *ගමන් වාරය:* යාමට සහ ඒමට (Up & Down)" : "➡️ *ගමන් වාරය:* යාමට පමණි (One-Way)"}`
+          : `මෙය රියදුරු සහිත ගමන් වාරයකි\n${isRoundTrip ? "🔄 *ගමන් වාරය:* යාමට සහ ඒමට (Up & Down)" : "➡️ *ගමන් වාරය:* යාමට පමණි (One-Way)"}`;
 
       const customerSummaryMsg = `🔴🟠🟢 Ceylon Central Cabs 🚖
  ලි.ප. අංකය PV245240
