@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -34,6 +35,8 @@ import {
   UserCheck,
   Plus,
   Radio,
+  Search,
+  X,
 } from "lucide-react";
 import OrderDetailDispatchCard from "./OrderDetailDispatchCard";
 import { DriverGroup } from "./CabSystemSettings";
@@ -79,6 +82,7 @@ export default function CabOrdersList() {
   const [confirmModalOrder, setConfirmModalOrder] = useState<CabOrder | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [activeStageTab, setActiveStageTab] = useState<"all" | "pending" | "dispatched" | "confirmation" | "confirmed" | "cancelled">("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
   const { user } = useAuth();
   const { toast } = useToast();
@@ -318,6 +322,29 @@ export default function CabOrdersList() {
 
     if (!serviceMatch) return false;
 
+    const q = searchQuery.trim().toLowerCase().replace(/^#/, "");
+    if (q) {
+      const cf = order.custom_fields || {};
+      const haystack = [
+        order.order_code,
+        order.customer_name,
+        order.customer_phone,
+        (order as any).whatsapp_phone,
+        order.pickup_address,
+        order.dropoff_address,
+        order.vehicle_type,
+        cf.assigned_driver_name,
+        cf.assigned_driver_phone,
+        cf.assigned_vehicle_number,
+        cf.pickup_district,
+        cf.dropoff_district,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+
     if (activeStageTab === "all") return true;
     if (activeStageTab === "pending") return order.status === "pending";
     if (activeStageTab === "dispatched") return order.status === "assigned";
@@ -371,12 +398,12 @@ export default function CabOrdersList() {
           </div>
         </div>
 
-          {/* Service Filter Tabs */}
-          <div className="pt-2">
+          {/* Service Filter Tabs + Universal Search Bar */}
+          <div className="pt-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <Tabs
               value={activeServiceTab}
               onValueChange={(val) => setActiveServiceTab(val as any)}
-              className="w-full"
+              className="w-full lg:w-auto"
             >
               <TabsList className="grid grid-cols-2 sm:grid-cols-4 max-w-xl h-auto gap-1 p-1">
                 <TabsTrigger value="all" className="text-xs font-bold gap-1.5 py-2 sm:py-1.5">
@@ -403,6 +430,27 @@ export default function CabOrdersList() {
                 </TabsTrigger>
               </TabsList>
             </Tabs>
+
+            <div className="relative w-full lg:w-80 shrink-0">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search Hire ID, Driver/Customer Phone, Name..."
+                className="h-9 pl-8 pr-8 text-xs bg-background"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  title="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Stage Sub-Tabs (All, Pending, Dispatched, Confirmation, Confirmed, Cancelled) */}
