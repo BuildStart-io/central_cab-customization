@@ -2189,7 +2189,21 @@ export default function CreateManualOrderModal({
                 <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
                   💵 Final Tour Price
                 </span>
-                <div className="flex items-center justify-center gap-2 mx-auto">
+                <div className="flex flex-wrap items-center justify-center gap-2 mx-auto">
+                  <div className="inline-flex items-center gap-2 bg-blue-600 text-white border-2 border-blue-400 rounded-lg px-4 py-1 shadow-sm">
+                    <span className="text-xs font-black text-white">💵 Total Fare:</span>
+                    <span className="font-black font-mono text-base text-white">
+                      LKR {(manualTotalFare !== null
+                        ? Number(manualTotalFare)
+                        : Number(totalFare || systemCalculatedFare || 0)
+                      ).toLocaleString("en-US")}
+                    </span>
+                  </div>
+                  {discountAmount !== null && discountAmount > 0 && (
+                    <span className="text-xs font-bold text-emerald-300 bg-emerald-950/70 border border-emerald-500/60 rounded-lg px-3 py-1.5">
+                      🏷️ -Rs {discountAmount.toLocaleString("en-US")}
+                    </span>
+                  )}
                   <div className="inline-flex items-center gap-2 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-4 py-1 shadow-sm">
                     <span className="text-xs font-black text-black">💵 Total Price:</span>
                     <span className="font-black font-mono text-base text-black">
@@ -2199,11 +2213,6 @@ export default function CreateManualOrderModal({
                       ).toLocaleString("en-US")}
                     </span>
                   </div>
-                  {discountAmount !== null && discountAmount > 0 && (
-                    <span className="text-[11px] font-bold text-emerald-300 bg-emerald-950/70 border border-emerald-500/60 rounded px-2 py-0.5">
-                      🏷️ -Rs {discountAmount.toLocaleString("en-US")}
-                    </span>
-                  )}
                 </div>
                 <span className="text-[11px] font-semibold text-slate-300 hidden sm:inline">
                   {isRentMode ? "Per Day KM:" : "Total KM:"}{" "}
