@@ -1267,8 +1267,16 @@ export default function OrderDetailDispatchCard({
     if (match) {
       setSelectedVarIds((prev) => ({ ...prev, [detectedCategory]: match!.id }));
     }
-    if (order.total_fare && order.total_fare > 0) {
-      setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: Number(order.total_fare) }));
+    const sysFare =
+      cf.system_calculated_fare != null && Number(cf.system_calculated_fare) > 0
+        ? Number(cf.system_calculated_fare)
+        : cf.manual_fare == null && cf.discount_amount != null && Number(cf.discount_amount) > 0 && order.total_fare != null
+          ? Number(order.total_fare) + Number(cf.discount_amount)
+          : Number(order.total_fare || 0);
+    if (match && match.price > 0) {
+      setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: match!.price }));
+    } else if (sysFare > 0) {
+      setCategoryPrices((prev) => ({ ...prev, [detectedCategory]: sysFare }));
     }
   }, [isPricingLoaded, categoryVariations, detectedCategory, order.custom_fields, order.vehicle_type, order.total_fare]);
 
