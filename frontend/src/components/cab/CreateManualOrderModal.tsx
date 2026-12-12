@@ -36,6 +36,7 @@ import {
   ArrowUp,
   ArrowDown,
   Route,
+  Save,
 } from "lucide-react";
 import {
   DEFAULT_PRICING,
@@ -755,8 +756,8 @@ export default function CreateManualOrderModal({
     return `${prefix} ${Date.now().toString().slice(-4)}`;
   };
 
-  // Submit and create order in DB
-  const handleCreateOrder = async () => {
+  // Submit and create order in DB (silentSaveOnly = true skips Admin WhatsApp copy)
+  const handleCreateOrder = async (silentSaveOnly = false) => {
     // Default Customer Name to "Guest" if left blank
     const finalCustomerName = customerName.trim() || "Guest";
 
@@ -980,7 +981,8 @@ export default function CreateManualOrderModal({
 
       if (error) throw error;
 
-      // Send Admin Copy to configured Admin WhatsApp Numbers
+      // Send Admin Copy to configured Admin WhatsApp Numbers (unless silent Save)
+      if (!silentSaveOnly) {
       try {
         const { data: sysSetting } = await supabase
           .schema("central_cab")
@@ -1037,10 +1039,13 @@ export default function CreateManualOrderModal({
       } catch (adminErr) {
         console.warn("Failed to notify admin of manual booking:", adminErr);
       }
+      }
 
       toast({
-        title: "🎉 Order Created Successfully!",
-        description: `Manual order #${orderCode} has been recorded in the Dispatch Center.`,
+        title: silentSaveOnly ? "✅ Order Saved!" : "🎉 Order Created Successfully!",
+        description: silentSaveOnly
+          ? `Manual order #${orderCode} saved to Dispatch Center (no WhatsApp sent).`
+          : `Manual order #${orderCode} has been recorded in the Dispatch Center.`,
       });
 
       onOrderCreated();
@@ -2288,25 +2293,43 @@ export default function CreateManualOrderModal({
               <span>Reset Form</span>
             </Button>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleCreateOrder}
-            disabled={isSubmitting}
-            className="w-full sm:w-auto h-10 sm:h-9 gap-1.5 bg-primary text-primary-foreground font-bold px-4"
-          >
-            {isSubmitting ? (
-              <>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => handleCreateOrder(true)}
+              disabled={isSubmitting}
+              className="flex-1 sm:flex-none h-10 sm:h-9 gap-1.5 border-slate-400 text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold px-3.5"
+              title="Save order to Dispatch Center without sending Admin WhatsApp message"
+            >
+              {isSubmitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Creating Order...</span>
-              </>
-            ) : (
-              <>
-                <PlusCircle className="h-4 w-4" />
-                <span>Create & Record Order</span>
-              </>
-            )}
-          </Button>
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              <span>Save</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => handleCreateOrder(false)}
+              disabled={isSubmitting}
+              className="flex-1 sm:flex-none h-10 sm:h-9 gap-1.5 bg-primary text-primary-foreground font-bold px-4"
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Creating...</span>
+                </>
+              ) : (
+                <>
+                  <PlusCircle className="h-4 w-4" />
+                  <span>Create & Record Order</span>
+                </>
+              )}
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
