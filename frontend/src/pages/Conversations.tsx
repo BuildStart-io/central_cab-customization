@@ -690,8 +690,40 @@ export default function Conversations() {
                       e.preventDefault();
                       handleSendReply();
                     }}
-                    className="flex gap-2"
+                    className="flex items-center gap-2"
                   >
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={takenOverChats.has(selectedPhone) ? "default" : "outline"}
+                      onClick={() => toggleTakeover(selectedPhone)}
+                      disabled={togglingTakeover}
+                      className={cn(
+                        "shrink-0 h-9 px-2.5 text-xs font-semibold gap-1.5",
+                        takenOverChats.has(selectedPhone)
+                          ? "bg-amber-500 hover:bg-amber-600 text-black border-amber-500"
+                          : "text-muted-foreground"
+                      )}
+                      title={
+                        takenOverChats.has(selectedPhone)
+                          ? "Bot is Paused — click to Resume Bot"
+                          : "Pause Bot for this chat"
+                      }
+                    >
+                      {takenOverChats.has(selectedPhone) ? (
+                        <>
+                          <Bot className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Resume Bot</span>
+                          <span className="sm:hidden">Resume</span>
+                        </>
+                      ) : (
+                        <>
+                          <HandMetal className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Pause Bot</span>
+                          <span className="sm:hidden">Off Bot</span>
+                        </>
+                      )}
+                    </Button>
                     <Input
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}

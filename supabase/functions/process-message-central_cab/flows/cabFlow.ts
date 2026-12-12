@@ -765,10 +765,15 @@ export async function handleCabFlowStep(
       data.total_fare = fareResult.totalFare;
 
       const extraKmRate = computeExtraKmRate(fareResult.totalFare, distKm, tripType, fareResult.perKmRate);
+      const quoteNotice = lang === "en"
+        ? "\n\n💡 *Note:* Through this, you can get a rough idea of your trip fare. Our team will send you the exact fare via WhatsApp based on your trip distance, including special discounts."
+        : (lang === "ta"
+            ? "\n\n💡 *குறிப்பு:* இதன் மூலம் உங்கள் பயணக் கட்டணம் குறித்து ஒரு தோராயமான மதிப்பீட்டைப் பெற முடியும். உங்கள் பயண தூரத்திற்கேற்ப சிறப்புத் தள்ளுபடிகளுடன் கூடிய சரியான கட்டணத்தை எங்கள் குழு WhatsApp மூலம் அனுப்பி வைக்கும்."
+            : "\n\n💡 *සටහන:* ඔබට මෙමඟින් ඔබගේ ගමන් ගාස්තු පිළිබඳව දළ අදහසක් ලබාගත හැක. අපගේ කණ්ඩායම විසින් නිවැරදි ගමන් ගාස්තුව ඔබගේ ගමනට ඇති දුර අනුව විශේෂ වට්ටම්ද ඇතුළුව WhatsApp මගින් එවනු ඇත.");
       if (data.price_interest_confirmed) {
         const proceedNameMsg = lang === "en"
-          ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nGreat! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:`
-          : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nහරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:`;
+          ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNotice}\n\nGreat! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:`
+          : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNotice}\n\nහරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:`;
         return {
           replyText: proceedNameMsg,
           nextFlow: "CAB_FLOW",
@@ -778,8 +783,8 @@ export async function handleCabFlowStep(
       }
 
       const interestPrompt = lang === "en"
-        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
-        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
+        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNotice}\n\nWould you like to book a vehicle at these prices?`
+        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNotice}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
 
       return {
         replyText: interestPrompt,
@@ -866,10 +871,15 @@ export async function handleCabFlowStep(
             data.total_fare = fareResult.totalFare;
 
             const extraKmRate = computeExtraKmRate(fareResult.totalFare, distKm, tripType, fareResult.perKmRate);
+            const quoteNoticeModel = lang === "en"
+              ? "\n\n💡 *Note:* Through this, you can get a rough idea of your trip fare. Our team will send you the exact fare via WhatsApp based on your trip distance, including special discounts."
+              : (lang === "ta"
+                  ? "\n\n💡 *குறிப்பு:* இதன் மூலம் உங்கள் பயணக் கட்டணம் குறித்து ஒரு தோராயமான மதிப்பீட்டைப் பெற முடியும். உங்கள் பயண தூரத்திற்கேற்ப சிறப்புத் தள்ளுபடிகளுடன் கூடிய சரியான கட்டணத்தை எங்கள் குழு WhatsApp மூலம் அனுப்பி வைக்கும்."
+                  : "\n\n💡 *සටහන:* ඔබට මෙමඟින් ඔබගේ ගමන් ගාස්තු පිළිබඳව දළ අදහසක් ලබාගත හැක. අපගේ කණ්ඩායම විසින් නිවැරදි ගමන් ගාස්තුව ඔබගේ ගමනට ඇති දුර අනුව විශේෂ වට්ටම්ද ඇතුළුව WhatsApp මගින් එවනු ඇත.");
             if (data.price_interest_confirmed) {
               const proceedNameMsg = lang === "en"
-                ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nGreat! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:`
-                : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nහරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:`;
+                ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNoticeModel}\n\nGreat! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:`
+                : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNoticeModel}\n\nහරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:`;
               return {
                 replyText: proceedNameMsg,
                 nextFlow: "CAB_FLOW",
@@ -879,8 +889,8 @@ export async function handleCabFlowStep(
             }
 
             const interestPrompt = lang === "en"
-              ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
-              : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
+              ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNoticeModel}\n\nWould you like to book a vehicle at these prices?`
+              : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNoticeModel}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
 
             return {
               replyText: interestPrompt,
@@ -949,10 +959,15 @@ export async function handleCabFlowStep(
       data.total_fare = fareResult.totalFare;
 
       const extraKmRate = computeExtraKmRate(fareResult.totalFare, distKm, tripType, fareResult.perKmRate);
+      const quoteNotice = lang === "en"
+        ? "\n\n💡 *Note:* Through this, you can get a rough idea of your trip fare. Our team will send you the exact fare via WhatsApp based on your trip distance, including special discounts."
+        : (lang === "ta"
+            ? "\n\n💡 *குறிப்பு:* இதன் மூலம் உங்கள் பயணக் கட்டணம் குறித்து ஒரு தோராயமான மதிப்பீட்டைப் பெற முடியும். உங்கள் பயண தூரத்திற்கேற்ப சிறப்புத் தள்ளுபடிகளுடன் கூடிய சரியான கட்டணத்தை எங்கள் குழு WhatsApp மூலம் அனுப்பி வைக்கும்."
+            : "\n\n💡 *සටහන:* ඔබට මෙමඟින් ඔබගේ ගමන් ගාස්තු පිළිබඳව දළ අදහසක් ලබාගත හැක. අපගේ කණ්ඩායම විසින් නිවැරදි ගමන් ගාස්තුව ඔබගේ ගමනට ඇති දුර අනුව විශේෂ වට්ටම්ද ඇතුළුව WhatsApp මගින් එවනු ඇත.");
       if (data.price_interest_confirmed) {
         const proceedNameMsg = lang === "en"
-          ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nGreat! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:`
-          : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nහරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:`;
+          ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNotice}\n\nGreat! Let's prepare your trip. 😊\nPlease enter your name to set up the booking:`
+          : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNotice}\n\nහරි, අපි ඔබේ ගමන සූදානම් කරමු. 😊\nBooking එක සකස් කිරීම සඳහා ඔබගේ නම සඳහන් කරන්න:`;
         return {
           replyText: proceedNameMsg,
           nextFlow: "CAB_FLOW",
@@ -962,8 +977,8 @@ export async function handleCabFlowStep(
       }
 
       const interestPrompt = lang === "en"
-        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nWould you like to book a vehicle at these prices?`
-        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
+        ? `🚗 *Selected:* ${data.vehicle_name}\n💰 *Estimated Fare:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNotice}\n\nWould you like to book a vehicle at these prices?`
+        : `🚗 *තෝරාගත් වාහනය:* ${data.vehicle_name}\n💰 *ඇස්තමේන්තුගත ගාස්තුව:* Rs. ${Math.round(fareResult.totalFare).toLocaleString("en-US")}\n➕ *Extra per KM:* Rs. ${extraKmRate}${quoteNotice}\n\nමේ මිල ගණන් අනුව ඔබ වාහනයක් වෙන්කරවා ගැනීමට කැමතිද?`;
 
       return {
         replyText: interestPrompt,
