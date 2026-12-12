@@ -966,7 +966,6 @@ export default function CreateManualOrderModal({
             booking_type: bookingType,
             scheduled_time: schedTime,
             trip_type: tripType,
-        trip_mode: tripMode,
             special_instructions: specialInstructions.trim() || null,
             status: "pending",
             broadcasted_groups: [],
@@ -2219,7 +2218,7 @@ export default function CreateManualOrderModal({
                 </span>
                 <div className="flex flex-wrap items-center justify-center gap-2 mx-auto">
                   <div className="inline-flex items-center gap-2 bg-blue-600 text-white border-2 border-blue-400 rounded-lg px-4 py-1 shadow-sm">
-                    <span className="text-xs font-black text-white">💵 Total Fare:</span>
+                    <span className="text-xs font-black text-white">💵 Total Price:</span>
                     <span className="font-black font-mono text-base text-white">
                       LKR {(manualTotalFare !== null
                         ? Number(manualTotalFare)
@@ -2233,7 +2232,7 @@ export default function CreateManualOrderModal({
                     </span>
                   )}
                   <div className="inline-flex items-center gap-2 bg-amber-400 text-black border-2 border-amber-500 rounded-lg px-4 py-1 shadow-sm">
-                    <span className="text-xs font-black text-black">💵 Total Price:</span>
+                    <span className="text-xs font-black text-black">💵 Final Fare:</span>
                     <span className="font-black font-mono text-base text-black">
                       LKR {Math.max(0, (manualTotalFare !== null
                         ? Number(manualTotalFare)
