@@ -14,18 +14,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Pencil, Trash2, HelpCircle, Loader2, Link, AlertTriangle, Crosshair, Car, Truck, Package, MessageCircleQuestion } from "lucide-react";
+import { Plus, Pencil, Trash2, HelpCircle, Loader2, Link, AlertTriangle, Crosshair, Car, Truck, Package, MessageCircleQuestion, Users } from "lucide-react";
 import { usePlanLimits } from "@/hooks/usePlanLimits";
 import LimitWarningBanner from "@/components/LimitWarningBanner";
 import { Badge } from "@/components/ui/badge";
 import FaqMediaUpload from "@/components/faqs/FaqMediaUpload";
 
-export type FaqCategory = "hire" | "rent_a_car" | "delivery" | "ask_a_question";
+export type FaqCategory = "hire" | "rent_a_car" | "driver_hire" | "ask_a_question";
 
 export const FAQ_CATEGORIES = [
   { id: "hire", label: "Hire (Cabs)", icon: "🚖", lucideIcon: Car, description: "Cabs, transport rides & fares" },
   { id: "rent_a_car", label: "Rent a Car", icon: "🚗", lucideIcon: Car, description: "Self-drive & vehicle rentals" },
-  { id: "delivery", label: "Delivery", icon: "📦", lucideIcon: Package, description: "Package & courier deliveries" },
+  { id: "driver_hire", label: "Driver Hire", icon: "👨‍✈️", lucideIcon: Users, description: "Hire a Rider or Driver" },
   { id: "ask_a_question", label: "Ask a Question", icon: "❓", lucideIcon: MessageCircleQuestion, description: "General inquiries & policies" },
 ] as const;
 
@@ -220,8 +220,8 @@ export default function Faqs() {
         return <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 gap-1 text-xs font-medium">🚖 Hire</Badge>;
       case "rent_a_car":
         return <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 gap-1 text-xs font-medium">🚗 Rent a Car</Badge>;
-      case "delivery":
-        return <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 gap-1 text-xs font-medium">📦 Delivery</Badge>;
+      case "driver_hire":
+        return <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 gap-1 text-xs font-medium">👨‍✈️ Driver Hire</Badge>;
       case "ask_a_question":
       default:
         return <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200 gap-1 text-xs font-medium">❓ Question</Badge>;
@@ -238,7 +238,7 @@ export default function Faqs() {
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Service FAQs & AI Knowledge</h1>
             <p className="text-muted-foreground text-sm sm:text-base">
-              Manage category-specific questions and AI answers for Hire, Rent a Car, Delivery, and Questions
+              Manage category-specific questions and AI answers for Hire, Rent a Car, Driver Hire, and Questions
             </p>
           </div>
           <Dialog open={dialogOpen} onOpenChange={(open) => {
@@ -279,7 +279,7 @@ export default function Faqs() {
                     <SelectContent>
                       <SelectItem value="hire">🚖 Hire (Cabs / Transport)</SelectItem>
                       <SelectItem value="rent_a_car">🚗 Rent a Car</SelectItem>
-                      <SelectItem value="delivery">📦 Delivery Service</SelectItem>
+                      <SelectItem value="driver_hire">👨‍✈️ Driver Hire Service</SelectItem>
                       <SelectItem value="ask_a_question">❓ Ask a Question (General FAQs)</SelectItem>
                     </SelectContent>
                   </Select>
@@ -415,11 +415,11 @@ export default function Faqs() {
                       {getCategoryCount("rent_a_car")}
                     </Badge>
                   </TabsTrigger>
-                  <TabsTrigger value="delivery" className="py-2 text-xs sm:text-sm flex items-center justify-center gap-1.5">
-                    <span>📦</span>
-                    <span>Delivery</span>
+                  <TabsTrigger value="driver_hire" className="py-2 text-xs sm:text-sm flex items-center justify-center gap-1.5">
+                    <span>👨‍✈️</span>
+                    <span>Driver Hire</span>
                     <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-[10px] bg-background">
-                      {getCategoryCount("delivery")}
+                      {getCategoryCount("driver_hire")}
                     </Badge>
                   </TabsTrigger>
                   <TabsTrigger value="ask_a_question" className="py-2 text-xs sm:text-sm flex items-center justify-center gap-1.5">

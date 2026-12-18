@@ -36,6 +36,20 @@ export async function handleCancelFlowStep(
       const serviceType = sessionData?.service_type || "Booking";
 
       if (orderCode) {
+        // Fetch order to check if it was previously dispatched to driver groups
+        const { data: existingOrder } = await supabase
+          .schema("central_cab")
+          .from("orders")
+          .select("id, status, broadcasted_groups")
+          .eq("order_code", orderCode)
+          .maybeSingle();
+
+        const wasDispatched = Boolean(
+          existingOrder?.status === "assigned" ||
+          existingOrder?.status === "driver_assigned" ||
+          (Array.isArray(existingOrder?.broadcasted_groups) && existingOrder.broadcasted_groups.length > 0)
+        );
+
         // 1. Immediately update orders table in DB
         await supabase
           .schema("central_cab")
@@ -55,7 +69,7 @@ export async function handleCancelFlowStep(
           console.warn(`[handleCancelFlowStep] Error cancelling broadcast queue for ${orderCode}:`, qErr);
         }
 
-        // 3. Forward cancellation alert to admin & driver groups in background (non-blocking)
+        // 3. Forward cancellation alert to admin (and only to driver groups IF the order was already dispatched)
         runInBackground(
           broadcastCancellation(
             supabaseUrl,
@@ -64,7 +78,9 @@ export async function handleCancelFlowStep(
             orderCode,
             serviceType,
             phoneNumber,
-            systemSettings
+            systemSettings,
+            wasDispatched,
+            existingOrder?.broadcasted_groups
           )
         );
       }
@@ -194,12 +210,15 @@ export async function broadcastCancellation(
   orderCode: string,
   serviceType: string,
   phoneNumber: string,
-  systemSettings: CabSystemSettings
+  systemSettings: CabSystemSettings,
+  wasDispatched: boolean = false,
+  broadcastedGroups?: any[]
 ) {
   try {
     const adminCancelText = `🚫 *ORDER CANCELLED BY CUSTOMER*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order ID:* ${orderCode}\n📁 *Service:* ${serviceType}\n📱 *Customer:* ${phoneNumber}\n━━━━━━━━━━━━━━━━━━━━\nThis booking has been cancelled and is no longer available.`;
     const groupCancelText = `🚫 *ඇණවුම අවලංගු කරන ලදී (Order Cancelled)*\n━━━━━━━━━━━━━━━━━━━━\n🆔 *Order Code:* ${orderCode}\n📁 *සේවාව:* ${serviceType}\n━━━━━━━━━━━━━━━━━━━━\nමෙම වෙන්කිරීම පාරිභෝගිකයා විසින් අවලංගු කර ඇති බැවින් තවදුරටත් වලංගු නොවේ.`;
 
+    // 1. Always notify Admin WhatsApp
     const adminRecipients = new Set<string>();
     if (systemSettings?.admin_whatsapp_number) {
       adminRecipients.add(systemSettings.admin_whatsapp_number.trim());
@@ -207,9 +226,11 @@ export async function broadcastCancellation(
     const sType = (serviceType || "").toLowerCase();
     if (sType.includes("rent") && systemSettings?.rent_admin_number) {
       adminRecipients.add(systemSettings.rent_admin_number.trim());
+    } else if (sType.includes("driver") && systemSettings?.driver_hire_admin_number) {
+      adminRecipients.add(systemSettings.driver_hire_admin_number.trim());
     } else if (sType.includes("delivery") && systemSettings?.delivery_admin_number) {
       adminRecipients.add(systemSettings.delivery_admin_number.trim());
-    } else if (!sType.includes("rent") && !sType.includes("delivery") && systemSettings?.hire_admin_number) {
+    } else if (systemSettings?.hire_admin_number) {
       adminRecipients.add(systemSettings.hire_admin_number.trim());
     }
 
@@ -234,22 +255,29 @@ export async function broadcastCancellation(
     }
     await Promise.allSettled(adminPromises);
 
+    // 2. Only notify Driver Groups IF the order was previously dispatched to them!
+    if (!wasDispatched) {
+      console.log(`[broadcastCancellation] Order ${orderCode} was not dispatched to driver groups. Skipping group cancellation broadcast.`);
+      return;
+    }
+
     let driverGroups: any[] = [];
     if (sType.includes("delivery")) {
       const deliveryDriverGroups = systemSettings?.delivery_driver_groups || [];
       const deliveryRiderGroups = systemSettings?.delivery_rider_groups || [];
       driverGroups = [...deliveryDriverGroups, ...deliveryRiderGroups];
-      if (driverGroups.length === 0) {
-        driverGroups = systemSettings?.target_driver_groups || [];
-      }
     } else if (sType.includes("rent")) {
       driverGroups = systemSettings?.rent_a_car_groups?.length
         ? systemSettings.rent_a_car_groups
-        : systemSettings?.target_driver_groups || [];
+        : [];
+    } else if (sType.includes("driver")) {
+      driverGroups = systemSettings?.driver_hire_groups?.length
+        ? systemSettings.driver_hire_groups
+        : [];
     } else {
       driverGroups = systemSettings?.hire_driver_groups?.length
         ? systemSettings.hire_driver_groups
-        : systemSettings?.target_driver_groups || [];
+        : (systemSettings?.target_driver_groups || []);
     }
 
     const groupPromises: Promise<any>[] = [];

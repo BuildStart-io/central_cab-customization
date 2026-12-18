@@ -22,6 +22,7 @@ import {
   getCategoryPoll,
   getDestinationTypePoll,
   getRentVehiclePoll,
+  getDriverVehicleTypePoll,
   getDeliveryCategoryPoll,
   getPostBookingPoll,
   getStepPromptText,
@@ -30,6 +31,7 @@ import { BotSessionState, StepProcessResult, PollPayload } from "./flows/types.t
 import { handleCabFlowStep } from "./flows/cabFlow.ts";
 import { handleDeliveryFlowStep } from "./flows/deliveryFlow.ts";
 import { handleRentFlowStep } from "./flows/rentFlow.ts";
+import { handleDriverHireFlowStep } from "./flows/driverHireFlow.ts";
 import { handleFaqFlowStep, queryFaqsAndAi, getStepPollForCurrentStep } from "./flows/faqFlow.ts";
 import { handleCancelFlowStep, startCancelFlow } from "./flows/cancelFlow.ts";
 import { extractNaturalDate, extractNaturalTime } from "./flows/dateExtractor.ts";
@@ -44,6 +46,8 @@ function isExpectedStepAnswer(
   pricingSettings: PricingSettings
 ): boolean {
   if (isHomeOrResetInput(trimmed)) return true;
+  // If the user input is detected as an inquiry/question, it should NOT be treated as a step answer
+  if (isPossibleQuestion(trimmed)) return false;
   const lower = trimmed.toLowerCase();
 
   // Digit menu selections: e.g. "1", "2", "1. Car", "2. Van", "1 - One way"
@@ -55,7 +59,15 @@ function isExpectedStepAnswer(
     if (step === "CAB_DESTINATION_CHOICE") {
       if (
         lower === "1" || lower.startsWith("1.") || lower.includes("single") || lower.includes("එක්") || lower.includes("තනි") || lower.includes("ஒரு") ||
-        lower === "2" || lower.startsWith("2.") || lower.includes("multiple") || lower.includes("කිහිපයක") || lower.includes("பல")
+        lower === "2" || lower.startsWith("2.") || lower.includes("multiple") || lower.includes("multi") || lower.includes("stops") || lower.includes("tour") || lower.includes("කිහිපයක") || lower.includes("பல")
+      ) return true;
+    } else if (step === "CAB_STOP_COUNT") {
+      if (/\d+/.test(trimmed)) return true;
+    } else if (step === "CAB_MULTI_STOP_COLLECT") {
+      if (
+        /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]*/i.test(trimmed) ||
+        lower === "done" || lower === "finish" || lower === "ඉවරයි" || lower === "முடிந்தது" ||
+        trimmed.length >= 2
       ) return true;
     } else if (step === "CAB_VEHICLE") {
       const vKey = normalizeVehicleKey(trimmed, data.booking_type, pricingSettings);
@@ -68,18 +80,23 @@ function isExpectedStepAnswer(
       if (extractNaturalDate(trimmed).isRecognized) return true;
     } else if (step === "CAB_SCHEDULE_TIME") {
       if (extractNaturalTime(trimmed).isRecognized) return true;
-    } else if (step === "CAB_DISTRICT_VILLAGE") {
-      if (trimmed.length >= 2) return true;
-    } else if (step === "CAB_PICKUP" || step === "CAB_DROPOFF") {
+    } else if (step === "CAB_DISTRICT_VILLAGE" || step === "CAB_PICKUP" || step === "CAB_DROPOFF") {
       if (
         lower === "1" || lower.startsWith("1.") || lower.includes("දන්නවා") || lower.includes("direct link") || lower.includes("i know") ||
         lower === "2" || lower.startsWith("2.") || lower.includes("දන්නේ නෑ") || lower.includes("help") || lower.includes("guide") ||
-        /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps)[^\s]*/i.test(trimmed)
+        /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]*/i.test(trimmed)
       ) {
         return true;
       }
+      if (trimmed.length >= 2) return true;
     } else if (step === "CAB_TRIP_TYPE") {
-      if (lower.includes("one-way") || lower.includes("one way") || lower.includes("round") || lower.includes("single")) return true;
+      if (lower.includes("one-way") || lower.includes("one way") || lower.includes("round") || lower.includes("up & down") || lower.includes("single") || lower.includes("යාමට")) return true;
+    } else if (step === "CAB_PRICE_INTEREST") {
+      if (
+        isAffirmativeInput(trimmed) || isNegativeInput(trimmed) ||
+        lower.includes("ඔව්") || lower.includes("වෙන්කරවා") || lower.includes("නැහැ") || lower.includes("මිල") ||
+        lower.includes("book") || lower.includes("checking")
+      ) return true;
     } else if (step === "CAB_CONFIRM") {
       if (
         isAffirmativeInput(trimmed) ||
@@ -95,6 +112,23 @@ function isExpectedStepAnswer(
     } else if (step === "CAB_PHONE") {
       const digits = trimmed.replace(/\D/g, "");
       if (digits.length >= 7) return true;
+    }
+  } else if (flow === "DRIVER_HIRE_FLOW") {
+    if (step === "DRIVER_VEHICLE_TYPE") {
+      if (/^\s*\d+/.test(trimmed) || lower.includes("car") || lower.includes("van") || lower.includes("bike") || lower.includes("lorry") || lower.includes("rider")) return true;
+    } else if (step === "DRIVER_NAME") {
+      if (trimmed.length >= 2) return true;
+    } else if (step === "DRIVER_PHONE") {
+      const digits = trimmed.replace(/\D/g, "");
+      if (digits.length >= 7) return true;
+    } else if (step === "DRIVER_DATE_DURATION") {
+      if (trimmed.length >= 2) return true;
+    } else if (step === "DRIVER_PICKUP" || step === "DRIVER_ROUTE") {
+      if (trimmed.length >= 2) return true;
+    } else if (step === "DRIVER_DROPOFF") {
+      if (trimmed.length >= 2) return true;
+    } else if (step === "DRIVER_CONFIRM") {
+      if (isAffirmativeInput(trimmed) || isNegativeInput(trimmed)) return true;
     }
   } else if (flow === "CANCEL_FLOW") {
     if (step === "CANCEL_CONFIRM") {
@@ -162,9 +196,10 @@ function isPossibleQuestion(text: string, messageType?: string): boolean {
     return false;
   }
 
-  if (lower.includes("?")) return true;
+  // URLs (Google Maps, Apple Maps, short links with ?ll= / ?q= / ?g_st=ic) are NEVER questions
   if (text.includes("http://") || text.includes("https://")) return false;
-  
+  if (lower.includes("?")) return true;
+
   const engWords = [
     "price", "how much", "rate", "rates", "cost", "charge", "charges", "fare", "estimate", "calculation",
     "km", "kilometer", "distance", "keeyada", "kiyada", "gaana", "gani", "mudal",
@@ -176,14 +211,14 @@ function isPossibleQuestion(text: string, messageType?: string): boolean {
     "ac", "aircon",
     "what", "how", "when", "where", "why", "who", "which", "can you", "do you", "can i", "is it", "possible", "available",
     "wrong", "incorrect", "pila", "waradi", "dura", "weradi",
-    "mudiyuma", "mudiyatha", "ealuma", "theriyuma", "iruka", "irukka", "irukkuma", "vilai", "katnam", "ethana", "evvalavu", "thavarana", "maathu",
-    "help", "doubt", "santhegam", "kelvi", "inquiry", "support", "faq", "advance", "payment", "luggage",
+    "mudiyuma", "mudiyatha", "ealuma", "theriyuma", "iruka", "irukka", "irukkuma", "vilai", "katnam", "ethana", "evvalavu", "evvalo", "yevvalavu", "thavarana", "maathu",
+    "help", "doubt", "santhegam", "kelvi", "inquiry", "support", "faq", "advance", "payment", "luggage", "deposit", "discount",
     "seating", "seats", "passenger", "passengers", "safe", "hours",
-    "epadi", "eppadi", "enna", "enga", "eppo", "varuma", "tharuveengala", "wahanayak",
+    "epadi", "eppadi", "enna", "enga", "eppo", "varuma", "tharuveengala", "wahanayak", "enaku", "sollu", "solla", "theriyum", "theriyala", "neram", "ethana mani", "eppo varum", "varuvingala", "varuveengala", "vanthuduma",
     "panam", "kaasu", "munpanam", "kattanuma", "petrol", "diesel", "toll", "highway", "expressway",
-    "driver", "vanthutara", "call pannuvaara", "call seivaara", "solla mudiyuma", "sollunga"
+    "driver", "vanthutara", "call pannuvaara", "call seivaara", "solla mudiyuma", "sollunga", "driver number", "driver call"
   ];
-  
+
   const sinWords = [
     "මිල", "කීයද", "ගාණ", "කොහෙද", "තියෙනවද", "පුළුවන්ද", "විස්තර", "වැරදි", "දුර", "අවලංගු", "ප්‍රශ්න", "සහාය",
     "මොකක්ද", "මොනවාද", "කොහොමද", "කවද්ද", "කීයටද", "ඒසී", "ගාස්තු", "ගාස්තුව", "කොමිස්",
@@ -196,13 +231,47 @@ function isPossibleQuestion(text: string, messageType?: string): boolean {
     const regex = new RegExp(`\\b${w.replace(/\//g, "\\/")}\\b`, "i");
     if (regex.test(lower)) return true;
   }
-  
+
   for (const w of sinWords) {
     if (lower.includes(w)) return true;
   }
-  
+
   return false;
 }
+
+// Feature flag: Keep all existing chat flow functions intact, but turn them off.
+// When false, the bot sends the welcome message + basic trip details form once,
+// and does not reply to any subsequent customer messages.
+export const ENABLE_FULL_CHAT_FLOW = false;
+
+export const BASIC_TRIP_DETAILS_MESSAGE = `අප වෙත පහත ඉල්ලා ඇති මූලික තොරතුරු අදාල අංක යොදා ලබාදෙන්න. ඉතා ඉක්මනින් ගමනට අදාල නිවැරදිම Final Question එක එවන්නම්.
+
+1- ආරම්භක ස්තානය -
+
+2- ගමන යන ස්තානය -
+
+3- අවසන් කරන ස්තානය -
+
+4- කී දෙනෙක් ගමන යනවාද -
+
+5- දින කීයක ගමනක්ද -
+
+6- යාමට ඒමට දෙකටමද -
+
+7- අවශ්‍ය වාහනය -
+
+8- AC / Non AC -
+
+9- A-High roof / B-Plat roof / C-AnyVan - / D-Any Car
+
+10- ස්තාන කිහිපයකට යන්නේ නම් එම ස්තාන පිලිවෙලින් පහත දක්වන්න.
+1 -
+2 -
+3 -
+4 -
+5 -
+
+ටයිප් කිරීම අපහසුනම් පිලිවෙලින් අංකය කියා අංකයට අදාල පිලිතුර කියන්න. එලෙස සියල්ලම එක වොයිස් මැසේජ් එකකින් යොමුකරන්න. ස්තූතියි.`;
 
 function getWelcomeMessage(welcomeSetting?: any): string {
   if (welcomeSetting?.text?.trim()) {
@@ -229,6 +298,35 @@ export async function processCustomerChatStep(
   const trimmed = (messageText || "").trim();
   const lower = trimmed.toLowerCase();
   const data = session.session_data || {};
+
+  // Simplified mode: all interactive chat functions turned off (not deleted).
+  // Send welcome message + basic trip details form once, then remain silent.
+  if (!ENABLE_FULL_CHAT_FLOW) {
+    if (session.current_step === "WELCOME_SENT") {
+      console.log(`[stateMachine] Welcome & trip details already sent to ${phoneNumber}; staying silent.`);
+      return {
+        replyText: "",
+        nextFlow: "IDLE",
+        nextStep: "WELCOME_SENT",
+        sessionData: data,
+      };
+    }
+
+    const welcomeMsg = getWelcomeMessage(welcomeSetting);
+    const welcomeMedia = welcomeSetting?.media_url || (Array.isArray(welcomeSetting?.media_urls) && welcomeSetting.media_urls[0]) || undefined;
+    console.log(`[stateMachine] Sending welcome message and basic trip details form to ${phoneNumber}.`);
+    return {
+      replyText: welcomeMsg,
+      mediaUrl: welcomeMedia,
+      followUpMessages: [BASIC_TRIP_DETAILS_MESSAGE],
+      nextFlow: "IDLE",
+      nextStep: "WELCOME_SENT",
+      sessionData: {
+        ...data,
+        welcome_sent_at: new Date().toISOString(),
+      },
+    };
+  }
 
   // Session Expiration Guard: If an in-progress session has been idle for > 3 hours, reset to WELCOME
   const lastActive = session.last_interaction || session.updated_at;
@@ -321,7 +419,7 @@ export async function processCustomerChatStep(
   // =========================================================================
   const isHelpCmd = isHelpChoice(trimmed);
   if (isHelpCmd && !isConfirmationStep && (session.current_step || "WELCOME") !== "CAB_DROPOFF") {
-    const isPausedFromBooking = (session.flow_type === "CAB_FLOW" || session.flow_type === "DELIVERY_FLOW" || session.flow_type === "RENT_A_CAR_FLOW");
+    const isPausedFromBooking = (session.flow_type === "CAB_FLOW" || session.flow_type === "DELIVERY_FLOW" || session.flow_type === "RENT_A_CAR_FLOW" || session.flow_type === "DRIVER_HIRE_FLOW");
     if (isPausedFromBooking) {
       data.paused_flow = session.flow_type;
       data.paused_step = session.current_step;
@@ -399,7 +497,7 @@ export async function processCustomerChatStep(
       session,
       phoneNumber
     );
-    
+
     if (aiReply.includes("INTENT_CANCEL_ORDER")) {
       return await startCancelFlow(supabase, userId, phoneNumber, step, lang, welcomeSetting);
     }
@@ -459,14 +557,15 @@ export async function processCustomerChatStep(
     || lower.startsWith("location:")
     || lower.includes("whatsapp location pin")
     || Boolean(rawPayload?.locationDetails)
-    || /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps)[^\s]*/i.test(trimmed)
+    || /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]*/i.test(trimmed)
     || /[-+]?\d{1,2}\.\d+,\s*[-+]?\d{1,3}\.\d+/.test(trimmed);
 
+  const isQuestion = isPossibleQuestion(trimmed, messageType);
   const isExpectedAnswer = isExpectedStepAnswer(flow, step, trimmed, data, pricingSettings);
-  const shouldEvaluateWithAi = !isLocationMsg && !isExpectedAnswer;
+  const shouldEvaluateWithAi = !isLocationMsg && (isQuestion || !isExpectedAnswer);
 
   // AI-first tool calling decision for active booking flows
-  if ((flow === "CAB_FLOW" || flow === "DELIVERY_FLOW" || flow === "RENT_A_CAR_FLOW") && shouldEvaluateWithAi) {
+  if ((flow === "CAB_FLOW" || flow === "DELIVERY_FLOW" || flow === "RENT_A_CAR_FLOW" || flow === "DRIVER_HIRE_FLOW") && shouldEvaluateWithAi) {
     const aiResult = await classifyAndAnswerWithAi(
       supabase,
       userId,
@@ -548,9 +647,15 @@ export async function processCustomerChatStep(
       data.language = chosenLang;
       lang = chosenLang;
       console.log(`[stateMachine] Language selected: ${chosenLang} for ${phoneNumber}`);
+      const welcomeGreeting = lang === "en"
+        ? "Welcome! 😊 Ceylon Central Cabs.\nLet's check the estimated prices for your trip first!"
+        : lang === "ta"
+        ? "வணக்கம்! 😊 Ceylon Central Cabs-க்கு அன்புடன் வரவேற்கிறோம்.\nமுதலில் உங்கள் பயணத்திற்கான கட்டணங்களைப் பார்ப்போமா?"
+        : "ආයුබෝවන්! 😊 Ceylon Central Cabs වෙත ඔබව සාදරයෙන් පිළිගනිමු.\nඅපි මුලින්ම ඔබේ ගමනට මිල ගණන් බලාගෙන ඉමුද?";
       return {
-        replyText: "",
+        replyText: welcomeGreeting,
         poll: getCategoryPoll(lang),
+        sendTextWithPoll: true,
         nextFlow: "IDLE",
         nextStep: "CATEGORY_CHOICE",
         sessionData: data,
@@ -637,8 +742,7 @@ export async function processCustomerChatStep(
 
     return {
       replyText: `${reply}${followUpNote}`,
-      poll: getPostBookingPoll(lang),
-      sendTextWithPoll: true,
+      sendTextWithPoll: false,
       nextFlow: "IDLE",
       nextStep: "BOOKING_COMPLETED",
       sessionData: data,
@@ -651,23 +755,32 @@ export async function processCustomerChatStep(
     }
     const cat = detectServiceCategory(trimmed);
 
-    // 1. Ride Now: immediately enter CAB_FLOW and ask Name directly
+    // 1. Short Trip (Ride Now) -> Direct to Pickup (unchanged normal flow)
     if (cat === "ride_now") {
       data.service_type = "transport";
       data.booking_type = "now";
-      data.scheduled_time = "Immediate / Now";
+      data.is_multi_stop = false;
+      const pickupPrompt = lang === "en"
+        ? "📍 *Please enter your starting District and Town/Village* (e.g. Kalutara / Dodangoda)"
+        : (lang === "ta"
+            ? "📍 *நீங்கள் பயணம் தொடங்கும் மாவட்டம் மற்றும் ஊரைக் குறிப்பிடவும்* (எ.கா - களுத்துறை / தொடன்கொட)"
+            : "📍 *ඔබ ගමන ආරම්භ කරන දිස්ත්‍රික්කය සහ ගම සඳහන් කරන්න* (උදා - කළුතර / දොඩන්ගොඩ)");
       return {
-        replyText: getStepPromptText("CAB_FLOW", "CAB_NAME", lang),
+        replyText: pickupPrompt,
         nextFlow: "CAB_FLOW",
-        nextStep: "CAB_NAME",
+        nextStep: "CAB_PICKUP",
         sessionData: data,
       };
     }
 
-    // 2. Schedule Ride: ask single vs multiple destinations
+    // 2. Long Distance Trip -> Ask Single Drop vs Multi-Stop Trip Poll first
     if (cat === "ride_schedule") {
       data.service_type = "transport";
       data.booking_type = "schedule";
+      delete data.is_multi_stop;
+      delete data.total_stops;
+      delete data.stops;
+      delete data.route_legs;
       return {
         replyText: getStepPromptText("CAB_FLOW", "CAB_DESTINATION_CHOICE", lang),
         poll: getDestinationTypePoll(lang),
@@ -691,14 +804,15 @@ export async function processCustomerChatStep(
       };
     }
 
-    // 4. Delivery
-    if (cat === "delivery") {
-      data.service_type = "delivery";
-      data.delivery_category = lang === "en" ? "Food & Items" : "ආහාර පාන සහ භාණ්ඩ";
+    // 4. Hire a Driver / Rider
+    if (cat === "driver_hire") {
+      data.service_type = "driver_hire";
       return {
-        replyText: getStepPromptText("DELIVERY_FLOW", "DELIVERY_ITEMS", lang),
-        nextFlow: "DELIVERY_FLOW",
-        nextStep: "DELIVERY_ITEMS",
+        replyText: getStepPromptText("DRIVER_HIRE_FLOW", "DRIVER_VEHICLE_TYPE", lang),
+        poll: getDriverVehicleTypePoll(lang),
+        sendTextWithPoll: true,
+        nextFlow: "DRIVER_HIRE_FLOW",
+        nextStep: "DRIVER_VEHICLE_TYPE",
         sessionData: data,
       };
     }
@@ -714,8 +828,10 @@ export async function processCustomerChatStep(
       };
     }
 
-    // If user asked a question at the Main Menu, answer it and re-display Category Poll
-    if (isPossibleQuestion(trimmed)) {
+    // If user asked a question or typed a free-text trip/vehicle inquiry at the Main Menu,
+    // answer via FAQ/AI without spamming the Category Poll on every message.
+    const looksLikeTripInquiry = /\b(tour|van|car|bus|cab|tuk|bike|ac|non[\s-]?ac|pax|km|days?)\b|දවස්|දෙනෙක්|යන්න|ඉඳන්|සිට|වාහන|වෑන්|කාර්|බස්/i.test(trimmed);
+    if (isPossibleQuestion(trimmed) || looksLikeTripInquiry) {
       const answer = await queryFaqsAndAi(
         supabase,
         userId,
@@ -727,12 +843,11 @@ export async function processCustomerChatStep(
         phoneNumber
       );
       const followUpNote = lang === "en"
-        ? "\n\n❓ *Would you like to know anything else?*\n💡 Feel free to ask another question or select a service from the menu below:"
-        : "\n\n❓ *තවත් යමක් දැනගැනීමට අවශ්‍යද?*\n💡 ඔබට වෙනත් ප්‍රශ්නයක් ඇත්නම් Type කරන්න හෝ පහත මෙනුවෙන් සේවාවක් තෝරන්න:";
+        ? "\n\n💡 Our team will assist you shortly. Type *Menu* anytime to open the booking options."
+        : "\n\n💡 අපගේ නියෝජිතයෙකු ඉක්මනින් ඔබට සහය වනු ඇත. Booking මෙනුව විවෘත කිරීමට *Menu* Type කරන්න.";
       return {
         replyText: `${answer}${followUpNote}`,
-        poll: getCategoryPoll(lang),
-        sendTextWithPoll: true,
+        sendTextWithPoll: false,
         nextFlow: "IDLE",
         nextStep: "CATEGORY_CHOICE",
         sessionData: data,
@@ -773,27 +888,36 @@ export async function processCustomerChatStep(
   }
 
   if (flow === "DELIVERY_FLOW") {
-    return await handleDeliveryFlowStep(
+    // Delivery flow is deprecated. Gracefully redirect to main menu
+    return {
+      replyText: getStepPromptText("IDLE", "CATEGORY_CHOICE", lang),
+      poll: getCategoryPoll(lang),
+      sendTextWithPoll: true,
+      nextFlow: "IDLE",
+      nextStep: "CATEGORY_CHOICE",
+      sessionData: { language: lang },
+    };
+  }
+
+  if (flow === "RENT_A_CAR_FLOW") {
+    return await handleRentFlowStep(
       supabase,
       supabaseUrl,
       supabaseServiceKey,
       userId,
       phoneNumber,
       trimmed,
-      messageType,
-      rawPayload,
       step,
       data,
       lang,
-      pricingSettings,
       systemSettings,
       sessionApiKey,
       invalidFallback
     );
   }
 
-  if (flow === "RENT_A_CAR_FLOW") {
-    return await handleRentFlowStep(
+  if (flow === "DRIVER_HIRE_FLOW") {
+    return await handleDriverHireFlowStep(
       supabase,
       supabaseUrl,
       supabaseServiceKey,
@@ -1008,6 +1132,14 @@ export async function classifyAndAnswerWithAi(
     else if (stepName === "DELIVERY_ITEMS") stepDescription = "Listing items to purchase or deliver";
     else if (stepName === "DELIVERY_VEHICLE") stepDescription = "Selecting delivery vehicle (Motorbike or Three-wheeler)";
     else if (stepName === "DELIVERY_LOCATION") stepDescription = "Providing delivery drop-off location";
+    else if (stepName === "DRIVER_VEHICLE_TYPE") stepDescription = "Selecting vehicle type for hiring a driver/rider (Car, Van, Bike, Lorry)";
+    else if (stepName === "DRIVER_NAME") stepDescription = "Entering customer name for driver hire";
+    else if (stepName === "DRIVER_PHONE") stepDescription = "Entering contact phone for driver hire";
+    else if (stepName === "DRIVER_DATE_DURATION") stepDescription = "Specifying required date and duration for driver hire";
+    else if (stepName === "DRIVER_PICKUP") stepDescription = "Specifying departure / pickup location (From) for driver hire";
+    else if (stepName === "DRIVER_DROPOFF") stepDescription = "Specifying destination / dropoff location (To) for driver hire";
+    else if (stepName === "DRIVER_ROUTE") stepDescription = "Specifying trip route or multi-destination stops for driver hire";
+    else if (stepName === "DRIVER_CONFIRM") stepDescription = "Reviewing driver hire summary details and confirming request";
 
     userLiveContext = `
 === CURRENT CUSTOMER LIVE BOOKING STATE ===
@@ -1016,11 +1148,12 @@ export async function classifyAndAnswerWithAi(
 - Booking Timing: ${d.booking_type === "schedule" ? "Scheduled / Advance Ride" : (d.booking_type === "now" ? "Immediate Ride Now" : "Not yet selected")}
 - Customer Name: ${d.customer_name || "Not entered yet"}
 - Customer Contact: ${d.customer_phone || phoneNumber || "Not entered yet"}
-- Selected Vehicle: ${d.vehicle_key ? `${d.vehicle_key.toUpperCase()}${d.selected_model ? ` (${d.selected_model})` : ""}` : "Not selected yet"}
+- Selected Vehicle: ${d.vehicle_key ? `${d.vehicle_key.toUpperCase()}${d.selected_model ? ` (${d.selected_model})` : ""}` : (d.driver_vehicle_type || "Not selected yet")}
+- Driver For Vehicle: ${d.driver_vehicle_type || d.vehicle_name || "Not applicable"}
+- Driver Duration: ${d.driver_date_duration || "Not applicable"}
+- Route / Path: ${d.route_summary || d.route || d.pickup_text || "Not set yet"}
 - Pickup Location: ${d.pickup_text || "Not set yet"}
 - Dropoff Location: ${d.dropoff_text || "Not set yet"}
-- Distance: ${d.distance_km ? `${d.distance_km} km` : "Pending dropoff calculation"}
-- Total Fare: ${d.total_fare ? `LKR ${d.total_fare}` : "Pending calculation"}
 - Scheduled Time: ${d.scheduled_time || "None"}
 - Trip Type: ${d.trip_type ? (d.trip_type === "round_trip" ? "Round Trip (Return journey)" : "One-Way") : "Not selected yet"}
 - Confirmed Order Code: ${d.last_order_code || "None"}
@@ -1034,19 +1167,16 @@ Question: ${matchedFaqHint.question}
 Answer: ${matchedFaqHint.answer}
 ` : "";
 
-  // 5. Vehicle & Pricing Context
+  // 5. Vehicle Models (Names only - NO base prices or rates)
   const carModels = (pricingSettings.car?.models || []).map((m: any) => m.name).join(", ") || "Alto, WagonR, Prius, Axio, Aqua";
   const vanModels = (pricingSettings.van?.models || []).map((m: any) => m.name).join(", ") || "KDH (High Roof / Flat Roof), Caravan, Dolphin";
   const lorryModels = (pricingSettings.lorry?.models || []).map((m: any) => m.name).join(", ") || "Dimo Batta, Canter, Light Trucks";
 
-  const pricingContext = `
-=== DYNAMIC VEHICLE PRICING (LKR) ===
-- Motorbike: Base LKR ${pricingSettings.motorbike?.base_price || 200} (covers first ${pricingSettings.motorbike?.coverage_km || 2} km), then LKR ${pricingSettings.motorbike?.per_km_rate || 80}/km
-- Three-wheeler: Base LKR ${pricingSettings.three_wheeler?.base_price || 300} (covers first ${pricingSettings.three_wheeler?.coverage_km || 2} km), then LKR ${pricingSettings.three_wheeler?.per_km_rate || 100}/km
-- Car: Base LKR ${pricingSettings.car?.base_price || 600} (covers first ${pricingSettings.car?.coverage_km || 3} km), then LKR ${pricingSettings.car?.per_km_rate || 150}/km | Models: ${carModels}
-- Van: Base LKR ${pricingSettings.van?.base_price || 900} (covers first ${pricingSettings.van?.coverage_km || 3} km), then LKR ${pricingSettings.van?.per_km_rate || 200}/km | Models: ${vanModels}
-- Lorry: Base LKR ${pricingSettings.lorry?.base_price || 1500} (covers first ${pricingSettings.lorry?.coverage_km || 5} km), then LKR ${pricingSettings.lorry?.per_km_rate || 300}/km | Models: ${lorryModels}
-- Bus: Base LKR ${pricingSettings.bus?.base_price || 3000} (covers first ${pricingSettings.bus?.coverage_km || 10} km), then LKR ${pricingSettings.bus?.per_km_rate || 500}/km
+  const vehicleModelsContext = `
+=== AVAILABLE VEHICLE MODELS ===
+- Car Models: ${carModels}
+- Van Models: ${vanModels}
+- Lorry Models: ${lorryModels}
 `;
 
   const serviceKnowledge = `
@@ -1066,6 +1196,11 @@ Answer: ${matchedFaqHint.answer}
 
 3. Delivery Service:
 - Food, groceries, pharmacy/medicine, parcels. Verified Delivery Rider assigned after shop pickup confirmation.
+
+4. Driver & Rider Hire Service:
+- Hire a personal driver or rider for customer's vehicle (Car, Van, Bike, Lorry).
+- Customer provides date, duration (e.g. 1 day, 2 days), and route (e.g. Batticaloa to Kandy and Jaffna).
+- A verified driver/rider is manually assigned and dispatched by the central admin office.
 `;
 
   const langRule = lang === "en"
@@ -1081,7 +1216,13 @@ ${matchedFaqSection}
 
 ${serviceKnowledge}
 
-${pricingContext}
+${vehicleModelsContext}
+
+=== STRICT PRICING & RATE POLICY ===
+- You do NOT know or calculate vehicle base prices, per-kilometer rates, coverage distances, or estimated total trip fares.
+- DO NOT quote or guess any prices, per-km rates, or fare numbers.
+- Trip fare calculation is performed automatically by the Central Cabs booking engine upon receiving the customer's pickup and drop-off locations.
+- If a customer asks about prices, rates, or fares, inform them that the exact fare is calculated automatically by the system when they share their pickup and destination locations, OR answer strictly from the VERIFIED DATABASE FAQS below if an exact matching FAQ exists.
 
 === VERIFIED DATABASE FAQS ===
 ${faqText}
@@ -1098,11 +1239,12 @@ You MUST return a JSON object with this exact schema:
 
 Actions:
 1. "answer_question":
-   The customer is asking a doubt, question, travel duration inquiry (e.g. "Kochchara welawak yaida", "how long will it take?"), driver arrival inquiry (e.g. "driver kawadda enne?"), pricing question, vehicle feature question, payment question, or asking why an input is needed (e.g. "Thanagannadha avashava Enna").
+   The customer is asking a doubt, question, travel duration inquiry (e.g. "Kochchara welawak yaida", "how long will it take?"), driver arrival inquiry (e.g. "driver kawadda enne?"), vehicle feature question, payment question, or asking why an input is needed (e.g. "Thanagannadha avashava Enna").
+   - Answer directly and helpfully in "reply" in 1-3 sentences strictly based on the VERIFIED DATABASE FAQS and service specifications above.
+   - Do NOT quote unauthorized base prices, per-km rates, or invent pricing numbers.
    - If asking about travel time/duration, use their route distance and Sri Lankan conditions (approx 40-50 km/h) to provide a helpful, realistic estimate, and reassure them that the driver will call in 5-10 minutes.
    - If asking when driver will arrive or call, explain that their order has been dispatched and a nearby driver will call within 5-10 minutes.
-   - Answer directly and helpfully in "reply" in 1-3 sentences following ${langRule}.
-   - Do NOT say "information is unavailable" if you can give a realistic travel or driver estimate based on the service specs above.
+   - Follow ${langRule}.
 
 2. "continue_flow":
    The customer is NOT asking a question. They are attempting to answer the current booking step (e.g. typing an address name like "Galle Face Green" at drop-off step, or typing their personal name like "Kapi" at name step, or typing a date/time). Set "reply" to "".

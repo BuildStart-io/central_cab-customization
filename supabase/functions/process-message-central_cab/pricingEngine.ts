@@ -272,6 +272,13 @@ const SRI_LANKA_TOWNS: Record<string, { lat: number; lng: number }> = {
   eravur: { lat: 7.7833, lng: 81.6000 },
   chenkalady: { lat: 7.8000, lng: 81.5833 },
   valachchenai: { lat: 7.9167, lng: 81.5333 },
+  kaluwankerny: { lat: 7.8286, lng: 81.5970 },
+  kaluwenkeny: { lat: 7.8286, lng: 81.5970 },
+  kaluthavalai: { lat: 7.5503, lng: 81.7870 },
+  kaluthavalao: { lat: 7.5503, lng: 81.7870 },
+  kaluwanchikudy: { lat: 7.5175, lng: 81.7871 },
+  kalluvanchikudy: { lat: 7.5175, lng: 81.7871 },
+  arayampathy: { lat: 7.6533, lng: 81.7380 },
   maruthamunai: { lat: 7.4580, lng: 81.8230 },
   sainthamaruthu: { lat: 7.3950, lng: 81.8380 },
   kalmunai: { lat: 7.4167, lng: 81.8167 },
@@ -373,7 +380,7 @@ export function formatLocationDisplay(
   }
 
   // If text already has a full maps URL embedded
-  const urlMatch = text.match(/https?:\/\/(?:maps\.google\.com|goo\.gl|maps\.app\.goo\.gl|www\.google\.com\/maps)[^\s]+/i);
+  const urlMatch = text.match(/https?:\/\/(?:maps\.google\.com|goo\.gl|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]+/i);
   if (urlMatch) {
     return text;
   }
@@ -416,7 +423,7 @@ export function isSriLankaCoords(lat: number, lng: number): boolean {
 
 export function isGoogleMapsUrl(str: string): boolean {
   if (!str) return false;
-  return /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps)[^\s]*/i.test(str);
+  return /https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)[^\s]*/i.test(str);
 }
 
 /**
@@ -495,60 +502,171 @@ export async function expandShortUrl(url: string): Promise<{ finalUrl: string; r
 }
 
 /**
- * Geocode a Sri Lanka town or place name using local registry and OpenStreetMap Nominatim.
+ * Ask Gemini AI to dynamically normalize a Sri Lankan place name, district and coordinates.
+ * Zero hardcoded dictionaries - works dynamically across all 25 districts of Sri Lanka.
+ */
+export async function resolveViaGemini(inputQuery: string): Promise<{
+  lat: number;
+  lng: number;
+  canonical_name?: string;
+  district?: string;
+  province?: string;
+} | null> {
+  const aiGenerateUrl =
+    Deno.env.get("AI_GENERATE_URL") || "https://ykzefldgpynswokdijur.supabase.co/functions/v1/ai-generate";
+  const botApiKey = Deno.env.get("BOT_API_KEY") || "";
+
+  const prompt = `You are a Sri Lanka Geography & Location Normalizer.
+Given an input query representing a place, town, village, or landmark in Sri Lanka (which may be misspelled, colloquial, or in Tamil/Sinhala Romanized transliteration):
+1. Identify the canonical English name of the place in Sri Lanka.
+2. Identify the correct administrative District (one of the 25 districts of Sri Lanka: Colombo, Gampaha, Kalutara, Kandy, Matale, Nuwara Eliya, Galle, Matara, Hambantota, Jaffna, Kilinochchi, Mannar, Vavuniya, Mullaitivu, Batticaloa, Ampara, Trincomalee, Kurunegala, Puttalam, Anuradhapura, Polonnaruwa, Badulla, Monaragala, Ratnapura, Kegalle).
+3. Identify the Province in Sri Lanka.
+4. Provide the approximate latitude and longitude coordinates in decimal degrees for that location in Sri Lanka. (Coordinates MUST be inside Sri Lanka: latitude between 5.8 and 9.9, longitude between 79.5 and 82.2).
+
+Input location query: "${inputQuery}"
+
+Return STRICTLY a raw JSON object with NO markdown formatting, NO backticks, and NO extra text:
+{
+  "canonical_name": "string",
+  "district": "string",
+  "province": "string",
+  "lat": number,
+  "lng": number
+}`;
+
+  try {
+    const res = await fetch(aiGenerateUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${botApiKey}`,
+      },
+      body: JSON.stringify({
+        model: "google/gemini-2.5-flash",
+        messages: [
+          {
+            role: "user",
+            content: prompt,
+          },
+        ],
+        maxTokens: 1000,
+      }),
+    });
+
+    if (!res.ok) {
+      console.warn("[resolveViaGemini] HTTP error:", res.status, await res.text());
+      return null;
+    }
+
+    const data = await res.json();
+    const rawText = data?.text || data?.choices?.[0]?.message?.content || "";
+    if (!rawText) return null;
+
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return null;
+
+    const parsed = JSON.parse(jsonMatch[0]);
+    if (parsed && typeof parsed.lat === "number" && typeof parsed.lng === "number") {
+      const lat = parseFloat(parsed.lat);
+      const lng = parseFloat(parsed.lng);
+      if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
+        return {
+          lat,
+          lng,
+          canonical_name: parsed.canonical_name || inputQuery,
+          district: parsed.district || "",
+          province: parsed.province || "",
+        };
+      }
+    }
+  } catch (err) {
+    console.warn("[resolveViaGemini] Error:", err);
+  }
+
+  return null;
+}
+
+/**
+ * Geocode a Sri Lanka town or place name using OpenStreetMap Nominatim and Gemini AI Normalizer.
+ * 100% Dynamic - Zero hardcoded town lists.
  */
 export async function geocodeSriLankaPlace(name: string): Promise<{ lat: number; lng: number } | null> {
   if (!name || name.includes("http://") || name.includes("https://")) return null;
   const clean = name.replace(/\+/g, " ").replace(/loc:/i, "").trim();
   if (!clean || clean.length < 2) return null;
 
-  const textLower = clean.toLowerCase();
-  for (const [town, coords] of Object.entries(SRI_LANKA_TOWNS)) {
-    if (textLower.includes(town)) {
-      return coords;
-    }
-  }
-
-  // Generate candidate tokens: full name first, then individual segments (e.g. "Arawwala - Bokundara Rd, Pannipitiya" -> "Pannipitiya", "Arawwala", "Bokundara")
-  const rawSegments = clean
-    .split(/,|\n|-|\/|;|\|/)
-    .map((s) => s.replace(/\b(rd|road|street|lane|junction|mawatha|place|st)\b/gi, "").trim())
-    .filter((s) => s.length >= 3);
-
-  // Check candidate tokens against local SRI_LANKA_TOWNS dictionary first
-  for (const seg of rawSegments) {
-    const segLower = seg.toLowerCase();
-    for (const [town, coords] of Object.entries(SRI_LANKA_TOWNS)) {
-      if (segLower.includes(town) || town.includes(segLower)) {
-        console.log(`[geocodeSriLankaPlace] Matched token '${seg}' to '${town}'`);
-        return coords;
-      }
-    }
-  }
-
-  // OpenStreetMap Nominatim with candidates: full name, then segments in reverse order (city/town usually at the end)
-  const candidates = [clean, ...[...rawSegments].reverse()];
-  for (const query of candidates) {
-    try {
-      const q = query.toLowerCase().includes("sri lanka") ? query : `${query}, Sri Lanka`;
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1`, {
+  // 1. Direct OpenStreetMap Nominatim search (prefer actual town/city/village place nodes over broad district boundaries)
+  try {
+    const q = clean.toLowerCase().includes("sri lanka") ? clean : `${clean}, Sri Lanka`;
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&countrycodes=lk&format=json&limit=5`,
+      {
         headers: { "User-Agent": "CentralCabService/1.0" },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0 && data[0].lat && data[0].lon) {
-          const lat = parseFloat(data[0].lat);
-          const lng = parseFloat(data[0].lon);
+        signal: AbortSignal.timeout(4000),
+      }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) {
+        const preferred =
+          data.find((d: any) => d.class === "place" && ["city", "town", "village", "suburb", "hamlet"].includes(d.type)) ||
+          data.find((d: any) => d.class === "place") ||
+          data.find((d: any) => !(d.class === "boundary" && String(d.display_name || "").toLowerCase().includes("district"))) ||
+          data[0];
+        if (preferred?.lat && preferred?.lon) {
+          const lat = parseFloat(preferred.lat);
+          const lng = parseFloat(preferred.lon);
           if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
-            console.log(`[geocodeSriLankaPlace] Nominatim matched '${query}': ${lat}, ${lng}`);
+            console.log(`[geocodeSriLankaPlace] Nominatim direct matched '${clean}' (${preferred.class}/${preferred.type}): ${lat}, ${lng}`);
             return { lat, lng };
           }
         }
       }
-    } catch (err) {
-      console.warn("Nominatim lookup notice:", (err as Error).message);
     }
+  } catch (err) {
+    console.warn("[geocodeSriLankaPlace] Nominatim notice:", (err as Error).message);
+  }
+
+  // 2. Gemini AI Location Normalizer (resolves misspelled names, colloquial terms & districts across all 25 districts)
+  const geminiResolved = await resolveViaGemini(clean);
+  if (geminiResolved) {
+    console.log(
+      `[geocodeSriLankaPlace] Gemini normalized '${clean}' -> '${geminiResolved.canonical_name}' in ${geminiResolved.district}`
+    );
+
+    // 3. Attempt refined Nominatim lookup using canonical name and district
+    try {
+      const refinedQuery = `${geminiResolved.canonical_name}, ${geminiResolved.district}, Sri Lanka`;
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(refinedQuery)}&countrycodes=lk&format=json&limit=5`,
+        {
+          headers: { "User-Agent": "CentralCabService/1.0" },
+          signal: AbortSignal.timeout(4000),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          const preferred =
+            data.find((d: any) => d.class === "place" && ["city", "town", "village", "suburb", "hamlet"].includes(d.type)) ||
+            data.find((d: any) => d.class === "place") ||
+            data[0];
+          if (preferred?.lat && preferred?.lon) {
+            const lat = parseFloat(preferred.lat);
+            const lng = parseFloat(preferred.lon);
+            if (isValidLatLng(lat, lng) && isSriLankaCoords(lat, lng)) {
+              console.log(`[geocodeSriLankaPlace] Refined Nominatim matched (${preferred.class}/${preferred.type}): ${lat}, ${lng}`);
+              return { lat, lng };
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore refined lookup notice
+    }
+
+    // 4. Return Gemini's coordinates if Nominatim lacks micro-village data
+    return { lat: geminiResolved.lat, lng: geminiResolved.lng };
   }
 
   return null;
@@ -597,11 +715,28 @@ export async function extractCoordinatesFromTextOrUrl(
     }
   }
 
-  const qMatch = str.match(/[?&](?:q|query|ll|loc)=([+-]?\d+\.?\d*)[,%2C\s]+([+-]?\d+\.?\d*)/i);
+  const qMatch = str.match(/[?&](?:q|query|ll|loc|coordinate)=([+-]?\d+\.?\d*)[,%2C\s]+([+-]?\d+\.?\d*)/i);
   if (qMatch) {
     const lat = parseFloat(qMatch[1]);
     const lng = parseFloat(qMatch[2]);
     if (isValidLatLng(lat, lng)) return { lat, lng };
+  }
+
+  // Apple Maps ?address= or ?name= parameter (when no numeric ll/coordinate is present)
+  if (/maps\.apple\.com|apple\.com\/maps/i.test(str)) {
+    try {
+      const urlMatch = str.match(/https?:\/\/[^\s]+/i);
+      if (urlMatch) {
+        const parsedApple = new URL(urlMatch[0]);
+        const addrParam = parsedApple.searchParams.get("address") || parsedApple.searchParams.get("q") || parsedApple.searchParams.get("name");
+        if (addrParam && addrParam.trim().length >= 2) {
+          const placeCoords = await geocodeSriLankaPlace(addrParam.trim());
+          if (placeCoords) return placeCoords;
+        }
+      }
+    } catch {
+      // ignore Apple Maps URL parse notice
+    }
   }
 
   const atMatch = str.match(/@([+-]?\d+\.?\d*)[,%2C\s]+([+-]?\d+\.?\d*)/i);
@@ -892,6 +1027,120 @@ export async function getRoutingDistance(
 // Backward-compatible alias for existing imports
 export const getGoogleMapsDistance = getRoutingDistance;
 
+export interface MultiStopLegResult {
+  from: string;
+  to: string;
+  distanceKm: number;
+  durationMinutes?: number;
+  isReturnLeg: boolean;
+}
+
+export interface MultiStopDistanceResult {
+  totalDistanceKm: number;
+  oneWayDistanceKm: number;
+  distanceText: string;
+  legs: MultiStopLegResult[];
+  returnLeg: MultiStopLegResult | null;
+  resolvedCoords: ({ lat: number; lng: number } | null)[];
+  failedIndices: number[];
+}
+
+/**
+ * Calculate chained multi-stop road driving distance across [pickup, stop1, stop2, ..., stopN].
+ * When includeReturnLeg is true (Round Trip / Up & Down), adds the exact return leg
+ * from the final stop back to the pickup point instead of multiplying total by 2.
+ */
+export async function getMultiStopRoutingDistance(
+  points: LocationInput[],
+  includeReturnLeg = false
+): Promise<MultiStopDistanceResult | null> {
+  if (!Array.isArray(points) || points.length < 2) return null;
+
+  try {
+    // 1. Resolve all coordinates in parallel (reusing any cached coords immediately)
+    const resolvedCoords = await Promise.all(
+      points.map(async (pt, idx) => {
+        if (pt.coords && isValidLatLng(pt.coords.lat, pt.coords.lng) && isSriLankaCoords(pt.coords.lat, pt.coords.lng)) {
+          return pt.coords;
+        }
+        return await resolveLocationCoords(pt, idx === 0 ? "pickup" : "dropoff");
+      })
+    );
+
+    const failedIndices = resolvedCoords
+      .map((c, idx) => (c ? -1 : idx))
+      .filter((idx) => idx >= 0);
+
+    if (failedIndices.length > 0) {
+      console.warn("[getMultiStopRoutingDistance] Failed to resolve waypoint indices:", failedIndices);
+      return {
+        totalDistanceKm: 0,
+        oneWayDistanceKm: 0,
+        distanceText: "0 km",
+        legs: [],
+        returnLeg: null,
+        resolvedCoords,
+        failedIndices,
+      };
+    }
+
+    const pairs: { fromIdx: number; toIdx: number; isReturnLeg: boolean }[] = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      pairs.push({ fromIdx: i, toIdx: i + 1, isReturnLeg: false });
+    }
+    if (includeReturnLeg && points.length >= 2) {
+      pairs.push({ fromIdx: points.length - 1, toIdx: 0, isReturnLeg: true });
+    }
+
+    const legs: MultiStopLegResult[] = await Promise.all(
+      pairs.map(async (pair) => {
+        const cFrom = resolvedCoords[pair.fromIdx]!;
+        const cTo = resolvedCoords[pair.toIdx]!;
+        const fromLabel = (points[pair.fromIdx]?.text || `Point ${pair.fromIdx}`).trim();
+        const toLabel = (points[pair.toIdx]?.text || `Point ${pair.toIdx}`).trim();
+
+        const osrm = await getOSRMRouteDistance(cFrom, cTo);
+        if (osrm && osrm.distanceKm > 0) {
+          return {
+            from: fromLabel,
+            to: toLabel,
+            distanceKm: osrm.distanceKm,
+            durationMinutes: osrm.durationMinutes,
+            isReturnLeg: pair.isReturnLeg,
+          };
+        }
+
+        const havKm = Math.max(calculateHaversineDistance(cFrom, cTo), 0.5);
+        return {
+          from: fromLabel,
+          to: toLabel,
+          distanceKm: havKm,
+          durationMinutes: Math.round(havKm * 2.2),
+          isReturnLeg: pair.isReturnLeg,
+        };
+      })
+    );
+
+    const oneWayLegs = legs.filter((l) => !l.isReturnLeg);
+    const returnLeg = legs.find((l) => l.isReturnLeg) || null;
+    const oneWayDistanceKm = Math.round(oneWayLegs.reduce((sum, l) => sum + l.distanceKm, 0) * 10) / 10;
+    const totalDistanceKm = Math.round(legs.reduce((sum, l) => sum + l.distanceKm, 0) * 10) / 10;
+
+    return {
+      totalDistanceKm,
+      oneWayDistanceKm,
+      distanceText: `${totalDistanceKm} km`,
+      legs,
+      returnLeg,
+      resolvedCoords,
+      failedIndices: [],
+    };
+  } catch (err) {
+    console.warn("[getMultiStopRoutingDistance] Error:", err);
+    return null;
+  }
+}
+
 /**
  * Calculate Dynamic Pricing according to the exact business rules
  * 
@@ -906,7 +1155,8 @@ export function calculateFare(
   vehicleKey: string,
   tripType: "one_way" | "round_trip",
   pricingSettings: PricingSettings,
-  customModel?: VehicleModel
+  customModel?: VehicleModel,
+  skipRoundTripMultiplier = false
 ): FareCalculationResult {
   const categoryConfig = pricingSettings[vehicleKey] || {
     base_price: 500,
@@ -928,9 +1178,11 @@ export function calculateFare(
 
   let effectiveDistance = distanceKm;
   const isRoundTrip = tripType === "round_trip";
+  const surcharges: any = (pricingSettings as any)?._surcharges;
+  const roundTripMult = Number(surcharges?.round_trip_multiplier) || 2;
 
-  if (isRoundTrip) {
-    effectiveDistance = distanceKm * 2;
+  if (isRoundTrip && !skipRoundTripMultiplier) {
+    effectiveDistance = distanceKm * roundTripMult;
   }
 
   // Chargeable KM over base coverage
@@ -981,13 +1233,68 @@ export function calculateFare(
     totalFare = Math.round(Math.max(0, totalFare - roundTripDiscount) * 100) / 100;
   }
 
+  // 3. Apply Admin Auto-Apply Surcharges / Allowances from Settings ONLY for matching vehicle categories/models
+  if (surcharges && typeof surcharges === "object") {
+    const DEFAULT_SURCHARGE_VEHICLES: Record<string, string[]> = {
+      ac_vehicles: ["car", "van", "bus"],
+      highroof_vehicles: ["van"],
+      mountain_vehicles: ["car", "van", "lorry", "bus"],
+      country_vehicles: ["car", "van", "lorry", "bus"],
+      peak_season_vehicles: ["car", "van", "lorry", "bus"],
+      driver_accommodation_vehicles: ["car", "van", "lorry", "bus"],
+      driver_meals_vehicles: ["car", "van", "lorry", "bus"],
+    };
+
+    const appliesToVehicle = (field: string): boolean => {
+      const allowed: string[] = Array.isArray(surcharges[field])
+        ? surcharges[field]
+        : (DEFAULT_SURCHARGE_VEHICLES[field] || []);
+      if (allowed.length === 0) return false;
+      if (allowed.includes(vehicleKey)) return true;
+      if (customModel?.id && allowed.includes(`${vehicleKey}:${customModel.id}`)) return true;
+      return false;
+    };
+
+    let surchargeDelta = 0;
+    if (surcharges.auto_apply_ac && appliesToVehicle("ac_vehicles")) {
+      const fixedAc = Number(surcharges.ac_extra_charge ?? 1000) || 0;
+      const perKmAc = Number(surcharges.ac_rate_per_km ?? 0) || 0;
+      surchargeDelta += fixedAc + perKmAc * effectiveDistance;
+    }
+    if (surcharges.auto_apply_highroof && appliesToVehicle("highroof_vehicles")) {
+      surchargeDelta += Number(surcharges.highroof_extra_charge ?? 1500) || 0;
+    }
+    if (surcharges.auto_apply_mountain && appliesToVehicle("mountain_vehicles")) {
+      surchargeDelta += Number(surcharges.mountain_area_extra_charge ?? 2000) || 0;
+    }
+    if (surcharges.auto_apply_country && appliesToVehicle("country_vehicles")) {
+      surchargeDelta += Number(surcharges.country_area_extra_charge ?? 1000) || 0;
+    }
+    if (surcharges.auto_apply_peak_season && appliesToVehicle("peak_season_vehicles")) {
+      surchargeDelta += Number(surcharges.peak_season_extra_charge ?? 5000) || 0;
+    }
+    if (surcharges.auto_apply_driver_accommodation && appliesToVehicle("driver_accommodation_vehicles")) {
+      surchargeDelta -= Number(surcharges.driver_accommodation_per_day ?? 2500) || 0;
+    }
+    if (surcharges.auto_apply_driver_meals && appliesToVehicle("driver_meals_vehicles")) {
+      surchargeDelta -= Number(surcharges.driver_meals_per_day ?? 1500) || 0;
+    }
+    if (surchargeDelta !== 0) {
+      totalFare = Math.max(basePrice, totalFare + surchargeDelta);
+    }
+  }
+
   // Round final fares to 2 decimals
   discountAmount = Math.round(discountAmount * 100) / 100;
   totalFare = Math.round(totalFare * 100) / 100;
 
   return {
     distanceKm: Math.round(effectiveDistance * 10) / 10,
-    distanceText: isRoundTrip ? `${distanceKm} km x 2 (Round Trip = ${effectiveDistance} km)` : distanceText,
+    distanceText: isRoundTrip
+      ? (skipRoundTripMultiplier
+          ? `${Math.round(effectiveDistance * 10) / 10} km (Multi-Stop Round Trip)`
+          : `${distanceKm} km x ${roundTripMult} (Round Trip = ${effectiveDistance} km)`)
+      : distanceText,
     basePrice,
     perKmRate,
     coverageKm,

@@ -641,13 +641,11 @@ export default function Settings() {
           className="space-y-6"
         >
           <TabsList className="w-full sm:w-auto flex flex-wrap">
-            <TabsTrigger value="cab_pricing" className="flex-1 sm:flex-initial font-semibold text-primary">🚕 Vehicle Pricing</TabsTrigger>
-            <TabsTrigger value="cab_system" className="flex-1 sm:flex-initial font-semibold text-primary">📢 Driver Groups & Admin</TabsTrigger>
-            <TabsTrigger value="broadcast" className="flex-1 sm:flex-initial font-bold text-purple-600 dark:text-purple-400">📡 Group Broadcast</TabsTrigger>
+            <TabsTrigger value="cab_pricing" className="flex-1 sm:flex-initial">Vehicle Pricing</TabsTrigger>
+            <TabsTrigger value="cab_system" className="flex-1 sm:flex-initial">Driver Groups & Admin</TabsTrigger>
+            <TabsTrigger value="broadcast" className="flex-1 sm:flex-initial">Broadcast</TabsTrigger>
             <TabsTrigger value="whatsapp" className="flex-1 sm:flex-initial">WhatsApp</TabsTrigger>
             <TabsTrigger value="chatbot" className="flex-1 sm:flex-initial">Chatbot</TabsTrigger>
-            <TabsTrigger value="payment" className="flex-1 sm:flex-initial">Payment</TabsTrigger>
-            <TabsTrigger value="delivery" className="flex-1 sm:flex-initial">Delivery</TabsTrigger>
             <TabsTrigger value="staff" className="flex-1 sm:flex-initial">Staff</TabsTrigger>
           </TabsList>
 
@@ -1196,149 +1194,7 @@ export default function Settings() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="payment" className="space-y-6">
-            <Card>
-              <CardHeader>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <CardTitle className="flex items-center gap-2">
-                      <CreditCard className="h-5 w-5" />
-                      Payment Accounts
-                    </CardTitle>
-                    <CardDescription>
-                      Add bank accounts, crypto wallets, or digital payment methods
-                    </CardDescription>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setBankAccounts(prev => [...prev, { account_type: "bank", account_label: "", account_number: "", account_name: "" }])}
-                  >
-                    <Plus className="mr-2 h-4 w-4" />
-                    Add Account
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                {bankAccounts.map((account, index) => (
-                  <div key={index} className="border rounded-lg p-4 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h4 className="font-medium text-sm">Account {index + 1}</h4>
-                      {bankAccounts.length > 1 && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-destructive"
-                          onClick={() => setBankAccounts(prev => prev.filter((_, i) => i !== index))}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      )}
-                    </div>
-                    <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-                      <div className="space-y-2">
-                        <Label>Account Type</Label>
-                        <select
-                          value={account.account_type}
-                          onChange={(e) => {
-                            const updated = [...bankAccounts];
-                            updated[index] = { ...updated[index], account_type: e.target.value };
-                            setBankAccounts(updated);
-                          }}
-                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <option value="bank">Bank</option>
-                          <option value="crypto">Crypto / Binance</option>
-                          <option value="digital">Digital Wallet</option>
-                          <option value="other">Other</option>
-                        </select>
-                      </div>
-                      <div className="space-y-2">
-                        <Label>{account.account_type === "crypto" ? "Platform / Network" : account.account_type === "digital" ? "Service Name" : "Bank Name"}</Label>
-                        <Input
-                          value={account.account_label}
-                          onChange={(e) => {
-                            const updated = [...bankAccounts];
-                            updated[index] = { ...updated[index], account_label: e.target.value };
-                            setBankAccounts(updated);
-                          }}
-                          placeholder={account.account_type === "crypto" ? "e.g., Binance, USDT TRC20" : account.account_type === "digital" ? "e.g., PayPal, Skrill" : "e.g., Commercial Bank"}
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label>{account.account_type === "crypto" ? "Wallet Address / ID" : "Account Number"}</Label>
-                        <Input
-                          value={account.account_number}
-                          onChange={(e) => {
-                            const updated = [...bankAccounts];
-                            updated[index] = { ...updated[index], account_number: e.target.value };
-                            setBankAccounts(updated);
-                          }}
-                          placeholder={account.account_type === "crypto" ? "e.g., TRC20 address" : "e.g., 1234567890"}
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label>Account Holder Name</Label>
-                        <Input
-                          value={account.account_name}
-                          onChange={(e) => {
-                            const updated = [...bankAccounts];
-                            updated[index] = { ...updated[index], account_name: e.target.value };
-                            setBankAccounts(updated);
-                          }}
-                          placeholder="e.g., Your Name"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                <Button onClick={handleSavePayment} disabled={saving}>
-                  {saving ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Save className="mr-2 h-4 w-4" />
-                  )}
-                  Save Payment Info
-                </Button>
-              </CardContent>
-            </Card>
-          </TabsContent>
 
-          {/* Delivery Tab */}
-          <TabsContent value="delivery" className="space-y-6">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <CreditCard className="h-5 w-5" />
-                  Free Delivery Threshold
-                </CardTitle>
-                <CardDescription>
-                  Orders above this amount will get free delivery for physical products. Set to 0 to disable.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label>Minimum Order Amount (LKR)</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={freeDeliveryThreshold}
-                    onChange={(e) => setFreeDeliveryThreshold(parseInt(e.target.value) || 0)}
-                    placeholder="e.g. 5000"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {freeDeliveryThreshold > 0
-                      ? `Orders of LKR ${freeDeliveryThreshold.toLocaleString()} or more will have free delivery.`
-                      : "Free delivery threshold is disabled. Delivery fees will always apply."}
-                  </p>
-                </div>
-                <Button onClick={handleSaveDelivery} disabled={saving}>
-                  {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Save className="h-4 w-4 mr-2" />}
-                  Save Delivery Settings
-                </Button>
-              </CardContent>
-            </Card>
-          </TabsContent>
 
           <TabsContent value="cab_pricing" className="space-y-6">
             <VehiclePricingSettings />

@@ -30,11 +30,13 @@ export interface CabSystemSettings {
   admin_whatsapp_number?: string;
   hire_admin_number?: string;
   rent_admin_number?: string;
+  driver_hire_admin_number?: string;
   delivery_admin_number?: string;
   delivery_rider_admin_number?: string;
   broadcast_delay_seconds?: number;
   hire_driver_groups?: DriverGroup[];
   rent_a_car_groups?: DriverGroup[];
+  driver_hire_groups?: DriverGroup[];
   delivery_driver_groups?: DriverGroup[]; // Delivery Shop Groups
   delivery_rider_groups?: DriverGroup[];  // Delivery Riders Groups
   target_driver_groups?: DriverGroup[];
@@ -72,6 +74,7 @@ export function isAdminUser(phoneNumber: string, systemSettings: CabSystemSettin
     normalizePhone(systemSettings?.admin_whatsapp_number),
     normalizePhone(systemSettings?.hire_admin_number),
     normalizePhone(systemSettings?.rent_admin_number),
+    normalizePhone(systemSettings?.driver_hire_admin_number),
     normalizePhone(systemSettings?.delivery_admin_number),
     normalizePhone(systemSettings?.delivery_rider_admin_number),
   ].filter(Boolean);
@@ -90,8 +93,8 @@ export function isAdminUser(phoneNumber: string, systemSettings: CabSystemSettin
  */
 export function extractOrderCode(text: string): string | null {
   if (!text) return null;
-  // Match HIRS 001, DELR 001, HIR 001, DEL 001, RNT 001 (with optional #, -, _, multiple spaces)
-  const prefixMatch = text.match(/\b(?:#)?(HIRS|HIR|DELR|DEL|RNT)\s*[-_]?\s*(\d{1,6})\b/i);
+  // Match HIRS 001, DELR 001, HIR 001, DEL 001, RNT 001, DRV 001 (with optional #, -, _, multiple spaces, and optional duplicate suffix like -1)
+  const prefixMatch = text.match(/\b(?:#)?(HIRS|HIR|DELR|DEL|RNT|DRV)\s*[-_]?\s*(\d{1,6})(?:-(\d{1,3}))?\b/i);
   if (prefixMatch) {
     const rawPrefix = prefixMatch[1].toUpperCase();
     let prefix = "Hir";
@@ -99,10 +102,12 @@ export function extractOrderCode(text: string): string | null {
     else if (rawPrefix === "DELR") prefix = "Delr";
     else if (rawPrefix === "DEL") prefix = "Del";
     else if (rawPrefix === "RNT") prefix = "Rnt";
+    else if (rawPrefix === "DRV") prefix = "Drv";
     const num = prefixMatch[2].padStart(3, "0");
-    return `${prefix} ${num}`;
+    const dupSuffix = prefixMatch[3] ? `-${prefixMatch[3]}` : "";
+    return `${prefix} ${num}${dupSuffix}`;
   }
-  const match = text.match(/(#\d{1,6})\b/i) || text.match(/(#?ORD[-_\s]?\d{1,6})/i) || text.match(/(#?CAB[-_\s]?[A-Z0-9]{1,8})/i);
+  const match = text.match(/(#\d{1,6}(?:-\d{1,3})?)\b/i) || text.match(/(#?ORD[-_\s]?\d{1,6}(?:-\d{1,3})?)/i) || text.match(/(#?CAB[-_\s]?[A-Z0-9]{1,8}(?:-\d{1,3})?)/i);
   if (match) {
     let code = match[1].trim();
     if (!code.startsWith("#") && !code.toUpperCase().startsWith("CAB")) code = `#${code}`;
@@ -286,8 +291,11 @@ export async function handleAdminMessage(
   console.log(`[AdminHandler] Processing message from Admin (${adminPhoneNumber}), type=${messageType}: ${messageText}`);
 
   let orderCode = extractOrderCode(messageText);
+  const isImage = messageType === "image";
   const isVoice = messageType === "ptt" || messageType === "audio";
-  const voiceMediaUrl = rawPayload?.directMediaUrl || rawPayload?.payload?.media?.url || rawPayload?.media?.url || null;
+  const mediaUrl = rawPayload?.directMediaUrl || rawPayload?.payload?.media?.url || rawPayload?.media?.url || null;
+  const voiceMediaUrl = isVoice ? mediaUrl : (!isImage ? mediaUrl : null);
+  const imageMediaUrl = isImage ? mediaUrl : null;
 
   const lowerText = (messageText || "").trim().toLowerCase();
   const isExplicitConfirm = /\b(confirm|conform|confrm|cnf|confirmed|conformed|accept|accepted|ok|done|yes|book|booked)\b/i.test(lowerText);
@@ -302,6 +310,106 @@ export async function handleAdminMessage(
 
   const isAwaitingDeliveryLocation = adminSession?.current_step === "AWAITING_DELIVERY_SHOP_LOCATION"
     && Boolean(adminSession?.session_data?.pending_admin_order_code);
+  const isAwaitingLicense = adminSession?.current_step === "AWAITING_LICENSE"
+    && Boolean(adminSession?.session_data?.pending_admin_order_code);
+
+  // If Admin is in AWAITING_LICENSE and sends skip/done/cancel
+  if (isAwaitingLicense && !orderCode && !isVoice && !isImage) {
+    if (/^(skip|done|no|cancel|exit)$/i.test(lowerText)) {
+      const pendingCode = adminSession.session_data.pending_admin_order_code;
+      await supabase
+        .schema("central_cab")
+        .from("bot_sessions")
+        .upsert({
+          phone_number: adminPhoneNumber,
+          user_id: userId,
+          flow_type: "ADMIN_FLOW",
+          current_step: "IDLE",
+          session_data: {},
+          updated_at: new Date().toISOString(),
+        });
+      return {
+        handled: true,
+        replyText: `👌 Skipped license photo for Order *${pendingCode}*.\n\nOpen the dashboard and click *Assign Driver* to dispatch the booking notice + voice note.`,
+      };
+    }
+  }
+
+  // Handle Driver License Photo forwarded by Admin (save to order custom_fields only; never broadcast to groups)
+  if (isImage && imageMediaUrl) {
+    const targetLicenseOrderCode = orderCode || adminSession?.session_data?.pending_admin_order_code || null;
+    if (!targetLicenseOrderCode) {
+      return {
+        handled: true,
+        replyText: "⚠️ Please send the Order ID (e.g., Hir 023) first, then forward the voice note and driver license photo.",
+      };
+    }
+
+    let { data: licenseOrder } = await supabase
+      .schema("central_cab")
+      .from("orders")
+      .select("*")
+      .eq("user_id", userId)
+      .ilike("order_code", targetLicenseOrderCode)
+      .maybeSingle();
+
+    if (!licenseOrder) {
+      const cleanCode = targetLicenseOrderCode.replace(/\s+/g, "");
+      const { data: altOrder } = await supabase
+        .schema("central_cab")
+        .from("orders")
+        .select("*")
+        .or(`order_code.ilike.%${targetLicenseOrderCode}%,order_code.ilike.%${cleanCode}%`)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (altOrder) licenseOrder = altOrder;
+    }
+
+    if (!licenseOrder) {
+      return {
+        handled: true,
+        replyText: `⚠️ Could not find Order *${targetLicenseOrderCode}* to attach the license photo.`,
+      };
+    }
+
+    const permanentLicenseUrl = await persistLicenseImageToStorage(
+      supabase,
+      licenseOrder.user_id || userId,
+      licenseOrder.order_code || targetLicenseOrderCode,
+      imageMediaUrl
+    );
+
+    await supabase
+      .schema("central_cab")
+      .from("orders")
+      .update({
+        custom_fields: {
+          ...(licenseOrder.custom_fields || {}),
+          assigned_driver_license_url: permanentLicenseUrl,
+          assigned_driver_license_uploaded_at: new Date().toISOString(),
+        },
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", licenseOrder.id);
+
+    await supabase
+      .schema("central_cab")
+      .from("bot_sessions")
+      .upsert({
+        phone_number: adminPhoneNumber,
+        user_id: userId,
+        flow_type: "ADMIN_FLOW",
+        current_step: "IDLE",
+        session_data: {},
+        updated_at: new Date().toISOString(),
+      });
+
+    return {
+      handled: true,
+      replyText: `✅ Driver License photo saved for Order *${licenseOrder.order_code}*.\n\nOpen the dashboard and click *Assign Driver* (Voice Note will be sent to groups; License Photo is saved internally for viewing/downloading).`,
+    };
+  }
 
   // If Admin is in the middle of assigning Shop Location for a Delivery Order
   if (isAwaitingDeliveryLocation) {
@@ -583,21 +691,29 @@ export async function handleAdminMessage(
     console.log(`[AdminHandler] Found Order ${targetOrderCode} for customer ${order.customer_phone}. Dispatching voice note to driver groups...`);
 
     const sType = String(order.service_type || "").toLowerCase();
-    const isShortTrip = targetOrderCode.toUpperCase().startsWith("HIRS") || order.booking_type === "now";
-    const isDeliveryRider = targetOrderCode.toUpperCase().startsWith("DELR") || sType.includes("delivery");
     const isRent = sType.includes("rent") || targetOrderCode.toUpperCase().startsWith("RNT");
-    const isHire = !isShortTrip && !isDeliveryRider && !isRent;
+    const isDriverHire = sType.includes("driver") || targetOrderCode.toUpperCase().startsWith("DRV") || targetOrderCode.toUpperCase().startsWith("DH");
+    const isDelivery = targetOrderCode.toUpperCase().startsWith("DEL") || sType.includes("delivery");
+    const isDeliveryRider = targetOrderCode.toUpperCase().startsWith("DELR") || (order.order_code && order.order_code.toUpperCase().startsWith("DELR"));
+    const isShortTrip = targetOrderCode.toUpperCase().startsWith("HIRS") || (order.order_code && order.order_code.toUpperCase().startsWith("HIRS")) || order.booking_type === "now";
+    // Both short trips (Bike, Tuk, HIRS, ride_now) and long distance trips (Car, Van, HIR, SCH, ride_schedule) belong to Hire!
+    const isHire = !isRent && !isDriverHire && !isDelivery;
 
     let targetGroups: DriverGroup[] = [];
-    if (isDeliveryRider || isShortTrip) {
-      targetGroups = (systemSettings.delivery_rider_groups && systemSettings.delivery_rider_groups.length > 0)
-        ? systemSettings.delivery_rider_groups
-        : (systemSettings.delivery_driver_groups || systemSettings.target_driver_groups || []);
-    } else if (isRent) {
+    if (isRent) {
       targetGroups = (systemSettings.rent_a_car_groups && systemSettings.rent_a_car_groups.length > 0)
         ? systemSettings.rent_a_car_groups
-        : (systemSettings.target_driver_groups || []);
+        : [];
+    } else if (isDriverHire) {
+      targetGroups = (systemSettings.driver_hire_groups && systemSettings.driver_hire_groups.length > 0)
+        ? systemSettings.driver_hire_groups
+        : [];
+    } else if (isDelivery) {
+      targetGroups = (systemSettings.delivery_rider_groups && systemSettings.delivery_rider_groups.length > 0)
+        ? systemSettings.delivery_rider_groups
+        : (systemSettings.delivery_driver_groups || systemSettings.hire_driver_groups || []);
     } else {
+      // Both short trips and long distance trips go strictly to Hire Driver groups
       targetGroups = (systemSettings.hire_driver_groups && systemSettings.hire_driver_groups.length > 0)
         ? systemSettings.hire_driver_groups
         : (systemSettings.target_driver_groups || []);
@@ -607,28 +723,60 @@ export async function handleAdminMessage(
     const dropoffDisplay = formatLocationDisplay(order.dropoff_address, order.dropoff_coords);
 
     let serviceAdminPhone = (systemSettings?.admin_whatsapp_number || "").trim();
-    if (isShortTrip || isDeliveryRider) {
-      serviceAdminPhone = (systemSettings?.delivery_rider_admin_number || systemSettings?.delivery_admin_number || systemSettings?.admin_whatsapp_number || "").trim();
-    } else if (isRent && systemSettings?.rent_admin_number) {
+    if (isRent && systemSettings?.rent_admin_number) {
       serviceAdminPhone = systemSettings.rent_admin_number.trim();
+    } else if (isDriverHire && systemSettings?.driver_hire_admin_number) {
+      serviceAdminPhone = systemSettings.driver_hire_admin_number.trim();
     } else if (isHire && systemSettings?.hire_admin_number) {
       serviceAdminPhone = systemSettings.hire_admin_number.trim();
+    } else if (isDelivery && (systemSettings?.delivery_rider_admin_number || systemSettings?.delivery_admin_number)) {
+      serviceAdminPhone = (systemSettings?.delivery_rider_admin_number || systemSettings?.delivery_admin_number || "").trim();
     }
     const groupContact = serviceAdminPhone || "Admin Office";
 
     const districtText = order.district || order.custom_fields?.district_village || order.custom_fields?.raw_data?.district_village || "";
     const districtLine = districtText ? `🏘️ *දිස්ත්‍රික්කය සහ නගරය:* ${districtText}\n` : "";
 
-    // Clean group confirmation notice: Only confirmation status + voice note indicator (no customer name, no district, no pickup/dropoff links, no maps link, no office contact)
+    // For standard Hire (transport, non-short-trip) orders, save the voice note only and wait for
+    // the operator to click "Assign Driver" in the dashboard (which previews & dispatches both text + voice).
+    if (isHire && !isShortTrip) {
+      await supabase
+        .schema("central_cab")
+        .from("orders")
+        .update({
+          assigned_voice_url: voiceMediaUrl,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id);
+
+      await supabase
+        .schema("central_cab")
+        .from("bot_sessions")
+        .upsert({
+          phone_number: adminPhoneNumber,
+          user_id: userId,
+          flow_type: "ADMIN_FLOW",
+          current_step: "AWAITING_LICENSE",
+          session_data: { pending_admin_order_code: order.order_code || targetOrderCode },
+          updated_at: new Date().toISOString(),
+        });
+
+      return {
+        handled: true,
+        replyText: `✅ Voice note saved for Order *${targetOrderCode}*.\n\n🪪 Now please forward the *Driver License Photo* for this order (or reply *skip* if not needed).`,
+      };
+    }
+
+    // Clean group confirmation notice
     let broadcastTag = "";
-    if (isDeliveryRider) {
-      broadcastTag = `✅ *Delivery සවාරිය තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 මෙම Delivery සවාරිය සඳහා රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි!`;
-    } else if (isShortTrip) {
-      broadcastTag = `✅ *කෙටි ගමන තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 මෙම කෙටි ගමන සඳහා රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි!`;
-    } else if (isHire) {
-      broadcastTag = `✅ *සවාරිය තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි.`;
-    } else if (isRent) {
+    if (isRent) {
       broadcastTag = `✅ *Rent a Car වෙන්කිරීම තහවුරුයි: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n📌 මෙම වාහනය වෙන්කර ඇති බැවින් තවදුරටත් ලබාගත නොහැක.`;
+    } else if (isDriverHire) {
+      broadcastTag = `✅ *Driver Hire වෙන්කිරීම තහවුරුයි: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි!`;
+    } else if (isDelivery) {
+      broadcastTag = `✅ *Delivery සවාරිය තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 මෙම Delivery සවාරිය සඳහා රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි!`;
+    } else {
+      broadcastTag = `✅ *සවාරිය තහවුරු කර රියදුරු යොමු කරන ලදී: ${targetOrderCode}*\n━━━━━━━━━━━━━━━━━━━━\n🎙️ *රියදුරු හඬ පණිවිඩය (Driver Voice Note) පහතින් අමුණා ඇත.*\n📌 රියදුරු මහතා යොමු කර ඇත. සවාරිය තහවුරුයි.`;
     }
 
     const delaySec = Math.max(1, Number(systemSettings.broadcast_delay_seconds || 3));
@@ -1037,5 +1185,62 @@ async function sendWhatsAppVoice(
     }
   } catch (err) {
     console.error(`Failed to send WhatsApp voice to ${to}:`, err);
+  }
+}
+
+/**
+ * Downloads a WhatsApp/WAHA image URL and stores it permanently in Supabase Storage
+ * (`biz-<ownerId>/broadcast/license-...`) so it remains viewable and downloadable after WAHA's 24h file lifetime.
+ */
+async function persistLicenseImageToStorage(
+  supabase: any,
+  ownerId: string,
+  orderCode: string,
+  sourceUrl: string
+): Promise<string> {
+  try {
+    const headers: Record<string, string> = {};
+    const wahaKey = Deno.env.get("WAHA_API_KEY") || "";
+    if (wahaKey && sourceUrl.includes("/api/files/")) {
+      headers["X-Api-Key"] = wahaKey;
+    }
+
+    const res = await fetch(sourceUrl, { headers, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) {
+      console.warn(`[AdminHandler] Failed to fetch license image [${res.status}], keeping sourceUrl`);
+      return sourceUrl;
+    }
+
+    const contentType = res.headers.get("content-type") || "image/jpeg";
+    let ext = "jpg";
+    if (contentType.includes("png")) ext = "png";
+    else if (contentType.includes("webp")) ext = "webp";
+
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const bucket = `biz-${ownerId}`;
+    const { data: b, error: bucketErr } = await supabase.storage.getBucket(bucket);
+    if (bucketErr || !b) {
+      await supabase.storage.createBucket(bucket, {
+        public: true,
+        fileSizeLimit: 50 * 1024 * 1024,
+      });
+    }
+
+    const safeCode = String(orderCode || "order").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const objectPath = `broadcast/license-${safeCode}-${Date.now()}.${ext}`;
+    const { error: uploadErr } = await supabase.storage
+      .from(bucket)
+      .upload(objectPath, bytes, { contentType, upsert: false });
+
+    if (uploadErr) {
+      console.warn("[AdminHandler] License storage upload failed, keeping sourceUrl:", uploadErr);
+      return sourceUrl;
+    }
+
+    const { data: pub } = supabase.storage.from(bucket).getPublicUrl(objectPath);
+    return pub?.publicUrl || sourceUrl;
+  } catch (err) {
+    console.warn("[AdminHandler] persistLicenseImageToStorage error, keeping sourceUrl:", err);
+    return sourceUrl;
   }
 }

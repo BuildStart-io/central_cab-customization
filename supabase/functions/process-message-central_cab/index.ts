@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { processCustomerChatStep, BotSessionState } from "./stateMachine.ts";
+import { processCustomerChatStep, BotSessionState, ENABLE_FULL_CHAT_FLOW } from "./stateMachine.ts";
 import { handleAdminMessage, isAdminUser, extractOrderCode, CabSystemSettings } from "./adminHandler.ts";
 import { PricingSettings } from "./pricingEngine.ts";
 import { runAllAutomatedTests } from "./testRunner.ts";
@@ -132,6 +132,16 @@ async function handleSingleMessage(
 ) {
   const { user_id: userId, phone_number: phoneNumber, message_text: messageText, message_type: messageType, session_api_key: sessionApiKey, raw_payload: rawPayload } = msg;
 
+  const txt = (messageText || "").toLowerCase();
+  if (
+    txt.includes("புரியாத கட்டளை") ||
+    txt.includes("invalid command") ||
+    txt.includes("unrecognized command")
+  ) {
+    console.log(`[${corrId}] Detected automated bot loop from ${phoneNumber}, ignoring.`);
+    return;
+  }
+
   // 1. Fetch Central Cab Settings
   const { data: settingsList } = await supabase
     .schema("central_cab")
@@ -172,26 +182,23 @@ async function handleSingleMessage(
 
   const isVoiceWithOrderCode = (messageType === "ptt" || messageType === "audio" || Boolean(rawPayload?.directMediaUrl || rawPayload?.payload?.media?.url || rawPayload?.media?.url)) && Boolean(extractOrderCode(messageText));
 
-  // 3. Route to Admin Handler or Customer State Machine
-  if (isAdminUser(phoneNumber, systemSettings) || isVoiceWithOrderCode) {
-    console.log(`[${corrId}] Detected message from Admin/Driver (${phoneNumber}), isVoiceWithOrderCode=${isVoiceWithOrderCode}`);
+  // 3. Admin Check: Route admin messages (Order ID selection + Voice Note upload) through handleAdminMessage
+  if (isAdminUser(phoneNumber, systemSettings)) {
+    console.log(`[${corrId}] Detected message from Admin (${phoneNumber}). Routing to handleAdminMessage...`);
     const adminResult = await handleAdminMessage(
       supabase,
       supabaseUrl,
       supabaseServiceKey,
       userId,
       phoneNumber,
-      messageText,
-      messageType,
+      messageText || "",
+      messageType || "text",
       rawPayload,
       systemSettings,
-      sessionApiKey,
-      pricingSettings
+      sessionApiKey
     );
-    replyText = adminResult.replyText || "";
 
-    if (replyText) {
-      console.log(`[${corrId}] Outbound reply to Admin (${phoneNumber}): ${replyText.substring(0, 60)}`);
+    if (adminResult?.handled && adminResult.replyText) {
       await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
         method: "POST",
         headers: {
@@ -200,25 +207,52 @@ async function handleSingleMessage(
         },
         body: JSON.stringify({
           to: phoneNumber,
-          message: replyText,
+          message: adminResult.replyText,
           sessionApiKey,
         }),
-      }).catch((err) => console.error("Admin reply send error:", err));
+      });
 
-      // Record Outbound in central_cab.conversations
       await supabase
         .schema("central_cab")
         .from("conversations")
         .insert({
           user_id: userId,
           phone_number: phoneNumber,
-          message: replyText,
+          message: adminResult.replyText,
           direction: "outbound",
           message_type: "text",
-          metadata: { correlationId: corrId, adminReply: true },
+          metadata: { correlationId: corrId, adminHandled: true },
         });
     }
+    return;
   } else {
+    // 2.05 Check Human Takeover (public.chat_takeovers) OR 1-hour Auto-Pause (central_cab.settings -> bot_auto_pauses)
+    const phoneDigits = String(phoneNumber || "").replace(/\D/g, "");
+    const phoneVariants = Array.from(new Set([phoneNumber, phoneDigits, `${phoneDigits}@c.us`].filter(Boolean)));
+    try {
+      const { data: takeoverRows } = await supabase
+        .from("chat_takeovers")
+        .select("is_taken_over")
+        .eq("user_id", userId)
+        .in("phone_number", phoneVariants)
+        .eq("is_taken_over", true)
+        .limit(1);
+
+      if (takeoverRows && takeoverRows.length > 0) {
+        console.log(`[${corrId}] ⏸️ Human takeover active for ${phoneNumber} — skipping bot auto-reply.`);
+        return;
+      }
+
+      const autoPauseMap: Record<string, string> = settingsList?.find((s: any) => s.key === "bot_auto_pauses")?.value || {};
+      const pausedUntilIso = autoPauseMap[phoneDigits] || autoPauseMap[phoneNumber];
+      if (pausedUntilIso && new Date(pausedUntilIso).getTime() > Date.now()) {
+        console.log(`[${corrId}] ⏸️ 1-hour auto-pause active for ${phoneNumber} until ${pausedUntilIso} — skipping bot auto-reply.`);
+        return;
+      }
+    } catch (takeoverErr) {
+      console.warn(`[${corrId}] Takeover check warning:`, (takeoverErr as Error).message);
+    }
+
     // 2.1 Register customer contact in central_cab.contact_usage for billing cycle tracking
     await registerContact(supabase, userId, phoneNumber, corrId);
 
@@ -242,13 +276,14 @@ async function handleSingleMessage(
     };
 
     // Stale session guard (inactive > 3 hours resets in-progress booking to WELCOME, preserving language)
-    if (sessionRecord) {
+    // Turned off when ENABLE_FULL_CHAT_FLOW is false so WELCOME_SENT sessions never re-trigger the welcome flow.
+    if (ENABLE_FULL_CHAT_FLOW && sessionRecord) {
       const lastActive = sessionRecord.last_interaction || sessionRecord.updated_at;
       if (lastActive) {
         const lastActiveTime = new Date(lastActive).getTime();
         const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
         const isStale = (Date.now() - lastActiveTime) > THREE_HOURS_MS;
-        const isCompletedOrIdle = sessionRecord.flow_type === "IDLE" && (sessionRecord.current_step === "WELCOME" || sessionRecord.current_step === "BOOKING_COMPLETED");
+        const isCompletedOrIdle = sessionRecord.flow_type === "IDLE" && (sessionRecord.current_step === "WELCOME" || sessionRecord.current_step === "WELCOME_SENT" || sessionRecord.current_step === "BOOKING_COMPLETED");
         if (isStale && !isCompletedOrIdle) {
           console.log(`[${corrId}] Stale session detected for ${phoneNumber} (inactive for ${Math.round((Date.now() - lastActiveTime) / 60000)} mins). Resetting to WELCOME.`);
           currentSession = {
@@ -261,6 +296,96 @@ async function handleSingleMessage(
             },
           };
         }
+      }
+    }
+
+    // 2.2 Handle Customer "OK" confirmation for Dashboard-sent Summaries (including Duplicate orders like #Hir 030-1)
+    const normalizedCustomerMsg = (messageText || "").trim().toLowerCase();
+    const isOkReply = /^(ok|okay|yes|confirm|confirmed|hari|ow|ඔව්|හරි)\.?$/i.test(normalizedCustomerMsg);
+    const isIdleOrCompleted =
+      currentSession.flow_type === "IDLE" ||
+      currentSession.current_step === "WELCOME" ||
+      currentSession.current_step === "BOOKING_COMPLETED" ||
+      currentSession.current_step === "LANGUAGE_CHOICE";
+
+    if (ENABLE_FULL_CHAT_FLOW && isOkReply && isIdleOrCompleted) {
+      try {
+        const last9 = phoneDigits.slice(-9);
+        const { data: candidateOrders } = await supabase
+          .schema("central_cab")
+          .from("orders")
+          .select("*")
+          .eq("user_id", userId)
+          .in("status", ["pending", "assigned"])
+          .order("updated_at", { ascending: false })
+          .limit(15);
+
+        const matchedOrder = (candidateOrders || []).find((ord: any) => {
+          const cf = ord.custom_fields || {};
+          if (!cf.saved_and_sent_to_customer || cf.customer_confirmed_ok) return false;
+          const phones: string[] = [
+            ord.customer_phone,
+            ord.whatsapp_phone,
+            ...(Array.isArray(cf.customer_sent_phones) ? cf.customer_sent_phones : []),
+          ].map((p: any) => String(p || "").replace(/\D/g, ""));
+          return phones.some((d) => d && (d === phoneDigits || (last9.length >= 7 && d.endsWith(last9))));
+        });
+
+        if (matchedOrder) {
+          const nowIso = new Date().toISOString();
+          await supabase
+            .schema("central_cab")
+            .from("orders")
+            .update({
+              custom_fields: {
+                ...(matchedOrder.custom_fields || {}),
+                customer_confirmed_ok: true,
+                customer_confirmed_ok_at: nowIso,
+              },
+              updated_at: nowIso,
+            })
+            .eq("id", matchedOrder.id);
+
+          const ackMsg = `✅ ඔබගේ වෙන්කිරීම (*#${matchedOrder.order_code}*) තහවුරු කරන ලදී! අපගේ කණ්ඩායම ඉක්මනින් රියදුරෙකු සම්බන්ධ කරනු ඇත. ස්තූතියි! 🙏`;
+          await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${supabaseServiceKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ to: phoneNumber, message: ackMsg, sessionApiKey }),
+          });
+          await supabase
+            .schema("central_cab")
+            .from("conversations")
+            .insert({
+              user_id: userId,
+              phone_number: phoneNumber,
+              message: ackMsg,
+              direction: "outbound",
+              message_type: "text",
+              metadata: { correlationId: corrId, orderCode: matchedOrder.order_code, customerOkAck: true },
+            });
+
+          const svc = String(matchedOrder.service_type || "").toLowerCase();
+          const targetAdminPhone = (
+            svc.includes("rent")
+              ? (systemSettings?.rent_admin_number || systemSettings?.admin_whatsapp_number)
+              : svc.includes("driver")
+                ? (systemSettings?.driver_hire_admin_number || systemSettings?.admin_whatsapp_number)
+                : (systemSettings?.hire_admin_number || systemSettings?.admin_whatsapp_number)
+          )?.trim();
+
+          if (targetAdminPhone) {
+            const adminAlert = `✅ *Customer Confirmed Summary (#${matchedOrder.order_code})*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${matchedOrder.customer_name || "Guest"} (${phoneNumber})\n🚗 *Vehicle:* ${matchedOrder.vehicle_type || "N/A"}\n📍 *Route:* ${matchedOrder.pickup_address || "N/A"}${matchedOrder.dropoff_address ? ` → ${matchedOrder.dropoff_address}` : ""}\n💰 *Fare:* Rs ${Number(matchedOrder.total_fare || 0).toLocaleString("en-US")}\n━━━━━━━━━━━━━━━━━━━━\nCustomer replied *OK*. Ready to dispatch to driver groups!`;
+            await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${supabaseServiceKey}`, "Content-Type": "application/json" },
+              body: JSON.stringify({ to: targetAdminPhone, message: adminAlert, sessionApiKey }),
+            }).catch((e) => console.warn(`[${corrId}] Admin OK alert warning:`, e));
+          }
+          console.log(`[${corrId}] ✅ Customer OK matched dashboard-sent order #${matchedOrder.order_code}; Admin notified.`);
+          return;
+        }
+      } catch (okErr) {
+        console.warn(`[${corrId}] Customer OK check warning:`, (okErr as Error).message);
       }
     }
 
@@ -283,6 +408,9 @@ async function handleSingleMessage(
     replyText = stepResult.replyText;
     const stepPoll = stepResult.poll;
     const stepMediaUrl = stepResult.mediaUrl;
+    const stepFollowUpMessages = Array.isArray(stepResult.followUpMessages)
+      ? stepResult.followUpMessages.filter((m) => typeof m === "string" && m.trim().length > 0)
+      : [];
 
     // Persist updated session
     await supabase
@@ -299,7 +427,7 @@ async function handleSingleMessage(
       });
 
     // 4. Send outbound WhatsApp reply or poll if generated
-    if (replyText || stepPoll || stepMediaUrl) {
+    if (replyText || stepPoll || stepMediaUrl || stepFollowUpMessages.length > 0) {
       let mediaSentOk = false;
       if (stepMediaUrl) {
         console.log(`[${corrId}] Outbound media to ${phoneNumber}: ${stepMediaUrl}`);
@@ -319,7 +447,20 @@ async function handleSingleMessage(
           });
           if (mediaRes.ok) {
             const mJson = await mediaRes.json().catch(() => ({}));
-            if (mJson.success) mediaSentOk = true;
+            if (mJson.success) {
+              mediaSentOk = true;
+              await supabase
+                .schema("central_cab")
+                .from("conversations")
+                .insert({
+                  user_id: userId,
+                  phone_number: phoneNumber,
+                  message: replyText || "[media]",
+                  direction: "outbound",
+                  message_type: "image",
+                  metadata: { correlationId: corrId, mediaUrl: stepMediaUrl },
+                });
+            }
           }
         } catch (err) {
           console.error("Media send error:", err);
@@ -356,6 +497,35 @@ async function handleSingleMessage(
             direction: "outbound",
             message_type: "text",
             metadata: { correlationId: corrId },
+          });
+      }
+
+      for (const followUpMsg of stepFollowUpMessages) {
+        console.log(`[${corrId}] Outbound follow-up reply to ${phoneNumber}: ${followUpMsg.substring(0, 60)}`);
+
+        await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${supabaseServiceKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            to: phoneNumber,
+            message: followUpMsg,
+            sessionApiKey,
+          }),
+        });
+
+        await supabase
+          .schema("central_cab")
+          .from("conversations")
+          .insert({
+            user_id: userId,
+            phone_number: phoneNumber,
+            message: followUpMsg,
+            direction: "outbound",
+            message_type: "text",
+            metadata: { correlationId: corrId, followUp: true },
           });
       }
 

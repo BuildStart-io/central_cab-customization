@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
@@ -50,6 +51,14 @@ export interface DistanceDiscountSlab {
   discount_percentage: number;
 }
 
+export interface RentDiscountSlab {
+  id: string;
+  from_days: number;
+  to_days?: number | null;
+  discount_type: "percent" | "fixed";
+  discount_value: number;
+}
+
 export interface VehicleModel {
   id: string;
   name: string;
@@ -59,6 +68,11 @@ export interface VehicleModel {
   coverage_km: number;
   discount_percentage?: number;
   discount_slabs?: DistanceDiscountSlab[];
+  rent_daily_rate?: number;
+  rent_per_day_km?: number;
+  rent_extra_km_rate?: number;
+  rent_deposit?: number;
+  rent_discount_slabs?: RentDiscountSlab[];
 }
 
 export interface VehiclePricing {
@@ -67,6 +81,11 @@ export interface VehiclePricing {
   badge_color?: string;
   accent_color?: string;
   is_ride_now?: boolean;
+  rent_daily_rate?: number;
+  rent_per_day_km?: number;
+  rent_extra_km_rate?: number;
+  rent_deposit?: number;
+  rent_discount_slabs?: RentDiscountSlab[];
   is_delivery?: boolean;
   base_price: number;
   per_km_rate: number;
@@ -74,41 +93,150 @@ export interface VehiclePricing {
   discount_percentage?: number;
   discount_slabs?: DistanceDiscountSlab[];
   models?: VehicleModel[];
+  auto_average_models?: boolean;
 }
 
-export type PricingConfigMap = Record<string, VehiclePricing>;
+export interface VehicleRateOverride {
+  fixed: number;
+  per_km: number;
+}
+
+export interface TripConditionSurcharges {
+  ac_extra_charge: number;
+  ac_rate_per_km: number;
+  ac_by_vehicle?: Record<string, VehicleRateOverride>;
+  non_ac_discount_charge?: number;
+  non_ac_rate_per_km?: number;
+  non_ac_by_vehicle?: Record<string, VehicleRateOverride>;
+  highroof_extra_charge: number;
+  mountain_area_extra_charge: number;
+  country_area_extra_charge: number;
+  peak_season_extra_charge: number;
+  driver_accommodation_per_day: number;
+  driver_meals_per_day: number;
+  highway_tickets_charge?: number;
+  highway_tickets_rate_per_km?: number;
+  highway_tickets_by_vehicle?: Record<string, VehicleRateOverride>;
+  parking_tickets_charge?: number;
+  parking_tickets_rate_per_km?: number;
+  parking_tickets_by_vehicle?: Record<string, VehicleRateOverride>;
+  round_trip_multiplier: number;
+  // Admin default auto-apply toggles (when ticked, auto-applied in Bot price check & default-checked in booking forms)
+  auto_apply_ac?: boolean;
+  auto_apply_non_ac?: boolean;
+  auto_apply_highroof?: boolean;
+  auto_apply_mountain?: boolean;
+  auto_apply_country?: boolean;
+  auto_apply_peak_season?: boolean;
+  auto_apply_driver_accommodation?: boolean;
+  auto_apply_driver_meals?: boolean;
+  auto_apply_highway_tickets?: boolean;
+  auto_apply_parking_tickets?: boolean;
+  // Target vehicle categories / models (e.g. "car", "van", "van:kdh_highroof") each surcharge applies to
+  ac_vehicles?: string[];
+  non_ac_vehicles?: string[];
+  highroof_vehicles?: string[];
+  mountain_vehicles?: string[];
+  country_vehicles?: string[];
+  peak_season_vehicles?: string[];
+  driver_accommodation_vehicles?: string[];
+  driver_meals_vehicles?: string[];
+  highway_tickets_vehicles?: string[];
+  parking_tickets_vehicles?: string[];
+}
+
+export type SurchargeVehiclesField =
+  | "ac_vehicles"
+  | "non_ac_vehicles"
+  | "highroof_vehicles"
+  | "mountain_vehicles"
+  | "country_vehicles"
+  | "peak_season_vehicles"
+  | "driver_accommodation_vehicles"
+  | "driver_meals_vehicles"
+  | "highway_tickets_vehicles"
+  | "parking_tickets_vehicles";
+
+export const DEFAULT_SURCHARGES: TripConditionSurcharges = {
+  ac_extra_charge: 1000,
+  ac_rate_per_km: 0,
+  non_ac_discount_charge: 1000,
+  non_ac_rate_per_km: 0,
+  highroof_extra_charge: 1500,
+  mountain_area_extra_charge: 2000,
+  country_area_extra_charge: 1000,
+  peak_season_extra_charge: 5000,
+  driver_accommodation_per_day: 2500,
+  driver_meals_per_day: 1500,
+  highway_tickets_charge: 0,
+  highway_tickets_rate_per_km: 0,
+  parking_tickets_charge: 0,
+  parking_tickets_rate_per_km: 0,
+  round_trip_multiplier: 2.0,
+  auto_apply_ac: false,
+  auto_apply_non_ac: false,
+  auto_apply_highroof: false,
+  auto_apply_mountain: false,
+  auto_apply_country: false,
+  auto_apply_peak_season: false,
+  auto_apply_driver_accommodation: false,
+  auto_apply_driver_meals: false,
+  auto_apply_highway_tickets: true,
+  auto_apply_parking_tickets: true,
+  ac_vehicles: ["car", "van", "bus"],
+  non_ac_vehicles: ["car", "van", "bus"],
+  highway_tickets_vehicles: ["car", "van", "lorry", "bus"],
+  parking_tickets_vehicles: ["car", "van", "lorry", "bus"],
+  highroof_vehicles: ["van"],
+  mountain_vehicles: ["car", "van", "lorry", "bus"],
+  country_vehicles: ["car", "van", "lorry", "bus"],
+  peak_season_vehicles: ["car", "van", "lorry", "bus"],
+  driver_accommodation_vehicles: ["car", "van", "lorry", "bus"],
+  driver_meals_vehicles: ["car", "van", "lorry", "bus"],
+};
+
+// Shared helper to check if a given surcharge applies to a specific vehicle category / model
+export function isSurchargeApplicableToVehicle(
+  surcharges: Partial<TripConditionSurcharges> | undefined,
+  field: SurchargeVehiclesField,
+  vehicleSettingsKey: string,
+  modelId?: string
+): boolean {
+  const allowed =
+    surcharges && Array.isArray(surcharges[field])
+      ? (surcharges[field] as string[])
+      : (DEFAULT_SURCHARGES[field] as string[]) || [];
+  if (allowed.length === 0) return false;
+  if (allowed.includes(vehicleSettingsKey)) return true;
+  if (modelId && allowed.includes(`${vehicleSettingsKey}:${modelId}`)) return true;
+  return false;
+}
+
+/**
+ * Compute condition charge (fixed + per-KM * distanceKm) using per-vehicle override if configured,
+ * falling back to the global fixed & per-KM defaults.
+ */
+export function computeConditionCharge(
+  surcharges: Partial<TripConditionSurcharges> | undefined,
+  byVehicleField: "ac_by_vehicle" | "non_ac_by_vehicle" | "highway_tickets_by_vehicle" | "parking_tickets_by_vehicle",
+  globalFixed: number,
+  globalPerKm: number,
+  vehicleSettingsKey: string,
+  modelId: string | undefined,
+  distanceKm: number
+): number {
+  const byVeh = surcharges?.[byVehicleField];
+  const override =
+    (modelId && byVeh?.[`${vehicleSettingsKey}:${modelId}`]) ||
+    byVeh?.[vehicleSettingsKey];
+  const fixed = override ? Number(override.fixed) || 0 : Number(globalFixed) || 0;
+  const perKm = override ? Number(override.per_km) || 0 : Number(globalPerKm) || 0;
+  return fixed + perKm * Math.max(0, Number(distanceKm) || 0);
+}
+
+export type PricingConfigMap = Record<string, any>;
 
 export const DEFAULT_PRICING: PricingConfigMap = {
-  delivery_motorbike: {
-    label: "Motorbike (Delivery)",
-    icon: "🛵",
-    badge_color: "bg-emerald-500/10 text-emerald-600 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300",
-    is_delivery: true,
-    base_price: 150,
-    per_km_rate: 60,
-    coverage_km: 1,
-    discount_percentage: 0,
-    discount_slabs: [
-      { id: "del_mb_s1", from_km: 0, to_km: 5, discount_percentage: 0 },
-      { id: "del_mb_s2", from_km: 5, to_km: 15, discount_percentage: 5 },
-      { id: "del_mb_s3", from_km: 15, to_km: null, discount_percentage: 10 },
-    ],
-  },
-  delivery_three_wheeler: {
-    label: "Three-wheeler (Delivery)",
-    icon: "🛺",
-    badge_color: "bg-teal-500/10 text-teal-600 border-teal-300 dark:bg-teal-950/40 dark:text-teal-300",
-    is_delivery: true,
-    base_price: 250,
-    per_km_rate: 80,
-    coverage_km: 1,
-    discount_percentage: 0,
-    discount_slabs: [
-      { id: "del_tw_s1", from_km: 0, to_km: 5, discount_percentage: 0 },
-      { id: "del_tw_s2", from_km: 5, to_km: 15, discount_percentage: 5 },
-      { id: "del_tw_s3", from_km: 15, to_km: null, discount_percentage: 10 },
-    ],
-  },
   motorbike: {
     label: "Motorbike",
     icon: "🏍️",
@@ -547,7 +675,7 @@ function SlabEditor({
 
 export default function VehiclePricingSettings() {
   const [pricing, setPricing] = useState<PricingConfigMap>(DEFAULT_PRICING);
-  const [activeTab, setActiveTab] = useState<"ride_now" | "ride_later" | "delivery">("ride_now");
+  const [activeTab, setActiveTab] = useState<"ride_now" | "ride_later" | "surcharges" | "rent_a_car">("ride_now");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { user } = useAuth();
@@ -660,11 +788,18 @@ export default function VehiclePricingSettings() {
         updatedSlabs = updatedSlabs.map((s, idx) => (idx === 0 ? { ...s, from_km: nextFrom } : s));
       }
 
+      const isManualRateEdit =
+        field === "base_price" ||
+        field === "per_km_rate" ||
+        field === "coverage_km" ||
+        field === "discount_percentage";
+
       return {
         ...prev,
         [vehicleKey]: {
           ...current,
           [field]: parsedVal,
+          ...(isManualRateEdit ? { auto_average_models: false } : {}),
           discount_slabs: updatedSlabs,
         },
       };
@@ -751,6 +886,44 @@ export default function VehiclePricingSettings() {
     toast({ title: "Category Removed", description: `Removed category "${key}".` });
   };
 
+  const computeAverageFromModels = (models: VehicleModel[], fallback: VehiclePricing) => {
+    if (!Array.isArray(models) || models.length === 0) return null;
+    const count = models.length;
+    const avgBase = Math.round(models.reduce((s, m) => s + (Number(m.base_price) || 0), 0) / count);
+    const avgPerKm = Math.round(models.reduce((s, m) => s + (Number(m.per_km_rate) || 0), 0) / count);
+    const avgCov = Math.round((models.reduce((s, m) => s + (Number(m.coverage_km) || 0), 0) / count) * 10) / 10;
+    const avgDisc = Math.round(
+      models.reduce((s, m) => s + (Number(m.discount_percentage ?? fallback.discount_percentage ?? 15) || 0), 0) / count
+    );
+    return {
+      base_price: avgBase,
+      per_km_rate: avgPerKm,
+      coverage_km: avgCov,
+      discount_percentage: avgDisc,
+    };
+  };
+
+  const handleApplyAverageFromModels = (categoryKey: string, enableAuto = false) => {
+    setPricing((prev) => {
+      const current = prev[categoryKey] || DEFAULT_PRICING[categoryKey];
+      const models: VehicleModel[] = current?.models || [];
+      const avg = computeAverageFromModels(models, current);
+      if (!avg) return prev;
+      return {
+        ...prev,
+        [categoryKey]: {
+          ...current,
+          ...avg,
+          ...(enableAuto ? { auto_average_models: true } : {}),
+        },
+      };
+    });
+    toast({
+      title: "Normal Rate Updated (Model Average)",
+      description: `Calculated average rate from all ${categoryKey.toUpperCase()} models. Click Save Pricing Settings to apply on WhatsApp.`,
+    });
+  };
+
   const handleAddModel = (categoryKey: string) => {
     const categoryDefaults = pricing[categoryKey] || DEFAULT_PRICING[categoryKey] || {
       base_price: 600,
@@ -779,12 +952,15 @@ export default function VehiclePricingSettings() {
     };
 
     setPricing((prev) => {
-      const currentModels = prev[categoryKey]?.models || [];
+      const currentCat = prev[categoryKey];
+      const nextModels = [...(currentCat?.models || []), newModel];
+      const avgPatch = currentCat?.auto_average_models ? computeAverageFromModels(nextModels, currentCat) : null;
       return {
         ...prev,
         [categoryKey]: {
-          ...prev[categoryKey],
-          models: [...currentModels, newModel],
+          ...currentCat,
+          ...(avgPatch || {}),
+          models: nextModels,
         },
       };
     });
@@ -797,12 +973,15 @@ export default function VehiclePricingSettings() {
 
   const handleRemoveModel = (categoryKey: string, modelId: string) => {
     setPricing((prev) => {
-      const currentModels = prev[categoryKey]?.models || [];
+      const currentCat = prev[categoryKey];
+      const nextModels = (currentCat?.models || []).filter((m: VehicleModel) => m.id !== modelId);
+      const avgPatch = currentCat?.auto_average_models ? computeAverageFromModels(nextModels, currentCat) : null;
       return {
         ...prev,
         [categoryKey]: {
-          ...prev[categoryKey],
-          models: currentModels.filter((m) => m.id !== modelId),
+          ...currentCat,
+          ...(avgPatch || {}),
+          models: nextModels,
         },
       };
     });
@@ -815,8 +994,9 @@ export default function VehiclePricingSettings() {
     val: any
   ) => {
     setPricing((prev) => {
-      const currentModels = prev[categoryKey]?.models || [];
-      const updatedModels = currentModels.map((m) => {
+      const currentCat = prev[categoryKey];
+      const currentModels = currentCat?.models || [];
+      const updatedModels = currentModels.map((m: VehicleModel) => {
         if (m.id !== modelId) return m;
         if (field === "name" || field === "description") {
           return { ...m, [field]: val };
@@ -835,10 +1015,17 @@ export default function VehiclePricingSettings() {
         return { ...m, [field]: num, discount_slabs: updatedSlabs };
       });
 
+      const avgPatch =
+        currentCat?.auto_average_models &&
+        (field === "base_price" || field === "per_km_rate" || field === "coverage_km" || field === "discount_percentage")
+          ? computeAverageFromModels(updatedModels, currentCat)
+          : null;
+
       return {
         ...prev,
         [categoryKey]: {
-          ...prev[categoryKey],
+          ...currentCat,
+          ...(avgPatch || {}),
           models: updatedModels,
         },
       };
@@ -922,15 +1109,13 @@ export default function VehiclePricingSettings() {
     );
   }
 
-  // Filter categories for Ride Now vs Ride Later vs Delivery
+  // Filter categories for Ride Now vs Ride Later
   const rideNowKeys = Object.keys(pricing).filter(
     (k) =>
       k !== "delivery_motorbike" &&
       k !== "delivery_three_wheeler" &&
       (k === "motorbike" || k === "three_wheeler" || Boolean(pricing[k]?.is_ride_now))
   );
-
-  const deliveryKeys = ["delivery_motorbike", "delivery_three_wheeler"];
 
   const scheduleKeys = Object.keys(pricing).filter(
     (k) =>
@@ -963,43 +1148,35 @@ export default function VehiclePricingSettings() {
         </Button>
       </div>
 
-      {/* Tabs: Ride Now vs Ride Later vs Delivery */}
+      {/* Tabs: Ride Now vs Ride Later vs Surcharges */}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
-        <TabsList className="grid grid-cols-1 sm:grid-cols-3 h-auto p-1.5 bg-slate-100 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 gap-2 shadow-inner max-w-2xl">
+        <TabsList className="grid grid-cols-2 sm:grid-cols-4 h-auto p-1 bg-muted rounded-lg gap-1 max-w-2xl">
           <TabsTrigger
             value="ride_now"
-            className={`py-3 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 flex items-center justify-center gap-1.5 border cursor-pointer ${
-              activeTab === "ride_now"
-                ? "!bg-gradient-to-r !from-amber-400 !via-amber-500 !to-yellow-500 !text-slate-950 !border-amber-400 !shadow-lg shadow-amber-500/30 ring-2 ring-amber-400/60 scale-[1.01]"
-                : "bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-amber-500/15 hover:text-amber-900"
-            }`}
+            className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
           >
-            <Zap className="h-4 w-4" />
-            <span>⚡ Ride Now ({rideNowKeys.length})</span>
+            Ride Now ({rideNowKeys.length})
           </TabsTrigger>
 
           <TabsTrigger
             value="ride_later"
-            className={`py-3 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 flex items-center justify-center gap-1.5 border cursor-pointer ${
-              activeTab === "ride_later"
-                ? "!bg-gradient-to-r !from-blue-600 !via-indigo-600 !to-blue-700 !text-white !border-blue-400 !shadow-lg shadow-blue-500/30 ring-2 ring-blue-400/60 scale-[1.01]"
-                : "bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-blue-500/15 hover:text-blue-900"
-            }`}
+            className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
           >
-            <Calendar className="h-4 w-4" />
-            <span>📅 Ride Later ({scheduleKeys.length})</span>
+            Ride Later ({scheduleKeys.length})
           </TabsTrigger>
 
           <TabsTrigger
-            value="delivery"
-            className={`py-3 px-3 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 flex items-center justify-center gap-1.5 border cursor-pointer ${
-              activeTab === "delivery"
-                ? "!bg-gradient-to-r !from-emerald-500 !via-teal-600 !to-emerald-700 !text-white !border-emerald-400 !shadow-lg shadow-emerald-500/30 ring-2 ring-emerald-400/60 scale-[1.01]"
-                : "bg-white/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-emerald-500/15 hover:text-emerald-900"
-            }`}
+            value="rent_a_car"
+            className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
           >
-            <Package className="h-4 w-4" />
-            <span>📦 Delivery (2)</span>
+            🚗 Rent a Car
+          </TabsTrigger>
+
+          <TabsTrigger
+            value="surcharges"
+            className="py-2.5 px-3 text-xs sm:text-sm font-medium transition-all"
+          >
+            ✨ AC & Surcharges
           </TabsTrigger>
         </TabsList>
 
@@ -1209,15 +1386,43 @@ export default function VehiclePricingSettings() {
                   </CardHeader>
 
                   <CardContent className="space-y-4 pt-4">
-                    {/* Category Level Default Parameters */}
+                    {/* Category Level Normal / Average Rate (Sent to Customers on WhatsApp Estimate) */}
                     <div className="p-3.5 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent dark:from-amber-950/30 dark:via-amber-950/15 rounded-xl border-2 border-amber-300/80 dark:border-amber-700/60 space-y-3 shadow-2xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-amber-200/60 dark:border-amber-800/40">
-                        <Badge className="bg-amber-500 text-slate-950 dark:bg-amber-400 dark:text-slate-950 font-bold text-xs flex items-center gap-1.5 py-0.5 px-2.5 shadow-xs border-amber-600">
-                          🛡️ Category Fallback Rates & Slabs
-                        </Badge>
-                        <span className="text-[11px] text-amber-900/80 dark:text-amber-200/80 font-medium">
-                          (Used only when no specific variation is matched)
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-amber-200/60 dark:border-amber-800/40">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge className="bg-amber-500 text-slate-950 dark:bg-amber-400 dark:text-slate-950 font-bold text-xs flex items-center gap-1.5 py-0.5 px-2.5 shadow-xs border-amber-600">
+                            📊 Normal Rate (WhatsApp Customer Estimate)
+                          </Badge>
+                          <span className="text-[11px] text-amber-900/80 dark:text-amber-200/80 font-medium">
+                            Shown to customers before selecting a specific model
+                          </span>
+                        </div>
+                        {models.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer text-amber-950 dark:text-amber-200 bg-amber-100/70 dark:bg-amber-900/40 px-2 py-1 rounded-md border border-amber-300/70 dark:border-amber-700">
+                              <Checkbox
+                                checked={Boolean(categoryConfig.auto_average_models)}
+                                onCheckedChange={(checked) => {
+                                  if (checked) {
+                                    handleApplyAverageFromModels(key, true);
+                                  } else {
+                                    handleFieldChange(key, "auto_average_models", false);
+                                  }
+                                }}
+                              />
+                              <span>Auto-Average from Models</span>
+                            </label>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleApplyAverageFromModels(key, false)}
+                              className="h-7 text-[11px] font-bold border-amber-400 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50"
+                            >
+                              Calc Average ({models.length} Models)
+                            </Button>
+                          </div>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1475,106 +1680,1146 @@ export default function VehiclePricingSettings() {
         </TabsContent>
 
         {/* ========================================================================= */}
-        {/* SUB-TAB 3: DELIVERY VEHICLES */}
+        {/* SUB-TAB: RENT A CAR DAILY RATES                                           */}
         {/* ========================================================================= */}
-        <TabsContent value="delivery" className="space-y-4 pt-4">
-          <div className="p-3.5 rounded-xl border border-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/20 text-xs text-emerald-950 dark:text-emerald-200 flex items-start gap-2 shadow-2xs">
-            <Info className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+        <TabsContent value="rent_a_car" className="space-y-4 pt-4">
+          <div className="p-3.5 rounded-xl border border-blue-300 bg-blue-50/70 dark:bg-blue-950/20 text-xs text-blue-950 dark:text-blue-200 flex items-start gap-2 shadow-2xs">
+            <Info className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
             <div>
-              <span className="font-bold">Delivery Pricing Rules:</span> Delivery orders are strictly one-way trips from the assigned Shop Pickup location to the Customer Drop-off location. Round Trip discount percentage is not applicable for deliveries.
+              <span className="font-bold">Rent a Car Pricing Rules:</span> Set the{" "}
+              <strong>Daily Rate (Rs/Day)</strong>, <strong>Per Day KM Limit</strong>, and{" "}
+              <strong>Extra/KM (Rs)</strong> for each vehicle category &amp; model. Rent-a-Car orders
+              calculate total price as <strong>Days × Daily Rate</strong> (no pickup/drop route KM).
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {deliveryKeys.map((key) => {
-              const item = pricing[key] || DEFAULT_PRICING[key] || {
-                base_price: key === "delivery_motorbike" ? 150 : 250,
-                per_km_rate: key === "delivery_motorbike" ? 60 : 80,
-                coverage_km: 1,
-                discount_percentage: 0,
-              };
-
-              const label = item.label || (key === "delivery_motorbike" ? "Motorbike (Delivery)" : "Three-wheeler (Tuk-Tuk Delivery)");
-              const icon = item.icon || (key === "delivery_motorbike" ? "🛵" : "🛺");
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[...rideNowKeys, ...scheduleKeys].map((catKey) => {
+              const cat = pricing[catKey];
+              if (!cat || typeof cat !== "object") return null;
+              const models = Array.isArray(cat.models) ? cat.models : [];
 
               return (
-                <Card key={key} className="border-2 border-emerald-200/80 dark:border-emerald-900/60 shadow-sm hover:border-emerald-400 transition-all">
-                  <CardHeader className="pb-3 bg-emerald-50/40 dark:bg-emerald-950/10 border-b">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <span className="text-2xl">{icon}</span>
-                        <div>
-                          <CardTitle className="text-base font-bold">{label}</CardTitle>
-                          <CardDescription className="text-xs">One-way Delivery Option</CardDescription>
-                        </div>
-                      </div>
-                      <Badge className="bg-emerald-600 text-white font-bold border-emerald-700">Delivery Vehicle</Badge>
-                    </div>
+                <Card key={`rent-${catKey}`} className="border shadow-2xs">
+                  <CardHeader className="pb-2 pt-3.5 px-4 flex flex-row items-center justify-between gap-2">
+                    <CardTitle className="text-sm font-bold flex items-center gap-2">
+                      <span>{cat.icon || "🚗"}</span>
+                      <span>{cat.label || catKey}</span>
+                    </CardTitle>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-[11px] gap-1"
+                      onClick={() => {
+                        setPricing((prev) => {
+                          const existing = prev[catKey] || {};
+                          const existingModels = Array.isArray(existing.models) ? existing.models : [];
+                          const newModel: VehicleModel = {
+                            id: `rent_${catKey}_${Date.now()}`,
+                            name: `New ${existing.label || catKey} Model`,
+                            description: "Rent a Car model",
+                            base_price: existing.base_price || 0,
+                            per_km_rate: existing.per_km_rate || 0,
+                            coverage_km: existing.coverage_km || 0,
+                            rent_daily_rate: existing.rent_daily_rate || 0,
+                            rent_per_day_km: existing.rent_per_day_km || 100,
+                            rent_extra_km_rate: existing.rent_extra_km_rate || 0,
+                            rent_deposit: existing.rent_deposit || 0,
+                          };
+                          return {
+                            ...prev,
+                            [catKey]: {
+                              ...existing,
+                              models: [...existingModels, newModel],
+                            },
+                          };
+                        });
+                      }}
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add Model
+                    </Button>
                   </CardHeader>
 
-                  <CardContent className="space-y-4 pt-4">
-                    <div className="grid grid-cols-3 gap-3">
-                      <div>
-                        <Label className="text-xs font-semibold flex items-center gap-1.5 text-muted-foreground mb-1">
-                          <DollarSign className="h-3.5 w-3.5 text-emerald-600" />
-                          Base Price (LKR)
-                        </Label>
-                        <Input
-                          type="number"
-                          min="0"
-                          step="10"
-                          value={item.base_price}
-                          onChange={(e) => handleFieldChange(key, "base_price", e.target.value)}
-                          className="font-semibold text-sm"
-                        />
+                  <CardContent className="px-4 pb-4 space-y-3">
+                    {/* Category Default (Normal Rate) */}
+                    <div className="p-2.5 rounded-lg bg-muted/40 border space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                          <Badge variant="secondary" className="text-[10px] px-1.5 py-0">Normal Rate</Badge>
+                          <span>Category Default</span>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-6 px-2 text-[10px] gap-1"
+                          onClick={() => {
+                            setPricing((prev) => {
+                              const existing = prev[catKey] || {};
+                              const existingSlabs = Array.isArray(existing.rent_discount_slabs) ? existing.rent_discount_slabs : [];
+                              const newSlab: RentDiscountSlab = {
+                                id: `rslab_${Date.now()}`,
+                                from_days: 7,
+                                to_days: null,
+                                discount_type: "percent",
+                                discount_value: 10,
+                              };
+                              return {
+                                ...prev,
+                                [catKey]: { ...existing, rent_discount_slabs: [...existingSlabs, newSlab] },
+                              };
+                            });
+                          }}
+                        >
+                          <Plus className="h-2.5 w-2.5" />
+                          Add Slab
+                        </Button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div>
+                          <Label className="text-[11px]">Daily Rate (Rs)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            value={cat.rent_daily_rate ?? ""}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                              setPricing((prev) => ({
+                                ...prev,
+                                [catKey]: { ...prev[catKey], rent_daily_rate: val },
+                              }));
+                            }}
+                            className="h-8 text-xs font-mono mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-[11px]">Per Day KM</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            value={cat.rent_per_day_km ?? ""}
+                            placeholder="100"
+                            onChange={(e) => {
+                              const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                              setPricing((prev) => ({
+                                ...prev,
+                                [catKey]: { ...prev[catKey], rent_per_day_km: val },
+                              }));
+                            }}
+                            className="h-8 text-xs font-mono mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-[11px]">Extra/KM (Rs)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            value={cat.rent_extra_km_rate ?? ""}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                              setPricing((prev) => ({
+                                ...prev,
+                                [catKey]: { ...prev[catKey], rent_extra_km_rate: val },
+                              }));
+                            }}
+                            className="h-8 text-xs font-mono mt-0.5"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-[11px]">Deposit (Rs)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            value={cat.rent_deposit ?? ""}
+                            placeholder="0"
+                            onChange={(e) => {
+                              const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                              setPricing((prev) => ({
+                                ...prev,
+                                [catKey]: { ...prev[catKey], rent_deposit: val },
+                              }));
+                            }}
+                            className="h-8 text-xs font-mono mt-0.5"
+                          />
+                        </div>
                       </div>
 
-                      <div>
-                        <Label className="text-xs font-semibold flex items-center gap-1.5 text-muted-foreground mb-1">
-                          <Navigation className="h-3.5 w-3.5 text-emerald-600" />
-                          Base KM Rate (LKR)
-                        </Label>
-                        <Input
-                          type="number"
-                          min="0"
-                          step="5"
-                          value={item.per_km_rate}
-                          onChange={(e) => handleFieldChange(key, "per_km_rate", e.target.value)}
-                          className="font-semibold text-sm"
-                        />
-                      </div>
-
-                      <div>
-                        <Label className="text-xs font-semibold flex items-center gap-1.5 text-muted-foreground mb-1">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                          Base Coverage (KM)
-                        </Label>
-                        <Input
-                          type="number"
-                          min="0"
-                          step="0.5"
-                          value={item.coverage_km}
-                          onChange={(e) => handleFieldChange(key, "coverage_km", e.target.value)}
-                          className="font-semibold text-sm"
-                        />
-                      </div>
+                      {/* Category Rent Day-Based Discount Slabs */}
+                      {Array.isArray(cat.rent_discount_slabs) && cat.rent_discount_slabs.length > 0 && (
+                        <div className="space-y-1.5 pt-1 border-t border-dashed">
+                          <div className="text-[10px] font-semibold text-muted-foreground">
+                            Day Discount Slabs (Week / Month):
+                          </div>
+                          {cat.rent_discount_slabs.map((slab, sIdx) => (
+                            <div key={slab.id || sIdx} className="grid grid-cols-12 items-center gap-1.5 text-[11px]">
+                              <Input
+                                type="number"
+                                min="1"
+                                placeholder="From Days"
+                                value={slab.from_days}
+                                onChange={(e) => {
+                                  const v = Math.max(1, Number(e.target.value) || 1);
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs[sIdx] = { ...nextSlabs[sIdx], from_days: v };
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-3 h-7 text-[11px] font-mono px-1.5"
+                                title="From Days (e.g. 7 for weekly, 30 for monthly)"
+                              />
+                              <Input
+                                type="number"
+                                min="1"
+                                placeholder="To (∞)"
+                                value={slab.to_days ?? ""}
+                                onChange={(e) => {
+                                  const v = e.target.value === "" ? null : Math.max(1, Number(e.target.value) || 1);
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs[sIdx] = { ...nextSlabs[sIdx], to_days: v };
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-3 h-7 text-[11px] font-mono px-1.5"
+                                title="To Days (leave blank for unlimited)"
+                              />
+                              <select
+                                value={slab.discount_type}
+                                onChange={(e) => {
+                                  const t = e.target.value === "fixed" ? "fixed" : "percent";
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs[sIdx] = { ...nextSlabs[sIdx], discount_type: t };
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-2 h-7 rounded border bg-background text-[11px] px-1 font-semibold"
+                              >
+                                <option value="percent">%</option>
+                                <option value="fixed">Rs</option>
+                              </select>
+                              <Input
+                                type="number"
+                                min="0"
+                                placeholder="Disc"
+                                value={slab.discount_value}
+                                onChange={(e) => {
+                                  const v = Math.max(0, Number(e.target.value) || 0);
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs[sIdx] = { ...nextSlabs[sIdx], discount_value: v };
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-3 h-7 text-[11px] font-mono px-1.5"
+                                title="Discount value (% or fixed Rs)"
+                              />
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => {
+                                  setPricing((prev) => {
+                                    const nextSlabs = [...(prev[catKey]?.rent_discount_slabs || [])];
+                                    nextSlabs.splice(sIdx, 1);
+                                    return { ...prev, [catKey]: { ...prev[catKey], rent_discount_slabs: nextSlabs } };
+                                  });
+                                }}
+                                className="col-span-1 h-7 w-7 text-destructive hover:bg-destructive/10"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="text-[11px] text-muted-foreground italic flex items-center gap-1 bg-muted/40 p-2 rounded-lg">
-                      <Info className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                      <span>Round trip discounts are disabled for delivery vehicles (strictly 1-way billing).</span>
-                    </div>
-
-                    {/* Distance Slabs Editor */}
-                    <SlabEditor
-                      slabs={item.discount_slabs || []}
-                      baseRate={item.per_km_rate}
-                      onChange={(newSlabs) => handleFieldChange(key, "discount_slabs", newSlabs)}
-                    />
+                    {/* Models List */}
+                    {models.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                          Models / Variations ({models.length})
+                        </div>
+                        {models.map((m, idx) => (
+                          <div key={m.id || idx} className="p-2.5 rounded-lg border bg-background space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <Input
+                                value={m.name}
+                                placeholder="Variation Name"
+                                onChange={(e) => {
+                                  const nextName = e.target.value;
+                                  setPricing((prev) => {
+                                    const updated = [...(prev[catKey]?.models || [])];
+                                    updated[idx] = { ...updated[idx], name: nextName };
+                                    return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                  });
+                                }}
+                                className="h-7 text-xs font-semibold flex-1"
+                              />
+                              <Input
+                                value={m.description || ""}
+                                placeholder="Description (e.g. A/C, 4 Pax)"
+                                onChange={(e) => {
+                                  const nextDesc = e.target.value;
+                                  setPricing((prev) => {
+                                    const updated = [...(prev[catKey]?.models || [])];
+                                    updated[idx] = { ...updated[idx], description: nextDesc };
+                                    return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                  });
+                                }}
+                                className="h-7 text-xs flex-1"
+                              />
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => {
+                                  setPricing((prev) => {
+                                    const updated = [...(prev[catKey]?.models || [])];
+                                    updated.splice(idx, 1);
+                                    return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                  });
+                                }}
+                                className="h-7 w-7 text-destructive hover:bg-destructive/10 shrink-0"
+                                title="Delete variation"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                              <div>
+                                <Label className="text-[10px] text-muted-foreground">Daily Rate (Rs)</Label>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={m.rent_daily_rate ?? ""}
+                                  placeholder={String(cat.rent_daily_rate || 0)}
+                                  onChange={(e) => {
+                                    const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                                    setPricing((prev) => {
+                                      const updated = [...(prev[catKey]?.models || [])];
+                                      updated[idx] = { ...updated[idx], rent_daily_rate: val };
+                                      return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                    });
+                                  }}
+                                  className="h-7 text-xs font-mono mt-0.5"
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[10px] text-muted-foreground">Per Day KM</Label>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={m.rent_per_day_km ?? ""}
+                                  placeholder={String(cat.rent_per_day_km || 100)}
+                                  onChange={(e) => {
+                                    const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                                    setPricing((prev) => {
+                                      const updated = [...(prev[catKey]?.models || [])];
+                                      updated[idx] = { ...updated[idx], rent_per_day_km: val };
+                                      return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                    });
+                                  }}
+                                  className="h-7 text-xs font-mono mt-0.5"
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[10px] text-muted-foreground">Extra/KM (Rs)</Label>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={m.rent_extra_km_rate ?? ""}
+                                  placeholder={String(cat.rent_extra_km_rate || 0)}
+                                  onChange={(e) => {
+                                    const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                                    setPricing((prev) => {
+                                      const updated = [...(prev[catKey]?.models || [])];
+                                      updated[idx] = { ...updated[idx], rent_extra_km_rate: val };
+                                      return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                    });
+                                  }}
+                                  className="h-7 text-xs font-mono mt-0.5"
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[10px] text-muted-foreground">Deposit (Rs)</Label>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  value={m.rent_deposit ?? ""}
+                                  placeholder={String(cat.rent_deposit || 0)}
+                                  onChange={(e) => {
+                                    const val = e.target.value === "" ? 0 : Math.max(0, Number(e.target.value) || 0);
+                                    setPricing((prev) => {
+                                      const updated = [...(prev[catKey]?.models || [])];
+                                      updated[idx] = { ...updated[idx], rent_deposit: val };
+                                      return { ...prev, [catKey]: { ...prev[catKey], models: updated } };
+                                    });
+                                  }}
+                                  className="h-7 text-xs font-mono mt-0.5"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
               );
             })}
+          </div>
+        </TabsContent>
+
+        {/* ========================================================================= */}
+        {/* SUB-TAB 3: TRIP CONDITIONS & SURCHARGES (AC, HIGHROOF, MOUNTAIN, ETC) */}
+        {/* ========================================================================= */}
+        <TabsContent value="surcharges" className="space-y-6 pt-4">
+          <div className="p-3.5 rounded-xl border border-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/20 text-xs text-indigo-950 dark:text-indigo-200 flex items-start gap-2 shadow-2xs">
+            <Sparkles className="h-4 w-4 text-indigo-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Trip Conditions & Surcharges:</span> Configure surcharge/deduction prices and tick <strong>"Auto-Apply by Default"</strong> on any item (e.g. Peak Season) to automatically include it in WhatsApp Bot price quotes and pre-tick it on new bookings. You can still untick or tick any item individually on each order!
+            </div>
+          </div>
+
+          <Card className="border shadow-sm">
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-bold flex items-center gap-2">
+                    ❄️ Air Conditioning (A/C) Surcharge
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Additional cost added when A/C option is enabled for ride requests.
+                  </CardDescription>
+                </div>
+                <label className="flex items-center gap-2 text-xs font-bold cursor-pointer bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 px-3 py-1.5 rounded-lg text-blue-800 dark:text-blue-200">
+                  <Checkbox
+                    checked={Boolean(pricing._surcharges?.auto_apply_ac)}
+                    onCheckedChange={(v) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          auto_apply_ac: !!v,
+                        },
+                      }))
+                    }
+                  />
+                  <span>Auto-Apply A/C</span>
+                </label>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Fixed A/C Extra Surcharge (LKR)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="50"
+                    value={pricing._surcharges?.ac_extra_charge ?? DEFAULT_SURCHARGES.ac_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          ac_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="1000"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Fixed amount added to total fare when A/C is ticked.</p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Per KM A/C Extra (LKR / km)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="5"
+                    value={pricing._surcharges?.ac_rate_per_km ?? DEFAULT_SURCHARGES.ac_rate_per_km}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          ac_rate_per_km: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="0"
+                  />
+                  <p className="text-[11px] text-muted-foreground">Optional additional per-km surcharge (e.g. Rs 10/km).</p>
+                </div>
+              </div>
+              <SurchargeVehiclePicker
+                pricing={pricing}
+                selected={pricing._surcharges?.ac_vehicles ?? DEFAULT_SURCHARGES.ac_vehicles ?? []}
+                onChange={(next) =>
+                  setPricing((prev) => ({
+                    ...prev,
+                    _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, ac_vehicles: next },
+                  }))
+                }
+              />
+              <PerVehicleRateOverrides
+                pricing={pricing}
+                byVehicle={pricing._surcharges?.ac_by_vehicle}
+                title="Per-Vehicle A/C Rates (Optional Override)"
+                onChange={(next) =>
+                  setPricing((prev) => ({
+                    ...prev,
+                    _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, ac_by_vehicle: next },
+                  }))
+                }
+              />
+            </CardContent>
+          </Card>
+
+          <Card className="border border-sky-200 dark:border-sky-800/60 bg-sky-50/30 dark:bg-sky-950/10 shadow-sm">
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-bold flex items-center gap-2 text-sky-900 dark:text-sky-200">
+                    🌬️ Non-AC Discount (−) from Middle / Normal Rate
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Deducted from the Normal middle rate when Non-AC is selected (e.g. Normal Rs 5,000 → Non-AC Rs 3,000).
+                  </CardDescription>
+                </div>
+                <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer bg-sky-100 dark:bg-sky-900/50 border border-sky-300 dark:border-sky-700 px-2.5 py-1 rounded-md text-sky-900 dark:text-sky-200">
+                  <Checkbox
+                    checked={Boolean(pricing._surcharges?.auto_apply_non_ac)}
+                    onCheckedChange={(v) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          auto_apply_non_ac: !!v,
+                        },
+                      }))
+                    }
+                  />
+                  <span>Default Non-AC (−)</span>
+                </label>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Fixed Non-AC Reduction (− LKR)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="50"
+                    value={pricing._surcharges?.non_ac_discount_charge ?? DEFAULT_SURCHARGES.non_ac_discount_charge ?? 1000}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          non_ac_discount_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
+                    placeholder="1000"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Per KM Non-AC Reduction (− LKR / km)</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="5"
+                    value={pricing._surcharges?.non_ac_rate_per_km ?? DEFAULT_SURCHARGES.non_ac_rate_per_km ?? 0}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          non_ac_rate_per_km: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
+                    placeholder="0"
+                  />
+                </div>
+              </div>
+              <SurchargeVehiclePicker
+                pricing={pricing}
+                selected={pricing._surcharges?.non_ac_vehicles ?? DEFAULT_SURCHARGES.non_ac_vehicles ?? []}
+                onChange={(next) =>
+                  setPricing((prev) => ({
+                    ...prev,
+                    _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, non_ac_vehicles: next },
+                  }))
+                }
+              />
+              <PerVehicleRateOverrides
+                pricing={pricing}
+                byVehicle={pricing._surcharges?.non_ac_by_vehicle}
+                title="Per-Vehicle Non-AC Reduction Rates (Optional Override)"
+                onChange={(next) =>
+                  setPricing((prev) => ({
+                    ...prev,
+                    _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, non_ac_by_vehicle: next },
+                  }))
+                }
+              />
+            </CardContent>
+          </Card>
+
+          <Card className="border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/30 dark:bg-indigo-950/10 shadow-sm">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-bold flex items-center gap-2 text-indigo-900 dark:text-indigo-200">
+                🛣️ Highway Tickets & Parking Tickets (Customer Pays)
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Ticked by default in bookings. When unticked by admin, the configured Fixed + Per-KM amount is reduced from the fare.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2 p-3 rounded-lg border bg-white/70 dark:bg-slate-900/50">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-bold">🛣️ Highway Tickets</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-indigo-700 dark:text-indigo-300">
+                      <Checkbox
+                        checked={pricing._surcharges?.auto_apply_highway_tickets ?? true}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, auto_apply_highway_tickets: !!v },
+                          }))
+                        }
+                      />
+                      <span>Default Ticked</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Fixed (LKR)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="50"
+                        value={pricing._surcharges?.highway_tickets_charge ?? 0}
+                        onChange={(e) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highway_tickets_charge: Math.max(0, Number(e.target.value) || 0) },
+                          }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Per KM (LKR/km)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="5"
+                        value={pricing._surcharges?.highway_tickets_rate_per_km ?? 0}
+                        onChange={(e) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highway_tickets_rate_per_km: Math.max(0, Number(e.target.value) || 0) },
+                          }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.highway_tickets_vehicles ?? DEFAULT_SURCHARGES.highway_tickets_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highway_tickets_vehicles: next },
+                      }))
+                    }
+                  />
+                  <PerVehicleRateOverrides
+                    pricing={pricing}
+                    byVehicle={pricing._surcharges?.highway_tickets_by_vehicle}
+                    title="Per-Vehicle Highway Ticket Rates"
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highway_tickets_by_vehicle: next },
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="space-y-2 p-3 rounded-lg border bg-white/70 dark:bg-slate-900/50">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-bold">🅿️ Parking Tickets</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-indigo-700 dark:text-indigo-300">
+                      <Checkbox
+                        checked={pricing._surcharges?.auto_apply_parking_tickets ?? true}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, auto_apply_parking_tickets: !!v },
+                          }))
+                        }
+                      />
+                      <span>Default Ticked</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Fixed (LKR)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="50"
+                        value={pricing._surcharges?.parking_tickets_charge ?? 0}
+                        onChange={(e) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, parking_tickets_charge: Math.max(0, Number(e.target.value) || 0) },
+                          }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Per KM (LKR/km)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        step="5"
+                        value={pricing._surcharges?.parking_tickets_rate_per_km ?? 0}
+                        onChange={(e) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, parking_tickets_rate_per_km: Math.max(0, Number(e.target.value) || 0) },
+                          }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.parking_tickets_vehicles ?? DEFAULT_SURCHARGES.parking_tickets_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, parking_tickets_vehicles: next },
+                      }))
+                    }
+                  />
+                  <PerVehicleRateOverrides
+                    pricing={pricing}
+                    byVehicle={pricing._surcharges?.parking_tickets_by_vehicle}
+                    title="Per-Vehicle Parking Ticket Rates"
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, parking_tickets_by_vehicle: next },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Card className="border shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  🚐 Vehicle Feature Surcharges
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Surcharges for specialized body types & configurations.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold">Highroof Van Extra Charge (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-primary">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_highroof)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_highroof: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Auto-Apply</span>
+                    </label>
+                  </div>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.highroof_extra_charge ?? DEFAULT_SURCHARGES.highroof_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          highroof_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="1500"
+                  />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.highroof_vehicles ?? DEFAULT_SURCHARGES.highroof_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, highroof_vehicles: next },
+                      }))
+                    }
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
+                  ⛰️ Geography & Terrain Surcharges
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Charges for demanding hill-country & remote terrain.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold">Mountain Area Surcharge (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-primary">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_mountain)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_mountain: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Auto-Apply</span>
+                    </label>
+                  </div>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.mountain_area_extra_charge ?? DEFAULT_SURCHARGES.mountain_area_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          mountain_area_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="2000"
+                  />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.mountain_vehicles ?? DEFAULT_SURCHARGES.mountain_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, mountain_vehicles: next },
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold">Country / Remote Area Surcharge (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-primary">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_country)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_country: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Auto-Apply</span>
+                    </label>
+                  </div>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.country_area_extra_charge ?? DEFAULT_SURCHARGES.country_area_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          country_area_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium"
+                    placeholder="1000"
+                  />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.country_vehicles ?? DEFAULT_SURCHARGES.country_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, country_vehicles: next },
+                      }))
+                    }
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/30 dark:bg-emerald-950/10 shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+                  🏨 Driver Allowances — Multi-Day (+) & Deductions (−)
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Added (+) per night on More-day trips; <strong>subtracted (−)</strong> when the customer provides driver stay or meals.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Driver Accommodation per Night (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-emerald-700 dark:text-emerald-300">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_driver_accommodation)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_driver_accommodation: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Default D-Accomm (−)</span>
+                    </label>
+                  </div>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.driver_accommodation_per_day ?? DEFAULT_SURCHARGES.driver_accommodation_per_day}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          driver_accommodation_per_day: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
+                    placeholder="2500"
+                  />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.driver_accommodation_vehicles ?? DEFAULT_SURCHARGES.driver_accommodation_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, driver_accommodation_vehicles: next },
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Driver Meals per Night (LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer text-emerald-700 dark:text-emerald-300">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_driver_meals)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_driver_meals: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Default D-Meals (−)</span>
+                    </label>
+                  </div>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={pricing._surcharges?.driver_meals_per_day ?? DEFAULT_SURCHARGES.driver_meals_per_day}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          driver_meals_per_day: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
+                    placeholder="1500"
+                  />
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.driver_meals_vehicles ?? DEFAULT_SURCHARGES.driver_meals_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, driver_meals_vehicles: next },
+                      }))
+                    }
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border border-amber-200 dark:border-amber-800/60 bg-amber-50/30 dark:bg-amber-950/10 shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm font-bold flex items-center gap-2 text-amber-800 dark:text-amber-300">
+                  📈 Peak Season & Trip Multiplier (+)
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Busy month / holiday season surcharge (e.g. December) and round-trip distance multiplier.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold text-amber-900 dark:text-amber-200">Peak Season Surcharge (+ LKR)</Label>
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer bg-amber-100 dark:bg-amber-900/50 border border-amber-300 dark:border-amber-700 px-2 py-0.5 rounded text-amber-900 dark:text-amber-200">
+                      <Checkbox
+                        checked={Boolean(pricing._surcharges?.auto_apply_peak_season)}
+                        onCheckedChange={(v) =>
+                          setPricing((prev) => ({
+                            ...prev,
+                            _surcharges: {
+                              ...DEFAULT_SURCHARGES,
+                              ...prev._surcharges,
+                              auto_apply_peak_season: !!v,
+                            },
+                          }))
+                        }
+                      />
+                      <span>Auto-Apply (Bot & Forms)</span>
+                    </label>
+                  </div>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="500"
+                    value={pricing._surcharges?.peak_season_extra_charge ?? DEFAULT_SURCHARGES.peak_season_extra_charge}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          peak_season_extra_charge: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
+                    placeholder="5000"
+                  />
+                  <p className="text-[11px] text-muted-foreground">When "Auto-Apply" is ticked, automatically added ONLY to the selected vehicles below.</p>
+                  <SurchargeVehiclePicker
+                    pricing={pricing}
+                    selected={pricing._surcharges?.peak_season_vehicles ?? DEFAULT_SURCHARGES.peak_season_vehicles ?? []}
+                    onChange={(next) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: { ...DEFAULT_SURCHARGES, ...prev._surcharges, peak_season_vehicles: next },
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold">Round Trip Distance Multiplier (Default 2.0)</Label>
+                  <Input
+                    type="number"
+                    min="1"
+                    max="5"
+                    step="0.1"
+                    value={pricing._surcharges?.round_trip_multiplier ?? DEFAULT_SURCHARGES.round_trip_multiplier}
+                    onChange={(e) =>
+                      setPricing((prev) => ({
+                        ...prev,
+                        _surcharges: {
+                          ...DEFAULT_SURCHARGES,
+                          ...prev._surcharges,
+                          round_trip_multiplier: Math.max(1, Number(e.target.value) || 2),
+                        },
+                      }))
+                    }
+                    className="h-9 text-xs font-medium bg-white dark:bg-slate-900"
+                    placeholder="2.0"
+                  />
+                  <p className="text-[11px] text-muted-foreground">e.g. 2.0 doubles distance for return trips.</p>
+                </div>
+              </CardContent>
+            </Card>
           </div>
         </TabsContent>
       </Tabs>
@@ -1681,6 +2926,257 @@ export default function VehiclePricingSettings() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+// Collapsible Per-Vehicle Fixed & Per-KM Rate Overrides for AC, Non-AC, Highway & Parking Tickets
+function PerVehicleRateOverrides({
+  pricing,
+  byVehicle,
+  title,
+  onChange,
+}: {
+  pricing: PricingConfigMap;
+  byVehicle?: Record<string, VehicleRateOverride>;
+  title: string;
+  onChange: (next: Record<string, VehicleRateOverride>) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  const vehicleCategories = Object.keys(pricing)
+    .filter(
+      (k) =>
+        k !== "_surcharges" &&
+        !k.startsWith("delivery_") &&
+        k !== "rent_a_car" &&
+        k !== "driver_hire" &&
+        pricing[k] &&
+        typeof pricing[k] === "object"
+    )
+    .map((key) => ({
+      key,
+      label: pricing[key]?.label || key,
+      icon: pricing[key]?.icon || "🚗",
+    }));
+
+  const current = byVehicle || {};
+  const overrideCount = Object.keys(current).length;
+
+  const updateVehicleRate = (vehKey: string, field: "fixed" | "per_km", val: number) => {
+    const existing = current[vehKey] || { fixed: 0, per_km: 0 };
+    const updated = { ...existing, [field]: Math.max(0, val) };
+    onChange({ ...current, [vehKey]: updated });
+  };
+
+  const clearVehicleRate = (vehKey: string) => {
+    const copy = { ...current };
+    delete copy[vehKey];
+    onChange(copy);
+  };
+
+  return (
+    <div className="pt-1.5 border-t border-dashed">
+      <button
+        type="button"
+        onClick={() => setExpanded((p) => !p)}
+        className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-1"
+      >
+        <span>{expanded ? "▾" : "▸"} {title}</span>
+        {overrideCount > 0 && (
+          <span className="px-1.5 py-0.2 rounded-full bg-primary/10 text-primary text-[10px] font-bold">
+            {overrideCount} custom
+          </span>
+        )}
+      </button>
+      {expanded && (
+        <div className="mt-2 space-y-1.5 max-h-56 overflow-y-auto pr-1">
+          {vehicleCategories.map((cat) => {
+            const ov = current[cat.key];
+            return (
+              <div key={cat.key} className="grid grid-cols-12 items-center gap-1.5 text-[11px] bg-background/80 p-1.5 rounded border">
+                <span className="col-span-5 font-medium truncate">
+                  {cat.icon} {cat.label}
+                </span>
+                <Input
+                  type="number"
+                  min="0"
+                  placeholder="Fixed"
+                  value={ov ? ov.fixed : ""}
+                  onChange={(e) => updateVehicleRate(cat.key, "fixed", Number(e.target.value) || 0)}
+                  className="col-span-3 h-7 text-[11px] px-1.5"
+                />
+                <Input
+                  type="number"
+                  min="0"
+                  placeholder="/KM"
+                  value={ov ? ov.per_km : ""}
+                  onChange={(e) => updateVehicleRate(cat.key, "per_km", Number(e.target.value) || 0)}
+                  className="col-span-3 h-7 text-[11px] px-1.5"
+                />
+                {ov ? (
+                  <button
+                    type="button"
+                    onClick={() => clearVehicleRate(cat.key)}
+                    className="col-span-1 text-[10px] text-destructive hover:underline font-bold"
+                    title="Reset to global default"
+                  >
+                    ✕
+                  </button>
+                ) : (
+                  <span className="col-span-1" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Reusable Per-Surcharge Vehicle Category & Model Selector (Client requested: choose which vehicles/models each surcharge applies to)
+function SurchargeVehiclePicker({
+  pricing,
+  selected,
+  onChange,
+}: {
+  pricing: PricingConfigMap;
+  selected: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const [showModels, setShowModels] = useState(false);
+
+  const vehicleCategories = Object.keys(pricing)
+    .filter(
+      (k) =>
+        k !== "_surcharges" &&
+        !k.startsWith("delivery_") &&
+        k !== "rent_a_car" &&
+        k !== "driver_hire" &&
+        pricing[k] &&
+        typeof pricing[k] === "object"
+    )
+    .map((key) => ({
+      key,
+      label: pricing[key]?.label || key,
+      icon: pricing[key]?.icon || "🚗",
+      models: (Array.isArray(pricing[key]?.models) ? pricing[key].models : []) as VehicleModel[],
+    }));
+
+  const selectedSet = new Set(selected || []);
+
+  const toggleKey = (targetKey: string) => {
+    const next = new Set(selectedSet);
+    if (next.has(targetKey)) next.delete(targetKey);
+    else next.add(targetKey);
+    onChange(Array.from(next));
+  };
+
+  const selectAllCategories = () => {
+    onChange(vehicleCategories.map((c) => c.key));
+  };
+
+  const clearAll = () => {
+    onChange([]);
+  };
+
+  const hasAnyModels = vehicleCategories.some((c) => c.models.length > 0);
+
+  return (
+    <div className="mt-2 p-2.5 rounded-lg border bg-slate-50/90 dark:bg-slate-900/60 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+          🎯 Apply to Vehicles / Models ({selectedSet.size} selected):
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={selectAllCategories}
+            className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20"
+          >
+            All
+          </button>
+          <button
+            type="button"
+            onClick={clearAll}
+            className="text-[10px] font-semibold px-1.5 py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
+          >
+            Clear
+          </button>
+          {hasAnyModels && (
+            <button
+              type="button"
+              onClick={() => setShowModels((v) => !v)}
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-muted"
+            >
+              {showModels ? "Hide Models ▲" : "Models ▾"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Vehicle Category Chips */}
+      <div className="flex flex-wrap gap-1.5">
+        {vehicleCategories.map((cat) => {
+          const isCatSelected = selectedSet.has(cat.key);
+          const hasSelectedChildModel = cat.models.some((m) => selectedSet.has(`${cat.key}:${m.id}`));
+          return (
+            <button
+              key={cat.key}
+              type="button"
+              onClick={() => toggleKey(cat.key)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                isCatSelected
+                  ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                  : hasSelectedChildModel
+                  ? "bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-400"
+                  : "bg-white dark:bg-slate-950 text-muted-foreground border-border hover:bg-muted"
+              }`}
+              title={`Toggle ${cat.label} (all models)`}
+            >
+              <span>{cat.icon}</span>
+              <span>{cat.label}</span>
+              {isCatSelected && <span>✓</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Individual Model Chips (Optional Fine-Grained Selection) */}
+      {showModels && hasAnyModels && (
+        <div className="pt-2 border-t border-dashed space-y-1.5">
+          <div className="text-[10px] font-semibold text-muted-foreground">
+            Or pick specific vehicle models (untick the category above if you only want specific models):
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {vehicleCategories.map((cat) =>
+              cat.models.map((m) => {
+                const modelKey = `${cat.key}:${m.id}`;
+                const isSelected = selectedSet.has(modelKey) || selectedSet.has(cat.key);
+                const isDirectlySelected = selectedSet.has(modelKey);
+                return (
+                  <button
+                    key={modelKey}
+                    type="button"
+                    onClick={() => toggleKey(modelKey)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-all ${
+                      isDirectlySelected
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : isSelected
+                        ? "bg-primary/15 text-primary border-primary/40"
+                        : "bg-white dark:bg-slate-950 text-muted-foreground border-border hover:bg-muted"
+                    }`}
+                  >
+                    <span>{cat.icon}</span>
+                    <span>{m.name}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
