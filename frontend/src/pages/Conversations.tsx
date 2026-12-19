@@ -137,6 +137,32 @@ export default function Conversations() {
           .delete()
           .eq("user_id", effectiveUserId || user.id)
           .eq("phone_number", phoneNumber);
+        // Also clear any active 1-hour auto-pause for this phone
+        try {
+          const digits = phoneNumber.replace(/\D/g, "");
+          const uid = effectiveUserId || user.id;
+          const { data: pauseRow } = await supabase
+            .schema("central_cab")
+            .from("settings")
+            .select("value")
+            .eq("user_id", uid)
+            .eq("key", "bot_auto_pauses")
+            .maybeSingle();
+          if (pauseRow?.value && typeof pauseRow.value === "object") {
+            const nextMap = { ...(pauseRow.value as Record<string, string>) };
+            delete nextMap[digits];
+            delete nextMap[phoneNumber];
+            await supabase
+              .schema("central_cab")
+              .from("settings")
+              .upsert(
+                { user_id: uid, key: "bot_auto_pauses", value: nextMap, updated_at: new Date().toISOString() },
+                { onConflict: "user_id,key" }
+              );
+          }
+        } catch {
+          // ignore
+        }
         setTakenOverChats(prev => {
           const next = new Set(prev);
           next.delete(phoneNumber);
@@ -664,8 +690,40 @@ export default function Conversations() {
                       e.preventDefault();
                       handleSendReply();
                     }}
-                    className="flex gap-2"
+                    className="flex items-center gap-2"
                   >
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={takenOverChats.has(selectedPhone) ? "default" : "outline"}
+                      onClick={() => toggleTakeover(selectedPhone)}
+                      disabled={togglingTakeover}
+                      className={cn(
+                        "shrink-0 h-9 px-2.5 text-xs font-semibold gap-1.5",
+                        takenOverChats.has(selectedPhone)
+                          ? "bg-amber-500 hover:bg-amber-600 text-black border-amber-500"
+                          : "text-muted-foreground"
+                      )}
+                      title={
+                        takenOverChats.has(selectedPhone)
+                          ? "Bot is Paused — click to Resume Bot"
+                          : "Pause Bot for this chat"
+                      }
+                    >
+                      {takenOverChats.has(selectedPhone) ? (
+                        <>
+                          <Bot className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Resume Bot</span>
+                          <span className="sm:hidden">Resume</span>
+                        </>
+                      ) : (
+                        <>
+                          <HandMetal className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Pause Bot</span>
+                          <span className="sm:hidden">Off Bot</span>
+                        </>
+                      )}
+                    </Button>
                     <Input
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}

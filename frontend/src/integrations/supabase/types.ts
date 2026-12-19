@@ -157,6 +157,7 @@ export type Database = {
       faqs: {
         Row: {
           answer: string
+          category?: string | null
           created_at: string
           id: string
           is_active: boolean
@@ -169,6 +170,7 @@ export type Database = {
         }
         Insert: {
           answer: string
+          category?: string | null
           created_at?: string
           id?: string
           is_active?: boolean
@@ -181,6 +183,7 @@ export type Database = {
         }
         Update: {
           answer?: string
+          category?: string | null
           created_at?: string
           id?: string
           is_active?: boolean
@@ -927,6 +930,57 @@ export type Database = {
         }
         Relationships: []
       }
+      order_broadcast_queue: {
+        Row: {
+          attempts: number
+          created_at: string
+          error_message: string | null
+          group_chat_id: string
+          group_name: string | null
+          id: string
+          max_attempts: number
+          message_text: string
+          order_code: string
+          sent_at: string | null
+          session_api_key: string | null
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          attempts?: number
+          created_at?: string
+          error_message?: string | null
+          group_chat_id: string
+          group_name?: string | null
+          id?: string
+          max_attempts?: number
+          message_text: string
+          order_code: string
+          sent_at?: string | null
+          session_api_key?: string | null
+          status?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          attempts?: number
+          created_at?: string
+          error_message?: string | null
+          group_chat_id?: string
+          group_name?: string | null
+          id?: string
+          max_attempts?: number
+          message_text?: string
+          order_code?: string
+          sent_at?: string | null
+          session_api_key?: string | null
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       orders: {
         Row: {
           assigned_voice_note_id: string | null
@@ -936,6 +990,7 @@ export type Database = {
           broadcasted_groups: Json | null
           coverage_km: number
           created_at: string
+          custom_fields: Json | null
           customer_name: string
           customer_phone: string
           delivery_items: string | null
@@ -945,17 +1000,21 @@ export type Database = {
           dropoff_coords: Json | null
           id: string
           order_code: string
+          order_items: Json | null
           per_km_rate: number
           pickup_address: string
           pickup_coords: Json | null
           scheduled_time: string | null
           service_type: string
+          special_instructions: string | null
           status: string
+          total_amount: number | null
           total_fare: number
           trip_type: string | null
           updated_at: string
           user_id: string | null
           vehicle_type: string
+          whatsapp_phone: string | null
         }
         Insert: {
           assigned_voice_note_id?: string | null
@@ -965,6 +1024,7 @@ export type Database = {
           broadcasted_groups?: Json | null
           coverage_km?: number
           created_at?: string
+          custom_fields?: Json | null
           customer_name: string
           customer_phone: string
           delivery_items?: string | null
@@ -974,17 +1034,21 @@ export type Database = {
           dropoff_coords?: Json | null
           id?: string
           order_code: string
+          order_items?: Json | null
           per_km_rate?: number
           pickup_address: string
           pickup_coords?: Json | null
           scheduled_time?: string | null
           service_type: string
+          special_instructions?: string | null
           status?: string
+          total_amount?: number | null
           total_fare?: number
           trip_type?: string | null
           updated_at?: string
           user_id?: string | null
           vehicle_type: string
+          whatsapp_phone?: string | null
         }
         Update: {
           assigned_voice_note_id?: string | null
@@ -994,6 +1058,7 @@ export type Database = {
           broadcasted_groups?: Json | null
           coverage_km?: number
           created_at?: string
+          custom_fields?: Json | null
           customer_name?: string
           customer_phone?: string
           delivery_items?: string | null
@@ -1003,17 +1068,21 @@ export type Database = {
           dropoff_coords?: Json | null
           id?: string
           order_code?: string
+          order_items?: Json | null
           per_km_rate?: number
           pickup_address?: string
           pickup_coords?: Json | null
           scheduled_time?: string | null
           service_type?: string
+          special_instructions?: string | null
           status?: string
+          total_amount?: number | null
           total_fare?: number
           trip_type?: string | null
           updated_at?: string
           user_id?: string | null
           vehicle_type?: string
+          whatsapp_phone?: string | null
         }
         Relationships: []
       }

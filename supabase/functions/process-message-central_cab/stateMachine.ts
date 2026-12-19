@@ -361,34 +361,70 @@ async function handleAiFallback(
     return "NOT_A_QUESTION";
   }
 
-  // 1. Fetch FAQs
+  // 1. Fetch FAQs (including category)
   const { data: faqs } = await supabase
     .schema("central_cab")
     .from("faqs")
-    .select("question, answer")
+    .select("question, answer, category")
     .eq("is_active", true)
     .eq("user_id", userId);
 
-  const faqText = (faqs || []).map((f: any) => `Q: ${f.question}\nA: ${f.answer}`).join("\n\n");
+  const FAQ_CATEGORY_LABELS: Record<string, string> = {
+    hire: "Hire (Cabs)",
+    rent_a_car: "Rent a Car",
+    driver_hire: "Driver Hire",
+    ask_a_question: "General / Ask a Question",
+  };
 
-  const pricingContext = `
-Motorbike: LKR ${pricingSettings.motorbike.per_km_rate}/km (Base: LKR ${pricingSettings.motorbike.base_price})
-Three-wheeler: LKR ${pricingSettings.three_wheeler.per_km_rate}/km (Base: LKR ${pricingSettings.three_wheeler.base_price})
-Car: LKR ${pricingSettings.car.per_km_rate}/km (Base: LKR ${pricingSettings.car.base_price})
-Van: LKR ${pricingSettings.van.per_km_rate}/km (Base: LKR ${pricingSettings.van.base_price})
-Lorry: LKR ${pricingSettings.lorry.per_km_rate}/km (Base: LKR ${pricingSettings.lorry.base_price})
-Bus: LKR ${pricingSettings.bus.per_km_rate}/km (Base: LKR ${pricingSettings.bus.base_price})
-`;
+  const faqText = (faqs || [])
+    .map((f: any) => {
+      const catLabel = FAQ_CATEGORY_LABELS[f.category || "ask_a_question"] || f.category || "General";
+      return `[${catLabel}] Q: ${f.question}\nA: ${f.answer}`;
+    })
+    .join("\n\n");
+
+  const formatVehicleLine = (label: string, cfg: any) => {
+    if (!cfg) return "";
+    let line = `${label}: LKR ${cfg.per_km_rate}/km (Base: LKR ${cfg.base_price}, Coverage: ${cfg.coverage_km ?? 0} km)`;
+    if (cfg.rent_daily_rate) {
+      line += ` | Rent a Car: LKR ${cfg.rent_daily_rate}/day`;
+    }
+    if (Array.isArray(cfg.models) && cfg.models.length > 0) {
+      const modelList = cfg.models
+        .map((m: any) => `${m.name}: Base LKR ${m.base_price}, LKR ${m.per_km_rate}/km`)
+        .join("; ");
+      line += ` | Models: ${modelList}`;
+    }
+    return line;
+  };
+
+  const pricingContext = [
+    formatVehicleLine("Motorbike", pricingSettings.motorbike),
+    formatVehicleLine("Three-wheeler", pricingSettings.three_wheeler),
+    formatVehicleLine("Car", pricingSettings.car),
+    formatVehicleLine("Van", pricingSettings.van),
+    formatVehicleLine("Lorry", pricingSettings.lorry),
+    formatVehicleLine("Bus", pricingSettings.bus),
+  ].filter(Boolean).join("\n");
+
+  const servicesContext = `Ceylon Central Cabs offers the following services:
+- Cab / Hire Transport: Motorbike, Three-wheeler, Car, Van, Lorry, Bus (Now or Scheduled; One-Way or Round Trip)
+- Delivery Service: Motorbike and Three-wheeler deliveries (Now or Scheduled)
+- Rent a Car: Self-drive and vehicle rentals (refer to Rent a Car FAQs and pricing details below)
+- Driver Hire: Hire a Rider or Driver (refer to Driver Hire FAQs below)`;
 
   const systemPrompt = `You are a strict, hallucination-free assistant for Ceylon Central Cabs. 
 The user is currently in the middle of a booking flow. Instead of answering the system's question, they said: "${userMessage}"
 
-Your job is to determine if the user is asking a valid question that can be answered ONLY using the provided FAQs or Pricing Details below.
+Your job is to determine if the user is asking a valid question that can be answered ONLY using the provided Services, FAQs, or Pricing Details below.
+
+SERVICES OFFERED:
+${servicesContext}
 
 PRICING DETAILS:
 ${pricingContext}
 
-FAQs:
+FAQs (Categorized by Service):
 ${faqText || "No FAQs available"}
 
 RULES:

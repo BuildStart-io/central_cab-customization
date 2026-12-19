@@ -3,11 +3,45 @@
 // Secure Google Maps Distance Matrix API Integration & Fare Calculator
 // ============================================================================
 
-export interface VehiclePricingConfig {
+export interface DistanceDiscountSlab {
+  id?: string;
+  from_km: number;
+  to_km?: number | null;
+  discount_percentage: number;
+}
+
+export interface VehicleModel {
+  id: string;
+  name: string;
+  description: string;
   base_price: number;
   per_km_rate: number;
   coverage_km: number;
-  discount_percentage: number;
+  discount_percentage?: number;
+  discount_slabs?: DistanceDiscountSlab[];
+  rent_daily_rate?: number;
+  rent_per_day_km?: number;
+  rent_extra_km_rate?: number;
+  rent_deposit?: number;
+}
+
+export interface VehiclePricingConfig {
+  label?: string;
+  icon?: string;
+  badge_color?: string;
+  accent_color?: string;
+  is_ride_now?: boolean;
+  is_delivery?: boolean;
+  rent_daily_rate?: number;
+  rent_per_day_km?: number;
+  rent_extra_km_rate?: number;
+  rent_deposit?: number;
+  base_price: number;
+  per_km_rate: number;
+  coverage_km: number;
+  discount_percentage?: number;
+  discount_slabs?: DistanceDiscountSlab[];
+  models?: VehicleModel[];
 }
 
 export interface PricingSettings {
@@ -379,34 +413,46 @@ export const getGoogleMapsDistance = getRoutingDistance;
 /**
  * Calculate Dynamic Pricing according to the exact business rules
  * 
- * Let D = exact distance, C = Base Price Coverage KM
- * One-Way: If D <= C -> Fare = Base Price. If D > C -> Fare = Base Price + ((D - C) * Per KM Rate)
- * Round Trip: D_total = One-Way * 2. Calculate gross fare using above logic, then apply Discount Percentage.
+ * 1. Base Price covers the first Base Coverage KM (coverage_km).
+ * 2. Beyond Base Coverage KM, if Progressive Distance Slabs are defined:
+ *    - Each KM segment is charged at its slab's discounted rate: slab_km * (per_km_rate * (1 - slab_discount / 100)).
+ * 3. Fallback: If no slabs are configured, standard per-km rate applies with round-trip discount if applicable.
+ * 4. Optional customModel overrides category pricing and slabs, and optional _surcharges from settings apply if auto-enabled.
  */
 export function calculateFare(
   distanceKm: number,
   distanceText: string,
   vehicleKey: string,
   tripType: "one_way" | "round_trip",
-  pricingSettings: PricingSettings
+  pricingSettings: PricingSettings,
+  customModel?: VehicleModel,
+  skipRoundTripMultiplier = false
 ): FareCalculationResult {
-  const config = pricingSettings[vehicleKey] || {
+  const categoryConfig = pricingSettings[vehicleKey] || {
     base_price: 500,
     per_km_rate: 120,
     coverage_km: 2,
     discount_percentage: 10,
   };
 
-  const basePrice = Number(config.base_price) || 0;
-  const perKmRate = Number(config.per_km_rate) || 0;
-  const coverageKm = Number(config.coverage_km) || 0;
-  const discountPercentage = Number(config.discount_percentage) || 0;
+  const basePrice = Number(customModel?.base_price ?? categoryConfig.base_price) || 0;
+  const perKmRate = Number(customModel?.per_km_rate ?? categoryConfig.per_km_rate) || 0;
+  const coverageKm = Number(customModel?.coverage_km ?? categoryConfig.coverage_km) || 0;
+  const discountPercentage = Number(customModel?.discount_percentage ?? categoryConfig.discount_percentage) || 0;
+
+  // Slabs: customModel slabs take priority, then categoryConfig slabs
+  const slabs: DistanceDiscountSlab[] =
+    customModel?.discount_slabs && customModel.discount_slabs.length > 0
+      ? customModel.discount_slabs
+      : (categoryConfig.discount_slabs && categoryConfig.discount_slabs.length > 0 ? categoryConfig.discount_slabs : []);
 
   let effectiveDistance = distanceKm;
-  let isRoundTrip = tripType === "round_trip";
+  const isRoundTrip = tripType === "round_trip";
+  const surcharges: any = (pricingSettings as any)?._surcharges;
+  const roundTripMult = Number(surcharges?.round_trip_multiplier) || 2;
 
-  if (isRoundTrip) {
-    effectiveDistance = distanceKm * 2;
+  if (isRoundTrip && !skipRoundTripMultiplier) {
+    effectiveDistance = distanceKm * roundTripMult;
   }
 
   // Chargeable KM over base coverage
@@ -416,17 +462,109 @@ export function calculateFare(
   let discountAmount = 0;
   let totalFare = grossFare;
 
-  if (isRoundTrip && discountPercentage > 0) {
-    discountAmount = Math.round((grossFare * (discountPercentage / 100)) * 100) / 100;
-    totalFare = grossFare - discountAmount;
+  // 1. Progressive Slab-by-Slab Calculation (When slabs are defined)
+  if (slabs.length > 0 && chargeableKm > 0) {
+    const sortedSlabs = [...slabs].sort((a, b) => (Number(a.from_km) || 0) - (Number(b.from_km) || 0));
+
+    let totalSlabKmCharge = 0;
+    let coveredKm = 0;
+
+    for (const slab of sortedSlabs) {
+      const slabStart = Math.max(0, Number(slab.from_km) || 0);
+      const slabEnd = slab.to_km != null && Number(slab.to_km) > slabStart ? Number(slab.to_km) : Infinity;
+
+      // The chargeable portion that overlaps this slab
+      const effectiveStart = Math.max(slabStart, coverageKm);
+      const effectiveEnd = Math.min(slabEnd, effectiveDistance);
+
+      if (effectiveEnd > effectiveStart) {
+        const kmInSlab = effectiveEnd - effectiveStart;
+        const discountPct = Math.max(0, Math.min(100, Number(slab.discount_percentage) || 0));
+        const effectiveRate = perKmRate * (1 - discountPct / 100);
+        totalSlabKmCharge += kmInSlab * effectiveRate;
+        coveredKm += kmInSlab;
+      }
+    }
+
+    // Any distance not covered by defined slabs charged at standard rate
+    const remainingKm = Math.max(0, chargeableKm - coveredKm);
+    if (remainingKm > 0) {
+      totalSlabKmCharge += remainingKm * perKmRate;
+    }
+
+    totalFare = basePrice + totalSlabKmCharge;
+    discountAmount = Math.max(0, grossFare - totalFare);
   }
 
-  // Round final fare to 2 decimals
+  // 2. Round trip discount percentage on total fare (Applies to all round trips regardless of distance or slabs)
+  if (isRoundTrip && discountPercentage > 0) {
+    const roundTripDiscount = Math.round((totalFare * (discountPercentage / 100)) * 100) / 100;
+    discountAmount = Math.round((discountAmount + roundTripDiscount) * 100) / 100;
+    totalFare = Math.round(Math.max(0, totalFare - roundTripDiscount) * 100) / 100;
+  }
+
+  // 3. Apply Admin Auto-Apply Surcharges / Allowances from Settings ONLY for matching vehicle categories/models
+  if (surcharges && typeof surcharges === "object") {
+    const DEFAULT_SURCHARGE_VEHICLES: Record<string, string[]> = {
+      ac_vehicles: ["car", "van", "bus"],
+      highroof_vehicles: ["van"],
+      mountain_vehicles: ["car", "van", "lorry", "bus"],
+      country_vehicles: ["car", "van", "lorry", "bus"],
+      peak_season_vehicles: ["car", "van", "lorry", "bus"],
+      driver_accommodation_vehicles: ["car", "van", "lorry", "bus"],
+      driver_meals_vehicles: ["car", "van", "lorry", "bus"],
+    };
+
+    const appliesToVehicle = (field: string): boolean => {
+      const allowed: string[] = Array.isArray(surcharges[field])
+        ? surcharges[field]
+        : (DEFAULT_SURCHARGE_VEHICLES[field] || []);
+      if (allowed.length === 0) return false;
+      if (allowed.includes(vehicleKey)) return true;
+      if (customModel?.id && allowed.includes(`${vehicleKey}:${customModel.id}`)) return true;
+      return false;
+    };
+
+    let surchargeDelta = 0;
+    if (surcharges.auto_apply_ac && appliesToVehicle("ac_vehicles")) {
+      const fixedAc = Number(surcharges.ac_extra_charge ?? 1000) || 0;
+      const perKmAc = Number(surcharges.ac_rate_per_km ?? 0) || 0;
+      surchargeDelta += fixedAc + perKmAc * effectiveDistance;
+    }
+    if (surcharges.auto_apply_highroof && appliesToVehicle("highroof_vehicles")) {
+      surchargeDelta += Number(surcharges.highroof_extra_charge ?? 1500) || 0;
+    }
+    if (surcharges.auto_apply_mountain && appliesToVehicle("mountain_vehicles")) {
+      surchargeDelta += Number(surcharges.mountain_area_extra_charge ?? 2000) || 0;
+    }
+    if (surcharges.auto_apply_country && appliesToVehicle("country_vehicles")) {
+      surchargeDelta += Number(surcharges.country_area_extra_charge ?? 1000) || 0;
+    }
+    if (surcharges.auto_apply_peak_season && appliesToVehicle("peak_season_vehicles")) {
+      surchargeDelta += Number(surcharges.peak_season_extra_charge ?? 5000) || 0;
+    }
+    if (surcharges.auto_apply_driver_accommodation && appliesToVehicle("driver_accommodation_vehicles")) {
+      surchargeDelta -= Number(surcharges.driver_accommodation_per_day ?? 2500) || 0;
+    }
+    if (surcharges.auto_apply_driver_meals && appliesToVehicle("driver_meals_vehicles")) {
+      surchargeDelta -= Number(surcharges.driver_meals_per_day ?? 1500) || 0;
+    }
+    if (surchargeDelta !== 0) {
+      totalFare = Math.max(basePrice, totalFare + surchargeDelta);
+    }
+  }
+
+  // Round final fares to 2 decimals
+  discountAmount = Math.round(discountAmount * 100) / 100;
   totalFare = Math.round(totalFare * 100) / 100;
 
   return {
     distanceKm: Math.round(effectiveDistance * 10) / 10,
-    distanceText: isRoundTrip ? `${distanceKm} km x 2 (Round Trip = ${effectiveDistance} km)` : distanceText,
+    distanceText: isRoundTrip
+      ? (skipRoundTripMultiplier
+          ? `${Math.round(effectiveDistance * 10) / 10} km (Multi-Stop Round Trip)`
+          : `${distanceKm} km x ${roundTripMult} (Round Trip = ${effectiveDistance} km)`)
+      : distanceText,
     basePrice,
     perKmRate,
     coverageKm,

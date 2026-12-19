@@ -169,10 +169,17 @@ serve(async (req) => {
       }
     }
 
-    // Build FAQ context with IDs so AI can report which ones it used
-    const faqContext = faqs.map(f => 
-      `[FAQ_ID:${f.id}] Q: ${f.question}\nA: ${f.answer}${f.products?.name ? ` (Related to: ${f.products.name})` : ""}`
-    ).join("\n\n");
+    // Build FAQ context with IDs and service categories so AI can report which ones it used
+    const FAQ_CATEGORY_LABELS: Record<string, string> = {
+      hire: "Hire (Cabs)",
+      rent_a_car: "Rent a Car",
+      driver_hire: "Driver Hire",
+      ask_a_question: "General / Ask a Question",
+    };
+    const faqContext = faqs.map(f => {
+      const catLabel = FAQ_CATEGORY_LABELS[f.category || "ask_a_question"] || f.category || "General";
+      return `[FAQ_ID:${f.id}] [Category:${catLabel}] Q: ${f.question}\nA: ${f.answer}${f.products?.name ? ` (Related to: ${f.products.name})` : ""}`;
+    }).join("\n\n");
 
     // Get list of tracked FAQ IDs
     const trackedFaqIds = faqs.filter(f => f.is_tracked).map(f => f.id);
@@ -243,10 +250,16 @@ FAQ TRACKING:
 - Each FAQ below has an ID in [FAQ_ID:xxx] format.
 - If your response uses information from any FAQ to answer the customer, include a <USED_FAQS>id1,id2</USED_FAQS> tag at the END of your response listing the FAQ IDs you referenced. Only include IDs of FAQs you actually used.
 
+SERVICES OFFERED:
+- Cab / Hire Transport: Motorbike, Three-wheeler, Car, Van, Lorry, Bus (Now or Scheduled; One-Way or Round Trip)
+- Delivery Service: Motorbike and Three-wheeler deliveries (Now or Scheduled)
+- Rent a Car: Self-drive and vehicle rentals (see Rent a Car FAQs below)
+- Driver Hire: Hire a Rider or Driver (see Driver Hire FAQs below)
+
 PRODUCT CATALOG:
 ${productCatalog || "No products available"}
 
-FREQUENTLY ASKED QUESTIONS:
+FREQUENTLY ASKED QUESTIONS (Categorized by Service):
 ${faqContext || "No FAQs configured"}
 
 WELCOME MESSAGE (for first-time customers):

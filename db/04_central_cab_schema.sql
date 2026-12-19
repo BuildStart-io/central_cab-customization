@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS central_cab.orders (
     assigned_voice_url TEXT,
     assigned_voice_note_id TEXT,
     broadcasted_groups JSONB DEFAULT '[]'::jsonb,
+    custom_fields JSONB DEFAULT '{}'::jsonb,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -145,6 +146,10 @@ BEGIN
         'cab_system_settings',
         '{
             "admin_whatsapp_number": "",
+            "broadcast_delay_seconds": 3,
+            "hire_driver_groups": [],
+            "rent_a_car_groups": [],
+            "delivery_driver_groups": [],
             "target_driver_groups": []
         }'::jsonb
     )
