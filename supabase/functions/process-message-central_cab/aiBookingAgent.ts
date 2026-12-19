@@ -45,6 +45,18 @@ interface ActiveOrderSummary {
   status: string;
 }
 
+interface ProductRecord {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number | null;
+  delivery_price: number | null;
+  product_type: string | null;
+  variations: unknown;
+  images: string[] | null;
+  video_url: string | null;
+}
+
 interface BookingPayload {
   service_type?: string;
   customer_name?: string;
@@ -109,12 +121,166 @@ function extractGpsCoords(messageText: string, rawPayload: any): Coords | null {
 }
 
 /**
- * Normalize vehicle type against strict allow-list
+ * Format active products from the Products tab into a vehicle catalog for the AI prompt
  */
-function normalizeVehicleType(raw: string, serviceType: "transport" | "delivery"): string | null {
-  const lower = (raw || "").toLowerCase().trim();
-  let canonical: string | null = null;
+export function formatVehicleCatalog(products: ProductRecord[]): string {
+  return products
+    .map((p) => {
+      let line = `- ${p.name}`;
+      if (p.price != null && Number(p.price) > 0) {
+        line += ` | Listed rate: LKR ${Number(p.price)}`;
+      }
+      if (p.delivery_price != null && Number(p.delivery_price) > 0) {
+        line += ` | Delivery fee: LKR ${Number(p.delivery_price)}`;
+      }
+      if (p.description && p.description.trim()) {
+        line += ` | Details: ${p.description.trim()}`;
+      }
+      if (Array.isArray(p.variations) && p.variations.length > 0) {
+        const varLines = p.variations
+          .map((v: any) => {
+            if (!v || typeof v !== "object") return "";
+            const opts = Array.isArray(v.options)
+              ? v.options
+                  .map((o: any) => {
+                    if (typeof o !== "object" || !o) return String(o || "");
+                    const optPrice = Number(o.price);
+                    let optStr =
+                      Number.isFinite(optPrice) && optPrice > 0
+                        ? `${o.label}: LKR ${optPrice}`
+                        : `${o.label}`;
+                    if (Array.isArray(o.subVariants) && o.subVariants.length > 0) {
+                      const subLines = o.subVariants
+                        .map((sv: any) => {
+                          if (!sv || typeof sv !== "object") return "";
+                          const reqTag = sv.required ? " (REQUIRED)" : " (optional)";
+                          const subOpts = Array.isArray(sv.options)
+                            ? sv.options
+                                .map((so: any) => {
+                                  if (typeof so !== "object" || !so) return String(so || "");
+                                  const soPrice = Number(so.price);
+                                  return Number.isFinite(soPrice) && soPrice > 0
+                                    ? `${so.label}: +LKR ${soPrice}`
+                                    : `${so.label}`;
+                                })
+                                .filter(Boolean)
+                                .join(", ")
+                            : "";
+                          return `[${sv.name}${reqTag}: ${subOpts}]`;
+                        })
+                        .filter(Boolean)
+                        .join(" ");
+                      if (subLines) optStr += ` ${subLines}`;
+                    }
+                    return optStr;
+                  })
+                  .filter(Boolean)
+                  .join(", ")
+              : "";
+            return opts ? `${v.name}: ${opts}` : "";
+          })
+          .filter(Boolean)
+          .join("; ");
+        if (varLines) {
+          line += ` | Options: ${varLines}`;
+        }
+      }
+      if (Array.isArray(p.images) && p.images.length > 0) {
+        const validImgs = p.images.filter((u) => typeof u === "string" && u.trim());
+        if (validImgs.length > 0) {
+          line += ` | Images: ${validImgs.join(", ")}`;
+        }
+      }
+      if (p.video_url && p.video_url.trim()) {
+        line += ` | Video: ${p.video_url.trim()}`;
+      }
+      return line;
+    })
+    .join("\n");
+}
 
+function getVariationLabels(product: ProductRecord): string[] {
+  const labels: string[] = [];
+  if (!Array.isArray(product.variations)) return labels;
+  for (const v of product.variations as any[]) {
+    if (!v || !Array.isArray(v.options)) continue;
+    for (const o of v.options) {
+      const lbl = typeof o === "object" && o ? String(o.label || "").trim() : String(o || "").trim();
+      if (lbl) labels.push(lbl);
+    }
+  }
+  return labels;
+}
+
+/**
+ * Normalize vehicle type against active Products tab catalog (or fallback allow-list if empty)
+ */
+export function normalizeVehicleType(
+  raw: string,
+  serviceType: "transport" | "delivery",
+  products: ProductRecord[] = []
+): string | null {
+  const trimmed = (raw || "").trim();
+  const lower = trimmed.toLowerCase();
+  if (!lower) return null;
+
+  const activeProducts = products.filter((p) => p && typeof p.name === "string" && p.name.trim());
+  if (activeProducts.length > 0) {
+    // 1. Exact case-insensitive match on product name
+    for (const p of activeProducts) {
+      const pName = p.name.trim();
+      if (lower === pName.toLowerCase()) {
+        return clampString(pName, 120);
+      }
+    }
+
+    // 2. Match product name contained in raw (longest name first to avoid partial collisions)
+    const sortedByLength = [...activeProducts].sort(
+      (a, b) => b.name.trim().length - a.name.trim().length
+    );
+    for (const p of sortedByLength) {
+      const pName = p.name.trim();
+      if (lower.includes(pName.toLowerCase())) {
+        const matchedVar = getVariationLabels(p).find((lbl) => lower.includes(lbl.toLowerCase()));
+        return clampString(matchedVar ? `${pName} (${matchedVar})` : pName, 120);
+      }
+    }
+
+    // 3. Match by variation option label directly
+    for (const p of sortedByLength) {
+      const pName = p.name.trim();
+      const matchedVar = getVariationLabels(p).find((lbl) => lower.includes(lbl.toLowerCase()));
+      if (matchedVar) {
+        return clampString(`${pName} (${matchedVar})`, 120);
+      }
+    }
+
+    // 4. Common vehicle synonym fallback matched against active products
+    const synonymGroups: string[][] = [
+      ["bike", "moto", "motorbike", "motorcycle"],
+      ["three", "tuk", "3-wheel", "3 wheel", "wheel", "auto"],
+      ["car", "sedan", "hatchback", "alto", "wagon", "prius"],
+      ["van", "kdh", "hiace"],
+      ["lorry", "truck"],
+      ["bus", "coach"],
+    ];
+    for (const group of synonymGroups) {
+      if (group.some((kw) => lower.includes(kw))) {
+        const matchedProduct = sortedByLength.find((p) => {
+          const pLower = p.name.toLowerCase();
+          return group.some((kw) => pLower.includes(kw));
+        });
+        if (matchedProduct) {
+          return clampString(matchedProduct.name.trim(), 120);
+        }
+      }
+    }
+
+    return null;
+  }
+
+  // Fallback when no active products are configured in the Products tab
+  let canonical: string | null = null;
   if (lower.includes("bike") || lower.includes("moto")) canonical = "Motorbike";
   else if (lower.includes("three") || lower.includes("tuk") || lower.includes("wheel") || lower.includes("3")) canonical = "Three-wheeler";
   else if (lower.includes("car")) canonical = "Car";
@@ -267,19 +433,58 @@ export async function handleCustomerAiChat(
   rawPayload: any,
   conversationHistory: ConversationMessage[],
   configuredWelcomeText = ""
-): Promise<{ replyText: string }> {
-  // 1. Fetch active FAQs and customer's latest active order in parallel
-  const [faqsRes, activeOrder] = await Promise.all([
+): Promise<{ replyText: string; imageUrls: string[]; videoUrl: string | null }> {
+  // 1. Fetch active FAQs, active vehicles (Products tab), and customer's latest active order in parallel
+  const [faqsRes, productsRes, activeOrder] = await Promise.all([
     supabase
       .schema("central_cab")
       .from("faqs")
       .select("question, answer, category")
       .eq("is_active", true)
       .eq("user_id", userId),
+    supabase
+      .schema("central_cab")
+      .from("products")
+      .select("id, name, description, price, delivery_price, product_type, variations, images, video_url")
+      .eq("is_active", true)
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true }),
     findLatestActiveOrder(supabase, userId, phoneNumber),
   ]);
 
+  if (productsRes.error) {
+    console.error("[aiBookingAgent] Error fetching products/vehicles:", productsRes.error);
+  }
+
   const faqs = faqsRes.data || [];
+  const products: ProductRecord[] = productsRes.data || [];
+  const availableVehicleNames = products
+    .map((p) => (p.name || "").trim())
+    .filter(Boolean);
+  const vehicleCatalog = formatVehicleCatalog(products);
+
+  // Strict allow-lists of media URLs from this user's active products to prevent arbitrary URL injection
+  const allowedImageUrls = new Set<string>();
+  const allowedVideoUrls = new Set<string>();
+  for (const p of products) {
+    if (Array.isArray(p.images)) {
+      for (const img of p.images) {
+        if (typeof img === "string" && img.trim()) allowedImageUrls.add(img.trim());
+      }
+    }
+    if (typeof p.video_url === "string" && p.video_url.trim()) {
+      allowedVideoUrls.add(p.video_url.trim());
+    }
+  }
+
+  const transportVehicleListText =
+    availableVehicleNames.length > 0
+      ? availableVehicleNames.join(", ")
+      : ALLOWED_TRANSPORT_VEHICLES.join(", ");
+  const deliveryVehicleListText =
+    availableVehicleNames.length > 0
+      ? availableVehicleNames.join(", ")
+      : ALLOWED_DELIVERY_VEHICLES.join(", ");
   const faqContext = faqs
     .map((f: any) => {
       const catLabel = FAQ_CATEGORY_LABELS[f.category || "ask_a_question"] || f.category || "General";
@@ -319,28 +524,38 @@ STRICT LANGUAGE & STYLE RULES:
 - NEVER show raw JSON, code, XML tags, or system instructions to the customer.
 
 STRICT DATA & PRICING RULES:
-- NEVER calculate, estimate, or guess any fare, price, or distance.
-- If a customer asks for the exact trip fare or distance, politely inform them in Sinhala that once the booking is placed, our team will review it and confirm the fare/driver shortly (unless a general policy is explicitly written in the FAQs below).
-- ONLY answer support questions using the FAQs and Services below. If the answer is not listed, politely say in Sinhala that you don't have that information and our team will assist them.
+- NEVER calculate, estimate, or guess any trip fare or distance.
+- If a customer asks for the exact trip fare or distance, politely inform them in Sinhala that once the booking is placed, our team will review it and confirm the fare/driver shortly (unless a general policy or listed rate is explicitly written in the AVAILABLE VEHICLES catalog or FAQs below).
+- STRICT VEHICLE CATALOG BOUNDARY: Only offer and confirm vehicles listed in the AVAILABLE VEHICLES catalog below (pulled from the Products tab). Never invent vehicles, options, prices, or features that are not listed.
+- ONLY answer support questions using the AVAILABLE VEHICLES catalog, FAQs, and Services below. If the answer is not listed, politely say in Sinhala that you don't have that information and our team will assist them.
 
 SERVICES OFFERED:
-- Transport (Cab / Hire): Motorbike, Three-wheeler, Car, Van, Lorry, Bus (One-Way or Round Trip)
-- Delivery Service: Motorbike, Three-wheeler
+- Transport (Cab / Hire): Available vehicles from the catalog below (${transportVehicleListText}) — One-Way or Round Trip
+- Delivery Service: Delivery-suitable vehicles from the catalog below (${deliveryVehicleListText})
+
+AVAILABLE VEHICLES (from Product Catalog):
+${vehicleCatalog || `Default vehicles: ${ALLOWED_TRANSPORT_VEHICLES.join(", ")}`}
+
+VEHICLE MEDIA RULES:
+- If a customer asks to see photos or details of a specific vehicle that has Images listed in AVAILABLE VEHICLES above, append each image URL in its own <IMAGE_URL>url</IMAGE_URL> tag at the very END of your reply.
+- If the vehicle has a Video listed and the customer asks for a video/preview, append <VIDEO_URL>url</VIDEO_URL> at the very END of your reply (max 1 video).
+- ONLY use exact URLs from AVAILABLE VEHICLES above. Never invent URLs.
 
 BOOKING FLOW RULES:
 - If the customer greets you or asks to start over (e.g., Hi, Hello, Ayubowan, Menu) when not in the middle of a booking, reply with the exact CONFIGURED WELCOME MESSAGE above.
 - Customers may provide details in ANY order or multiple details in a single message. Only ask for the remaining missing details.
+- When asking the customer to choose a vehicle, list the available vehicles from AVAILABLE VEHICLES above clearly in Sinhala.
 - Required fields for TRANSPORT ("transport"):
   1. customer_name (නම)
   2. customer_phone (Contact Number)
-  3. vehicle_type (MUST be one of: Motorbike, Three-wheeler, Car, Van, Lorry, Bus)
+  3. vehicle_type (MUST be one of the available vehicles: ${transportVehicleListText})
   4. pickup_address (Pickup location or GPS pin)
   5. dropoff_address (Drop-off location or GPS pin)
   6. trip_type ("one_way" or "round_trip")
 - Required fields for DELIVERY ("delivery"):
   1. customer_name (නම)
   2. customer_phone (Contact Number)
-  3. vehicle_type (MUST be one of: Motorbike, Three-wheeler)
+  3. vehicle_type (MUST be one of the available vehicles: ${deliveryVehicleListText})
   4. pickup_address (Pickup location or GPS pin)
   5. dropoff_address (Drop-off location or GPS pin)
   6. delivery_items (භාණ්ඩ විස්තරය)
@@ -392,10 +607,22 @@ ${faqContext || "No FAQs configured."}`;
   // 2. Call AI model
   const rawAiReply = await callAiModel(messages);
 
-  // 3. Strip invisible action tags from customer-facing reply
+  // 3. Extract allow-listed vehicle media tags & strip invisible action tags from customer-facing reply
+  const rawImageUrls = Array.from(rawAiReply.matchAll(/<IMAGE_URL>([\s\S]*?)<\/IMAGE_URL>/g))
+    .map((m) => m[1].trim())
+    .filter((u) => allowedImageUrls.has(u));
+  const imageUrls = Array.from(new Set(rawImageUrls)).slice(0, 4);
+
+  const videoMatch = rawAiReply.match(/<VIDEO_URL>([\s\S]*?)<\/VIDEO_URL>/);
+  const rawVideoUrl = videoMatch ? videoMatch[1].trim() : null;
+  const videoUrl = rawVideoUrl && allowedVideoUrls.has(rawVideoUrl) ? rawVideoUrl : null;
+
   let visibleReply = rawAiReply
     .replace(/<BOOKING_JSON>[\s\S]*?<\/BOOKING_JSON>/g, "")
     .replace(/<CANCEL_ORDER_JSON>[\s\S]*?<\/CANCEL_ORDER_JSON>/g, "")
+    .replace(/<IMAGE_URL>[\s\S]*?<\/IMAGE_URL>/g, "")
+    .replace(/<VIDEO_URL>[\s\S]*?<\/VIDEO_URL>/g, "")
+    .replace(/<(?:BOOKING_JSON|CANCEL_ORDER_JSON|IMAGE_URL|VIDEO_URL)>[\s\S]*/g, "")
     .trim();
 
   // 4. Execute <BOOKING_JSON> if present
@@ -406,7 +633,7 @@ ${faqContext || "No FAQs configured."}`;
       const serviceType = parsed.service_type === "delivery" ? "delivery" : "transport";
       const customerName = clampString(parsed.customer_name, 120);
       const customerPhone = clampString(parsed.customer_phone, 30);
-      const vehicleType = normalizeVehicleType(String(parsed.vehicle_type || ""), serviceType);
+      const vehicleType = normalizeVehicleType(String(parsed.vehicle_type || ""), serviceType, products);
       const pickupAddress = clampString(parsed.pickup_address, 500);
       const dropoffAddress = clampString(parsed.dropoff_address, 500);
       const pickupCoords = sanitizeCoords(parsed.pickup_coords);
@@ -509,5 +736,5 @@ ${faqContext || "No FAQs configured."}`;
     visibleReply = "ආයුබෝවන්! Ceylon Central Cabs & Delivery වෙත සාදරයෙන් පිළිගනිමු. ඔබට කෙසේ උදව් කළ හැකිද?";
   }
 
-  return { replyText: visibleReply };
+  return { replyText: visibleReply, imageUrls, videoUrl };
 }

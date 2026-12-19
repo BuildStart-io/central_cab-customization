@@ -156,6 +156,8 @@ async function handleSingleMessage(
     });
 
   let replyText = "";
+  let replyImageUrls: string[] = [];
+  let replyVideoUrl: string | null = null;
 
   // 3. Route to Admin Handler or Customer AI Agent
   if (isAdminUser(phoneNumber, systemSettings)) {
@@ -206,6 +208,8 @@ async function handleSingleMessage(
     );
 
     replyText = aiResult.replyText;
+    replyImageUrls = aiResult.imageUrls || [];
+    replyVideoUrl = aiResult.videoUrl || null;
   }
 
   // 4. Send outbound WhatsApp reply if generated
@@ -226,6 +230,36 @@ async function handleSingleMessage(
       }),
     });
 
+    // Send any vehicle photos/video returned from the Products catalog
+    for (const imgUrl of replyImageUrls) {
+      await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${supabaseServiceKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          to: phoneNumber,
+          mediaUrl: imgUrl,
+          sessionApiKey,
+        }),
+      });
+    }
+    if (replyVideoUrl) {
+      await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${supabaseServiceKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          to: phoneNumber,
+          mediaUrl: replyVideoUrl,
+          sessionApiKey,
+        }),
+      });
+    }
+
     // Record Outbound in central_cab.conversations
     await supabase
       .schema("central_cab")
@@ -236,7 +270,11 @@ async function handleSingleMessage(
         message: replyText,
         direction: "outbound",
         message_type: "text",
-        metadata: { correlationId: corrId },
+        metadata: {
+          correlationId: corrId,
+          ...(replyImageUrls.length > 0 ? { imageUrls: replyImageUrls } : {}),
+          ...(replyVideoUrl ? { videoUrl: replyVideoUrl } : {}),
+        },
       });
   }
 }
