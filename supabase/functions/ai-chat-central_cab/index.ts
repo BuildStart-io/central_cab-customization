@@ -251,8 +251,8 @@ FAQ TRACKING:
 - If your response uses information from any FAQ to answer the customer, include a <USED_FAQS>id1,id2</USED_FAQS> tag at the END of your response listing the FAQ IDs you referenced. Only include IDs of FAQs you actually used.
 
 SERVICES OFFERED:
-- Cab / Hire Transport: Motorbike, Three-wheeler, Car, Van, Lorry, Bus (Now or Scheduled; One-Way or Round Trip)
-- Delivery Service: Motorbike and Three-wheeler deliveries (Now or Scheduled)
+- Cab / Hire Transport: Motorbike, Three-wheeler, Car, Van, Lorry, Bus (One-Way or Round Trip)
+- Delivery Service: Motorbike and Three-wheeler deliveries
 - Rent a Car: Self-drive and vehicle rentals (see Rent a Car FAQs below)
 - Driver Hire: Hire a Rider or Driver (see Driver Hire FAQs below)
 

@@ -1,8 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { processCustomerChatStep, BotSessionState } from "./stateMachine.ts";
+import { handleCustomerAiChat } from "./aiBookingAgent.ts";
 import { handleAdminMessage, isAdminUser, CabSystemSettings } from "./adminHandler.ts";
-import { PricingSettings } from "./pricingEngine.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -113,26 +112,35 @@ async function handleSingleMessage(
 ) {
   const { user_id: userId, phone_number: phoneNumber, message_text: messageText, message_type: messageType, session_api_key: sessionApiKey, raw_payload: rawPayload } = msg;
 
-  // 1. Fetch Central Cab Settings
+  // 1. Fetch Central Cab Settings (system settings + welcome message)
   const { data: settingsList } = await supabase
     .schema("central_cab")
     .from("settings")
     .select("key, value")
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .in("key", ["cab_system_settings", "welcome_message"]);
 
-  const pricingSettings: PricingSettings = settingsList?.find((s: any) => s.key === "cab_pricing")?.value || {
-    motorbike: { base_price: 200, per_km_rate: 80, coverage_km: 2, discount_percentage: 10 },
-    three_wheeler: { base_price: 300, per_km_rate: 100, coverage_km: 2, discount_percentage: 10 },
-    car: { base_price: 600, per_km_rate: 150, coverage_km: 3, discount_percentage: 15 },
-    van: { base_price: 900, per_km_rate: 200, coverage_km: 3, discount_percentage: 15 },
-    lorry: { base_price: 1500, per_km_rate: 300, coverage_km: 5, discount_percentage: 10 },
-    bus: { base_price: 3000, per_km_rate: 500, coverage_km: 10, discount_percentage: 10 },
-  };
+  const systemSettings: CabSystemSettings =
+    settingsList?.find((s: any) => s.key === "cab_system_settings")?.value || {
+      admin_whatsapp_number: "",
+      target_driver_groups: [],
+    };
 
-  const systemSettings: CabSystemSettings = settingsList?.find((s: any) => s.key === "cab_system_settings")?.value || {
-    admin_whatsapp_number: "",
-    target_driver_groups: [],
-  };
+  const welcomeSettings: any =
+    settingsList?.find((s: any) => s.key === "welcome_message")?.value || null;
+
+  // Fetch recent conversation history BEFORE recording the current inbound message
+  const { data: recentHistoryDesc } = await supabase
+    .schema("central_cab")
+    .from("conversations")
+    .select("message, direction, created_at")
+    .eq("user_id", userId)
+    .eq("phone_number", phoneNumber)
+    .order("created_at", { ascending: false })
+    .limit(20);
+
+  const conversationHistory = (recentHistoryDesc || []).reverse();
+  const isFirstMessage = conversationHistory.length === 0;
 
   // 2. Record Inbound Message in central_cab.conversations
   await supabase
@@ -149,7 +157,7 @@ async function handleSingleMessage(
 
   let replyText = "";
 
-  // 3. Route to Admin Handler or Customer State Machine
+  // 3. Route to Admin Handler or Customer AI Agent
   if (isAdminUser(phoneNumber, systemSettings)) {
     console.log(`[${corrId}] Detected message from configured Admin (${phoneNumber})`);
     const adminResult = await handleAdminMessage(
@@ -166,55 +174,38 @@ async function handleSingleMessage(
     );
     replyText = adminResult.replyText || "";
   } else {
-    // Customer 1-on-1 state machine
-    console.log(`[${corrId}] Routing to Customer State Machine for ${phoneNumber}`);
-    
-    // Fetch or create bot session
-    const { data: sessionRecord } = await supabase
-      .schema("central_cab")
-      .from("bot_sessions")
-      .select("*")
-      .eq("phone_number", phoneNumber)
-      .maybeSingle();
+    // 3a. Send configured Welcome Message on first contact (unless bypass trigger matches)
+    if (isFirstMessage) {
+      const sentWelcome = await trySendWelcomeMessage(
+        supabase,
+        supabaseUrl,
+        supabaseServiceKey,
+        userId,
+        phoneNumber,
+        messageText || "",
+        welcomeSettings,
+        sessionApiKey,
+        corrId
+      );
+      if (sentWelcome) {
+        return;
+      }
+    }
 
-    const currentSession: BotSessionState = sessionRecord || {
-      phone_number: phoneNumber,
-      user_id: userId,
-      flow_type: "IDLE",
-      current_step: "WELCOME",
-      session_data: {},
-    };
+    console.log(`[${corrId}] Routing to Customer AI Agent for ${phoneNumber}`);
 
-    const stepResult = await processCustomerChatStep(
+    const aiResult = await handleCustomerAiChat(
       supabase,
-      supabaseUrl,
-      supabaseServiceKey,
       userId,
       phoneNumber,
       messageText,
       messageType,
       rawPayload,
-      currentSession,
-      pricingSettings,
-      systemSettings,
-      sessionApiKey
+      conversationHistory,
+      welcomeSettings?.text || ""
     );
 
-    replyText = stepResult.replyText;
-
-    // Persist updated session
-    await supabase
-      .schema("central_cab")
-      .from("bot_sessions")
-      .upsert({
-        phone_number: phoneNumber,
-        user_id: userId,
-        flow_type: stepResult.nextFlow,
-        current_step: stepResult.nextStep,
-        session_data: stepResult.sessionData,
-        last_interaction: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      });
+    replyText = aiResult.replyText;
   }
 
   // 4. Send outbound WhatsApp reply if generated
@@ -248,4 +239,85 @@ async function handleSingleMessage(
         metadata: { correlationId: corrId },
       });
   }
+}
+
+const DEFAULT_WELCOME_TEXT =
+  "Ceylon Central Cabs & Delivery වෙත සාදරයෙන් පිළිගනිමු.\n\nTransport (Cabs) සඳහා 1 ඔබන්න\nDelivery සඳහා 2 ඔබන්න";
+
+async function trySendWelcomeMessage(
+  supabase: any,
+  supabaseUrl: string,
+  supabaseServiceKey: string,
+  userId: string,
+  phoneNumber: string,
+  messageText: string,
+  welcomeSettings: any,
+  sessionApiKey: string,
+  corrId: string
+): Promise<boolean> {
+  const bypassTriggers: string[] = welcomeSettings?.bypass_triggers || [];
+  const msgLower = (messageText || "").toLowerCase();
+  if (bypassTriggers.length > 0 && bypassTriggers.some((t: string) => t && msgLower.includes(t.toLowerCase()))) {
+    console.log(`[${corrId}] Welcome bypass trigger matched, proceeding to AI`);
+    return false;
+  }
+
+  const configuredText: string = (welcomeSettings?.text || "").trim();
+  const welcomeText = configuredText || DEFAULT_WELCOME_TEXT;
+
+  const welcomeMediaUrls: string[] = Array.isArray(welcomeSettings?.media_urls)
+    ? [...welcomeSettings.media_urls]
+    : [];
+  if (welcomeSettings?.media_url && !welcomeMediaUrls.includes(welcomeSettings.media_url)) {
+    welcomeMediaUrls.unshift(welcomeSettings.media_url);
+  }
+
+  const welcomeSequence: Array<{ type: string; url?: string }> = Array.isArray(welcomeSettings?.welcome_sequence)
+    ? welcomeSettings.welcome_sequence
+    : [];
+
+  const sendPart = async (payload: Record<string, unknown>) => {
+    await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${supabaseServiceKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ to: phoneNumber, sessionApiKey, ...payload }),
+    });
+  };
+
+  if (welcomeSequence.length > 0) {
+    for (const item of welcomeSequence) {
+      if (item.type === "text" && welcomeText) {
+        await sendPart({ message: welcomeText });
+      } else if (item.type === "media" && item.url) {
+        await sendPart({ mediaUrl: item.url });
+      }
+    }
+  } else {
+    if (welcomeText) {
+      await sendPart({ message: welcomeText });
+    }
+    for (const url of welcomeMediaUrls) {
+      if (url) await sendPart({ mediaUrl: url });
+    }
+  }
+
+  if (welcomeText) {
+    await supabase
+      .schema("central_cab")
+      .from("conversations")
+      .insert({
+        user_id: userId,
+        phone_number: phoneNumber,
+        message: welcomeText,
+        direction: "outbound",
+        message_type: "text",
+        metadata: { type: "welcome_message", correlationId: corrId },
+      });
+  }
+
+  console.log(`[${corrId}] Sent welcome message to ${phoneNumber}; AI will continue on next reply`);
+  return true;
 }
