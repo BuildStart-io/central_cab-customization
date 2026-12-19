@@ -50,7 +50,7 @@ export default function ProductVideoUpload({ videoUrl, onChange }: ProductVideoU
 
   return (
     <div className="space-y-2">
-      <Label>Product Video (optional, max 1)</Label>
+      <Label>Vehicle Video (optional, max 1)</Label>
 
       {videoUrl ? (
         <div className="relative group w-full max-w-xs">

@@ -23,7 +23,7 @@ export default function ProductImageUpload({ images, onChange, maxImages }: Prod
 
     const remaining = maxImages - images.length;
     if (remaining <= 0) {
-      toast({ title: "Image limit reached", description: `Your plan allows ${maxImages} images per product.`, variant: "destructive" });
+      toast({ title: "Image limit reached", description: `Your plan allows ${maxImages} photos per vehicle.`, variant: "destructive" });
       return;
     }
 
@@ -58,7 +58,7 @@ export default function ProductImageUpload({ images, onChange, maxImages }: Prod
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <Label>Product Images</Label>
+        <Label>Vehicle Photos</Label>
         <span className="text-xs text-muted-foreground">
           {images.length}/{maxImages}
         </span>
@@ -67,7 +67,7 @@ export default function ProductImageUpload({ images, onChange, maxImages }: Prod
       <div className="flex flex-wrap gap-3">
         {images.map((url) => (
           <div key={url} className="relative group w-20 h-20 rounded-md overflow-hidden border border-border">
-            <img src={url} alt="Product" className="w-full h-full object-cover" />
+            <img src={url} alt="Vehicle" className="w-full h-full object-cover" />
             <button
               type="button"
               onClick={() => removeImage(url)}

@@ -183,22 +183,24 @@ export default function VariationEditor({ variations, onChange }: VariationEdito
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <Label>Variations</Label>
+        <Label>Hire Options & Packages (optional)</Label>
         <Button type="button" variant="outline" size="sm" onClick={addVariation}>
           <Plus className="mr-1 h-3 w-3" />
-          Add Variation
+          Add Option Group
         </Button>
       </div>
 
       {variations.length === 0 && (
-        <p className="text-sm text-muted-foreground">No variations. Add one to set variation-based pricing.</p>
+        <p className="text-sm text-muted-foreground">
+          No options added. Add option groups like A/C Type, Models, or Hire Packages (e.g. Airport Drop, Day Hire).
+        </p>
       )}
 
       {variations.map((variation, varIndex) => (
         <div key={varIndex} className="rounded-lg border p-4 space-y-3">
           <div className="flex items-center gap-2">
             <Input
-              placeholder="e.g. Size, Color"
+              placeholder="e.g. Package, A/C Type, Vehicle Model"
               value={variation.name}
               onChange={(e) => updateVariationName(varIndex, e.target.value)}
               className="flex-1"
@@ -212,7 +214,7 @@ export default function VariationEditor({ variations, onChange }: VariationEdito
             <div className="grid grid-cols-[20px_1fr_100px_32px_32px] gap-2 text-xs font-medium text-muted-foreground">
               <span />
               <span>Option</span>
-              <span>Price</span>
+              <span>Rate (LKR)</span>
               <span />
               <span />
             </div>
@@ -236,7 +238,7 @@ export default function VariationEditor({ variations, onChange }: VariationEdito
                       )}
                     </button>
                     <Input
-                      placeholder="e.g. Small, Red"
+                      placeholder="e.g. Full A/C, Airport Drop, Alto"
                       value={option.label}
                       onChange={(e) => updateOption(varIndex, optIndex, "label", e.target.value)}
                       className="h-8 text-sm"
@@ -278,7 +280,7 @@ export default function VariationEditor({ variations, onChange }: VariationEdito
                         <div key={subVarIndex} className="rounded border border-dashed p-3 space-y-2 bg-muted/30">
                           <div className="flex items-center gap-2">
                             <Input
-                              placeholder="Sub-variant name (e.g. Flavor, Topping)"
+                              placeholder="Sub-option group (e.g. Extra Add-on, Luggage)"
                               value={subVar.name}
                               onChange={(e) => updateSubVariantName(varIndex, optIndex, subVarIndex, e.target.value)}
                               className="flex-1 h-7 text-xs"
@@ -319,7 +321,7 @@ export default function VariationEditor({ variations, onChange }: VariationEdito
                             {subVar.options.map((subOpt, subOptIndex) => (
                               <div key={subOptIndex} className="grid grid-cols-[1fr_80px_24px] gap-1 items-center">
                                 <Input
-                                  placeholder="e.g. Vanilla"
+                                  placeholder="e.g. Baby Seat, Waiting"
                                   value={subOpt.label}
                                   onChange={(e) => updateSubOption(varIndex, optIndex, subVarIndex, subOptIndex, "label", e.target.value)}
                                   className="h-7 text-xs"
