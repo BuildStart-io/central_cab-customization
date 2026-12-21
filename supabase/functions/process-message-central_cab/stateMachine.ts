@@ -239,40 +239,6 @@ function isPossibleQuestion(text: string, messageType?: string): boolean {
   return false;
 }
 
-// Feature flag: Keep all existing chat flow functions intact, but turn them off.
-// When false, the bot sends the welcome message + basic trip details form once,
-// and does not reply to any subsequent customer messages.
-export const ENABLE_FULL_CHAT_FLOW = false;
-
-export const BASIC_TRIP_DETAILS_MESSAGE = `අප වෙත පහත ඉල්ලා ඇති මූලික තොරතුරු අදාල අංක යොදා ලබාදෙන්න. ඉතා ඉක්මනින් ගමනට අදාල නිවැරදිම Final Question එක එවන්නම්.
-
-1- ආරම්භක ස්තානය -
-
-2- ගමන යන ස්තානය -
-
-3- අවසන් කරන ස්තානය -
-
-4- කී දෙනෙක් ගමන යනවාද -
-
-5- දින කීයක ගමනක්ද -
-
-6- යාමට ඒමට දෙකටමද -
-
-7- අවශ්‍ය වාහනය -
-
-8- AC / Non AC -
-
-9- A-High roof / B-Plat roof / C-AnyVan - / D-Any Car
-
-10- ස්තාන කිහිපයකට යන්නේ නම් එම ස්තාන පිලිවෙලින් පහත දක්වන්න.
-1 -
-2 -
-3 -
-4 -
-5 -
-
-ටයිප් කිරීම අපහසුනම් පිලිවෙලින් අංකය කියා අංකයට අදාල පිලිතුර කියන්න. එලෙස සියල්ලම එක වොයිස් මැසේජ් එකකින් යොමුකරන්න. ස්තූතියි.`;
-
 function getWelcomeMessage(welcomeSetting?: any): string {
   if (welcomeSetting?.text?.trim()) {
     return welcomeSetting.text.trim();
@@ -298,35 +264,6 @@ export async function processCustomerChatStep(
   const trimmed = (messageText || "").trim();
   const lower = trimmed.toLowerCase();
   const data = session.session_data || {};
-
-  // Simplified mode: all interactive chat functions turned off (not deleted).
-  // Send welcome message + basic trip details form once, then remain silent.
-  if (!ENABLE_FULL_CHAT_FLOW) {
-    if (session.current_step === "WELCOME_SENT") {
-      console.log(`[stateMachine] Welcome & trip details already sent to ${phoneNumber}; staying silent.`);
-      return {
-        replyText: "",
-        nextFlow: "IDLE",
-        nextStep: "WELCOME_SENT",
-        sessionData: data,
-      };
-    }
-
-    const welcomeMsg = getWelcomeMessage(welcomeSetting);
-    const welcomeMedia = welcomeSetting?.media_url || (Array.isArray(welcomeSetting?.media_urls) && welcomeSetting.media_urls[0]) || undefined;
-    console.log(`[stateMachine] Sending welcome message and basic trip details form to ${phoneNumber}.`);
-    return {
-      replyText: welcomeMsg,
-      mediaUrl: welcomeMedia,
-      followUpMessages: [BASIC_TRIP_DETAILS_MESSAGE],
-      nextFlow: "IDLE",
-      nextStep: "WELCOME_SENT",
-      sessionData: {
-        ...data,
-        welcome_sent_at: new Date().toISOString(),
-      },
-    };
-  }
 
   // Session Expiration Guard: If an in-progress session has been idle for > 3 hours, reset to WELCOME
   const lastActive = session.last_interaction || session.updated_at;

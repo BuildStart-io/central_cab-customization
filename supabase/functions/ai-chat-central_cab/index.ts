@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { processCustomerChatStep, BotSessionState, ENABLE_FULL_CHAT_FLOW } from "./stateMachine.ts";
+import { processCustomerChatStep, BotSessionState } from "./stateMachine.ts";
 import { handleAdminMessage, isAdminUser, extractOrderCode, CabSystemSettings } from "./adminHandler.ts";
 import { PricingSettings } from "./pricingEngine.ts";
 import { runAllAutomatedTests } from "./testRunner.ts";
@@ -204,14 +204,13 @@ async function handleSingleMessage(
     };
 
     // Stale session guard (inactive > 3 hours resets in-progress booking to WELCOME, preserving language)
-    // Turned off when ENABLE_FULL_CHAT_FLOW is false so WELCOME_SENT sessions never re-trigger the welcome flow.
-    if (ENABLE_FULL_CHAT_FLOW && sessionRecord) {
+    if (sessionRecord) {
       const lastActive = sessionRecord.last_interaction || sessionRecord.updated_at;
       if (lastActive) {
         const lastActiveTime = new Date(lastActive).getTime();
         const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
         const isStale = (Date.now() - lastActiveTime) > THREE_HOURS_MS;
-        const isCompletedOrIdle = sessionRecord.flow_type === "IDLE" && (sessionRecord.current_step === "WELCOME" || sessionRecord.current_step === "WELCOME_SENT" || sessionRecord.current_step === "BOOKING_COMPLETED");
+        const isCompletedOrIdle = sessionRecord.flow_type === "IDLE" && (sessionRecord.current_step === "WELCOME" || sessionRecord.current_step === "BOOKING_COMPLETED");
         if (isStale && !isCompletedOrIdle) {
           console.log(`[${corrId}] Stale session detected for ${phoneNumber} (inactive for ${Math.round((Date.now() - lastActiveTime) / 60000)} mins). Resetting to WELCOME.`);
           currentSession = {
@@ -246,9 +245,6 @@ async function handleSingleMessage(
     replyText = stepResult.replyText;
     const stepPoll = stepResult.poll;
     const stepMediaUrl = stepResult.mediaUrl;
-    const stepFollowUpMessages = Array.isArray(stepResult.followUpMessages)
-      ? stepResult.followUpMessages.filter((m) => typeof m === "string" && m.trim().length > 0)
-      : [];
 
     // Persist updated session
     await supabase
@@ -265,7 +261,7 @@ async function handleSingleMessage(
       });
 
     // 4. Send outbound WhatsApp reply or poll if generated
-    if (replyText || stepPoll || stepMediaUrl || stepFollowUpMessages.length > 0) {
+    if (replyText || stepPoll || stepMediaUrl) {
       let mediaSentOk = false;
       if (stepMediaUrl) {
         console.log(`[${corrId}] Outbound media to ${phoneNumber}: ${stepMediaUrl}`);
@@ -285,20 +281,7 @@ async function handleSingleMessage(
           });
           if (mediaRes.ok) {
             const mJson = await mediaRes.json().catch(() => ({}));
-            if (mJson.success) {
-              mediaSentOk = true;
-              await supabase
-                .schema("central_cab")
-                .from("conversations")
-                .insert({
-                  user_id: userId,
-                  phone_number: phoneNumber,
-                  message: replyText || "[media]",
-                  direction: "outbound",
-                  message_type: "image",
-                  metadata: { correlationId: corrId, mediaUrl: stepMediaUrl },
-                });
-            }
+            if (mJson.success) mediaSentOk = true;
           }
         } catch (err) {
           console.error("Media send error:", err);
@@ -335,35 +318,6 @@ async function handleSingleMessage(
             direction: "outbound",
             message_type: "text",
             metadata: { correlationId: corrId },
-          });
-      }
-
-      for (const followUpMsg of stepFollowUpMessages) {
-        console.log(`[${corrId}] Outbound follow-up reply to ${phoneNumber}: ${followUpMsg.substring(0, 60)}`);
-
-        await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${supabaseServiceKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            to: phoneNumber,
-            message: followUpMsg,
-            sessionApiKey,
-          }),
-        });
-
-        await supabase
-          .schema("central_cab")
-          .from("conversations")
-          .insert({
-            user_id: userId,
-            phone_number: phoneNumber,
-            message: followUpMsg,
-            direction: "outbound",
-            message_type: "text",
-            metadata: { correlationId: corrId, followUp: true },
           });
       }
 

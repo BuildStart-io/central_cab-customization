@@ -25,7 +25,6 @@ export interface StepProcessResult {
   poll?: PollPayload;
   mediaUrl?: string;
   sendTextWithPoll?: boolean;
-  followUpMessages?: string[];
   nextFlow: string;
   nextStep: string;
   sessionData: any;
