@@ -91,10 +91,12 @@ export async function parseDriverHireRouteWithAi(
     };
   };
 
+  const openRouterApiKey = Deno.env.get("OPENROUTER_API_KEY_CENTRAL_CAB") || Deno.env.get("OPENROUTER_API_KEY") || "";
+  const openRouterModel = Deno.env.get("OPENROUTER_MODEL_CENTRAL_CAB") || "google/gemini-3.1-flash-lite";
   const aiGenerateUrl = Deno.env.get("AI_GENERATE_URL") || "https://ykzefldgpynswokdijur.supabase.co/functions/v1/ai-generate";
   const botApiKey = Deno.env.get("BOT_API_KEY") || "";
 
-  if (!aiGenerateUrl || !botApiKey) {
+  if (!openRouterApiKey && (!aiGenerateUrl || !botApiKey)) {
     return fallbackParse();
   }
 
@@ -118,30 +120,62 @@ Return STRICTLY raw JSON (no markdown, no backticks):
   "district": "string"
 }`;
 
-    const res = await fetch(aiGenerateUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-bot-key": botApiKey,
-        "x-bot-api-key": botApiKey,
-        Authorization: `Bearer ${botApiKey}`,
-      },
-      body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
-        messages: [{ role: "user", content: prompt }],
-        temperature: 0.2,
-        maxTokens: 500,
-      }),
-      signal: AbortSignal.timeout(6000),
-    });
-
-    if (!res.ok) {
-      console.warn("[parseDriverHireRouteWithAi] HTTP error:", res.status);
-      return fallbackParse();
+    let rawText = "";
+    if (openRouterApiKey) {
+      try {
+        const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${openRouterApiKey}`,
+            "HTTP-Referer": "https://centralcabs.buildstart.io",
+            "X-Title": "Central Cabs Route Parser",
+          },
+          body: JSON.stringify({
+            model: openRouterModel,
+            messages: [{ role: "user", content: prompt }],
+            temperature: 0.2,
+            max_tokens: 500,
+          }),
+          signal: AbortSignal.timeout(6000),
+        });
+        if (res.ok) {
+          const resData = await res.json();
+          rawText = resData?.choices?.[0]?.message?.content || "";
+        } else {
+          console.warn("[parseDriverHireRouteWithAi] OpenRouter HTTP error:", res.status);
+        }
+      } catch (orErr) {
+        console.warn("[parseDriverHireRouteWithAi] OpenRouter error:", orErr);
+      }
     }
 
-    const resData = await res.json();
-    const rawText = resData?.text || resData?.choices?.[0]?.message?.content || "";
+    if (!rawText && aiGenerateUrl && botApiKey) {
+      const res = await fetch(aiGenerateUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-bot-key": botApiKey,
+          "x-bot-api-key": botApiKey,
+          Authorization: `Bearer ${botApiKey}`,
+        },
+        body: JSON.stringify({
+          model: "google/gemini-2.5-flash",
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.2,
+          maxTokens: 500,
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+
+      if (!res.ok) {
+        console.warn("[parseDriverHireRouteWithAi] HTTP error:", res.status);
+        return fallbackParse();
+      }
+
+      const resData = await res.json();
+      rawText = resData?.text || resData?.choices?.[0]?.message?.content || "";
+    }
     if (!rawText) return fallbackParse();
 
     let cleaned = rawText.trim();

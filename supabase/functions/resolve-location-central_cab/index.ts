@@ -127,6 +127,8 @@ function parseCoordinatesFromUrlOrText(str: string): { coords: { lat: number; ln
 
 // Ask Gemini AI to normalize a Sri Lankan place name, district and coordinates
 async function resolveViaGemini(inputQuery: string): Promise<ResolvedLocation | null> {
+  const openRouterApiKey = Deno.env.get("OPENROUTER_API_KEY_CENTRAL_CAB") || Deno.env.get("OPENROUTER_API_KEY") || "";
+  const openRouterModel = Deno.env.get("OPENROUTER_MODEL_CENTRAL_CAB") || "google/gemini-3.1-flash-lite";
   const aiGenerateUrl =
     Deno.env.get("AI_GENERATE_URL") || "https://ykzefldgpynswokdijur.supabase.co/functions/v1/ai-generate";
   const botApiKey = Deno.env.get("BOT_API_KEY") || "";
@@ -150,31 +152,62 @@ Return STRICTLY a raw JSON object with NO markdown formatting, NO backticks, and
 }`;
 
   try {
-    const res = await fetch(aiGenerateUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${botApiKey}`,
-      },
-      body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
-        messages: [
-          {
-            role: "user",
-            content: prompt,
+    let rawText = "";
+    if (openRouterApiKey) {
+      try {
+        const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${openRouterApiKey}`,
+            "HTTP-Referer": "https://centralcabs.buildstart.io",
+            "X-Title": "Central Cabs Location Resolver",
           },
-        ],
-        maxTokens: 1000,
-      }),
-    });
-
-    if (!res.ok) {
-      console.warn("[resolveViaGemini] HTTP error:", res.status, await res.text());
-      return null;
+          body: JSON.stringify({
+            model: openRouterModel,
+            messages: [{ role: "user", content: prompt }],
+            max_tokens: 1000,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          rawText = data?.choices?.[0]?.message?.content || "";
+        } else {
+          console.warn("[resolveViaGemini] OpenRouter HTTP error:", res.status, await res.text());
+        }
+      } catch (orErr) {
+        console.warn("[resolveViaGemini] OpenRouter notice:", orErr);
+      }
     }
 
-    const data = await res.json();
-    const rawText = data?.text || data?.choices?.[0]?.message?.content || "";
+    if (!rawText && botApiKey) {
+      const res = await fetch(aiGenerateUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${botApiKey}`,
+        },
+        body: JSON.stringify({
+          model: "google/gemini-2.5-flash",
+          messages: [
+            {
+              role: "user",
+              content: prompt,
+            },
+          ],
+          maxTokens: 1000,
+        }),
+      });
+
+      if (!res.ok) {
+        console.warn("[resolveViaGemini] HTTP error:", res.status, await res.text());
+        return null;
+      }
+
+      const data = await res.json();
+      rawText = data?.text || data?.choices?.[0]?.message?.content || "";
+    }
     if (!rawText) return null;
 
     // Extract JSON object

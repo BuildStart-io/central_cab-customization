@@ -1200,13 +1200,43 @@ OUTPUT ONLY THE JSON OBJECT. No markdown code blocks, no backticks, no extra exp
     { role: "user", content: trimmed }
   ];
 
+  const openRouterApiKey = Deno.env.get("OPENROUTER_API_KEY_CENTRAL_CAB") || Deno.env.get("OPENROUTER_API_KEY");
+  const openRouterModel = Deno.env.get("OPENROUTER_MODEL_CENTRAL_CAB") || "google/gemini-3.1-flash-lite";
   const aiGenerateUrl = Deno.env.get("AI_GENERATE_URL");
   const botApiKey = Deno.env.get("BOT_API_KEY");
   const lovableApiKey = Deno.env.get("LOVABLE_API_KEY");
 
   try {
     let rawText = "";
-    if (aiGenerateUrl && botApiKey) {
+    if (openRouterApiKey) {
+      try {
+        const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${openRouterApiKey}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://centralcabs.buildstart.io",
+            "X-Title": "Central Cabs WhatsApp Bot",
+          },
+          body: JSON.stringify({
+            model: openRouterModel,
+            messages,
+            temperature: 0.4,
+            max_tokens: 800,
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (res.ok) {
+          const j = await res.json();
+          rawText = j.choices?.[0]?.message?.content || "";
+        } else {
+          console.warn("[classifyAndAnswerWithAi] OpenRouter HTTP error:", res.status, await res.text());
+        }
+      } catch (orErr) {
+        console.warn("[classifyAndAnswerWithAi] OpenRouter error:", orErr);
+      }
+    }
+    if (!rawText && aiGenerateUrl && botApiKey) {
       const res = await fetch(aiGenerateUrl, {
         method: "POST",
         headers: {
@@ -1226,7 +1256,7 @@ OUTPUT ONLY THE JSON OBJECT. No markdown code blocks, no backticks, no extra exp
         const j = await res.json();
         rawText = j.text || j.choices?.[0]?.message?.content || "";
       }
-    } else if (lovableApiKey) {
+    } else if (!rawText && lovableApiKey) {
       const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
         method: "POST",
         headers: { Authorization: `Bearer ${lovableApiKey}`, "Content-Type": "application/json" },
