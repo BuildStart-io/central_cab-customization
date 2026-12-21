@@ -24,6 +24,12 @@ export interface StepProcessResult {
   replyText: string;
   poll?: PollPayload;
   mediaUrl?: string;
+  followUpMessages?: string[];
+  adminAlertText?: string;
+  leadUpdate?: {
+    message: string;
+    isVoice?: boolean;
+  };
   sendTextWithPoll?: boolean;
   nextFlow: string;
   nextStep: string;

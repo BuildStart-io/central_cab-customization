@@ -239,11 +239,187 @@ function isPossibleQuestion(text: string, messageType?: string): boolean {
   return false;
 }
 
+// ============================================================================
+// SIMPLE LEAD MODE (No Polls, Welcome + 10-Point Sinhala Form + FAQ AI + Admin Alert)
+// Keeps all legacy poll/flow functions intact below so they can be re-enabled anytime.
+// ============================================================================
+export const SIMPLE_LEAD_MODE = true;
+const SIMPLE_LEAD_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+export const BASIC_TRIP_DETAILS_FORM = `අප වෙත පහත ඉල්ලා ඇති මූලික තොරතුරු අදාළ අංක යොදා ලබාදෙන්න. ඉතා ඉක්මනින් ගමනට අදාළ නිවැරදිම Final Quotation එක එවන්නම්.
+
+1- ආරම්භක ස්ථානය -
+
+2- ගමන යන ස්ථානය -
+
+3- අවසන් කරන ස්ථානය -
+
+4- කී දෙනෙක් ගමන යනවාද -
+
+5- දින කීයක ගමනක්ද -
+
+6- යාමට ඒමට දෙකටමද -
+
+7- අවශ්‍ය වාහනය -
+
+8- AC / Non AC -
+
+9- A-High roof / B-Flat roof / C-Any Van / D-Any Car
+
+10- ස්ථාන කිහිපයකට යන්නේ නම් එම ස්ථාන පිළිවෙළින් පහත දක්වන්න.
+1 -
+2 -
+3 -
+4 -
+5 -
+
+ටයිප් කිරීම අපහසුනම් පිළිවෙළින් අංකය කියා අංකයට අදාළ පිළිතුර කියන්න. එලෙස සියල්ලම එක වොයිස් මැසේජ් එකකින් යොමුකරන්න. ස්තූතියි.`;
+
 function getWelcomeMessage(welcomeSetting?: any): string {
   if (welcomeSetting?.text?.trim()) {
     return welcomeSetting.text.trim();
   }
   return "Welcome to Central Cabs & Delivery / Central Cabs වෙත සාදරයෙන් පිළිගනිමු!";
+}
+
+async function classifyLeadOrFaqWithAi(
+  supabase: any,
+  userId: string,
+  userMessage: string,
+  phoneNumber: string
+): Promise<{ type: "faq_question" | "trip_details" | "greeting"; reply: string }> {
+  const trimmed = (userMessage || "").trim();
+  const lower = trimmed.toLowerCase();
+
+  // Fast deterministic checks to avoid unnecessary AI calls
+  if (/^(hi+|hello+|hey+|good\s*(morning|afternoon|evening)|ayubowan|ආයුබෝවන්|ok|okay|thanks?|thank\s*you|ස්තූතියි|හරි|ඔව්)\.?$/i.test(lower)) {
+    return { type: "greeting", reply: "" };
+  }
+
+  // Filled numbered form (e.g. "1- Colombo", "2. Kandy")
+  const numberedMatches = trimmed.match(/(?:^|\n)\s*(?:10|[1-9])\s*[-–.)]\s*\S+/g) || [];
+  if (numberedMatches.length >= 2) {
+    return { type: "trip_details", reply: "" };
+  }
+
+  // Fetch active FAQs from central_cab.faqs
+  let faqs: Array<{ question: string; answer: string }> = [];
+  try {
+    const { data: dbFaqs } = await supabase
+      .schema("central_cab")
+      .from("faqs")
+      .select("question, answer")
+      .eq("is_active", true)
+      .eq("user_id", userId);
+    if (Array.isArray(dbFaqs)) faqs = dbFaqs;
+  } catch (err) {
+    console.warn("[classifyLeadOrFaqWithAi] FAQ fetch warning:", err);
+  }
+
+  const faqText = faqs.length > 0
+    ? faqs.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join("\n\n")
+    : "No custom FAQs available in database.";
+
+  // High-confidence direct Sinhala FAQ substring match (works even offline)
+  if (faqs.length > 0) {
+    for (const f of faqs) {
+      const qLower = (f.question || "").toLowerCase().trim();
+      if (qLower && (qLower.includes(lower) || lower.includes(qLower)) && lower.length >= 8) {
+        return { type: "faq_question", reply: f.answer };
+      }
+    }
+  }
+
+  const openRouterApiKey = Deno.env.get("OPENROUTER_API_KEY_CENTRAL_CAB") || Deno.env.get("OPENROUTER_API_KEY");
+  const openRouterModel = Deno.env.get("OPENROUTER_MODEL_CENTRAL_CAB") || "google/gemini-3.1-flash-lite";
+
+  if (!openRouterApiKey) {
+    return isPossibleQuestion(trimmed)
+      ? {
+          type: "faq_question",
+          reply: "අපගේ නියෝජිතයෙකු ඉක්මනින් ඔබට පිළිතුරු ලබා දෙනු ඇත.",
+        }
+      : { type: "trip_details", reply: "" };
+  }
+
+  // Detect reply language from script/message
+  const hasSinhala = /[\u0D80-\u0DFF]/.test(trimmed);
+  const looksEnglish = /^[a-z0-9\s.,?!'":;()\-/]+$/i.test(trimmed) && !/\b(oyala|oyata|thiyeda|thiyenawada|puluwanda|kiyada|ganna|yanna|kohomada|danna|ewanna|kawadda|nadda|mokakda|eka|eke)\b/i.test(lower);
+  const langRule = looksEnglish && !hasSinhala
+    ? "Reply in polite, concise English."
+    : "Reply in polite, natural Sinhala script (even if the user wrote in Singlish).";
+
+  const systemPrompt = `You are the Ceylon Central Cabs & Delivery WhatsApp Assistant.
+We have ALREADY sent the customer a 10-point trip details form and are waiting for them to fill it or ask a question.
+
+=== VERIFIED DATABASE FAQS ===
+${faqText}
+
+=== STRICT RULES ===
+- Classify the customer's message into ONE of:
+  1. "faq_question": The customer is asking a question/doubt about our services, vehicles, booking process, cancellation, airport transfers, lorry/van/bus availability, or pricing policy.
+     - Answer strictly based on the VERIFIED DATABASE FAQS above in 1-3 concise sentences.
+     - Do NOT invent exact prices, per-km rates, or discounts. If asked for exact price, politely ask them to share their trip details from the form above so our team can send the Final Quotation.
+     - If the question is NOT covered in the FAQs at all, reply briefly that our team will answer shortly with the exact details.
+     - ${langRule}
+  2. "trip_details": The customer is sharing trip/booking details (pickup, destination, dates, passenger count, vehicle preference, AC/Non-AC, route, stops, or their name/number for a hire). Set "reply" to "".
+  3. "greeting": Simple greeting, acknowledgment, or emoji with no question and no trip details. Set "reply" to "".
+
+Output STRICTLY raw JSON (no markdown, no backticks):
+{
+  "type": "faq_question" | "trip_details" | "greeting",
+  "reply": "string"
+}`;
+
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${openRouterApiKey}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://centralcabs.buildstart.io",
+        "X-Title": "Central Cabs Lead & FAQ Bot",
+      },
+      body: JSON.stringify({
+        model: openRouterModel,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: trimmed },
+        ],
+        temperature: 0.3,
+        max_tokens: 400,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (res.ok) {
+      const json = await res.json();
+      let cleaned = (json?.choices?.[0]?.message?.content || "").trim();
+      if (cleaned.startsWith("```")) {
+        cleaned = cleaned.replace(/^```[a-z]*\n?/i, "").replace(/\n?```$/i, "").trim();
+      }
+      const parsed = JSON.parse(cleaned);
+      if (parsed && ["faq_question", "trip_details", "greeting"].includes(parsed.type)) {
+        return {
+          type: parsed.type,
+          reply: typeof parsed.reply === "string" ? parsed.reply.trim() : "",
+        };
+      }
+    } else {
+      console.warn("[classifyLeadOrFaqWithAi] OpenRouter HTTP error:", res.status, await res.text());
+    }
+  } catch (err) {
+    console.warn("[classifyLeadOrFaqWithAi] AI error:", err);
+  }
+
+  // Safe fallback if AI request fails
+  if (isPossibleQuestion(trimmed)) {
+    return {
+      type: "faq_question",
+      reply: "අපගේ නියෝජිතයෙකු ඉක්මනින් ඔබට පිළිතුරු ලබා දෙනු ඇත.",
+    };
+  }
+  return { type: "trip_details", reply: "" };
 }
 
 export async function processCustomerChatStep(
@@ -264,6 +440,102 @@ export async function processCustomerChatStep(
   const trimmed = (messageText || "").trim();
   const lower = trimmed.toLowerCase();
   const data = session.session_data || {};
+
+  // =========================================================================
+  // 0. SIMPLE LEAD MODE (No Polls: Welcome + 10-Point Form + FAQ AI + Admin Alert)
+  // =========================================================================
+  if (SIMPLE_LEAD_MODE) {
+    const sentAtMs = data.welcome_sent_at ? new Date(data.welcome_sent_at).getTime() : 0;
+    const isWithinCooldown =
+      session.current_step === "AWAITING_DETAILS" &&
+      sentAtMs > 0 &&
+      (Date.now() - sentAtMs) < SIMPLE_LEAD_COOLDOWN_MS;
+
+    // First message (or after 24-hour cooldown): send Welcome banner/text + 10-point Sinhala form
+    if (!isWithinCooldown) {
+      const welcomeMsg = getWelcomeMessage(welcomeSetting);
+      const welcomeMedia =
+        welcomeSetting?.media_url ||
+        (Array.isArray(welcomeSetting?.media_urls) && welcomeSetting.media_urls[0]) ||
+        undefined;
+      console.log(`[stateMachine] SIMPLE_LEAD_MODE: Sending Welcome + 10-point form to ${phoneNumber}`);
+      return {
+        replyText: welcomeMsg,
+        mediaUrl: welcomeMedia,
+        followUpMessages: [BASIC_TRIP_DETAILS_FORM],
+        nextFlow: "IDLE",
+        nextStep: "AWAITING_DETAILS",
+        sessionData: {
+          ...data,
+          language: "si",
+          welcome_sent_at: new Date().toISOString(),
+        },
+      };
+    }
+
+    // Subsequent message within 24h: handle voice notes, trip details, or FAQ questions (NO Polls!)
+    const cleanPhone = String(phoneNumber || "").split("@")[0].replace(/\D/g, "");
+    const customerName =
+      rawPayload?.payload?._data?.notifyName ||
+      rawPayload?.notifyName ||
+      rawPayload?._data?.notifyName ||
+      "";
+    const customerLabel = customerName ? `${customerName} (+${cleanPhone})` : `+${cleanPhone}`;
+
+    // Voice note lead
+    if (messageType === "ptt" || messageType === "audio") {
+      console.log(`[stateMachine] SIMPLE_LEAD_MODE: Voice lead received from ${phoneNumber}`);
+      return {
+        replyText: "ස්තූතියි! ඔබගේ Voice පණිවිඩය අපට ලැබුණා. අපගේ කණ්ඩායම එය පරීක්ෂා කර ඉතා ඉක්මනින් Final Quotation එක WhatsApp මගින් එවනු ඇත. 🙏",
+        adminAlertText: `🔔 *New Voice Lead — Central Cabs*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${customerLabel}\n🎤 *Details:* Customer sent a voice message.\nPlease listen in WhatsApp chat & send Final Quotation.`,
+        leadUpdate: { message: "[Voice Message Lead]", isVoice: true },
+        nextFlow: "IDLE",
+        nextStep: "AWAITING_DETAILS",
+        sessionData: data,
+      };
+    }
+
+    if (!trimmed) {
+      return {
+        replyText: "",
+        nextFlow: "IDLE",
+        nextStep: "AWAITING_DETAILS",
+        sessionData: data,
+      };
+    }
+
+    // Classify message: FAQ question vs Trip details vs Simple greeting
+    const classified = await classifyLeadOrFaqWithAi(supabase, userId, trimmed, phoneNumber);
+    console.log(`[stateMachine] SIMPLE_LEAD_MODE: Classified '${trimmed.substring(0, 40)}' as ${classified.type}`);
+
+    if (classified.type === "faq_question" && classified.reply) {
+      return {
+        replyText: classified.reply,
+        nextFlow: "IDLE",
+        nextStep: "AWAITING_DETAILS",
+        sessionData: data,
+      };
+    }
+
+    if (classified.type === "trip_details") {
+      return {
+        replyText: "ස්තූතියි! ඔබගේ ගමන් විස්තර අපට ලැබුණා. අපගේ කණ්ඩායම පරීක්ෂා කර ඉතා ඉක්මනින් Final Quotation එක WhatsApp මගින් එවනු ඇත. 🙏",
+        adminAlertText: `🔔 *New Trip Lead — Central Cabs*\n━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* ${customerLabel}\n\n📝 *Details:*\n${trimmed}\n━━━━━━━━━━━━━━━━━━━━`,
+        leadUpdate: { message: trimmed, isVoice: false },
+        nextFlow: "IDLE",
+        nextStep: "AWAITING_DETAILS",
+        sessionData: data,
+      };
+    }
+
+    // Simple greeting / ack inside 24h cooldown -> stay quiet (no spam, no polls)
+    return {
+      replyText: "",
+      nextFlow: "IDLE",
+      nextStep: "AWAITING_DETAILS",
+      sessionData: data,
+    };
+  }
 
   // Session Expiration Guard: If an in-progress session has been idle for > 3 hours, reset to WELCOME
   const lastActive = session.last_interaction || session.updated_at;

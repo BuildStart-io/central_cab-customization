@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { processCustomerChatStep, BotSessionState } from "./stateMachine.ts";
+import { processCustomerChatStep, BotSessionState, SIMPLE_LEAD_MODE } from "./stateMachine.ts";
 import { handleAdminMessage, isAdminUser, extractOrderCode, CabSystemSettings } from "./adminHandler.ts";
 import { PricingSettings } from "./pricingEngine.ts";
 import { runAllAutomatedTests } from "./testRunner.ts";
@@ -276,7 +276,8 @@ async function handleSingleMessage(
     };
 
     // Stale session guard (inactive > 3 hours resets in-progress booking to WELCOME, preserving language)
-    if (sessionRecord) {
+    // Disabled in SIMPLE_LEAD_MODE because stateMachine manages its own 24-hour cooldown on AWAITING_DETAILS.
+    if (!SIMPLE_LEAD_MODE && sessionRecord) {
       const lastActive = sessionRecord.last_interaction || sessionRecord.updated_at;
       if (lastActive) {
         const lastActiveTime = new Date(lastActive).getTime();
@@ -407,6 +408,9 @@ async function handleSingleMessage(
     replyText = stepResult.replyText;
     const stepPoll = stepResult.poll;
     const stepMediaUrl = stepResult.mediaUrl;
+    const stepFollowUpMessages = Array.isArray(stepResult.followUpMessages)
+      ? stepResult.followUpMessages.filter((m) => typeof m === "string" && m.trim().length > 0)
+      : [];
 
     // Persist updated session
     await supabase
@@ -422,8 +426,68 @@ async function handleSingleMessage(
         updated_at: new Date().toISOString(),
       });
 
-    // 4. Send outbound WhatsApp reply or poll if generated
-    if (replyText || stepPoll || stepMediaUrl) {
+    // Save/update lead record when trip details or voice note lead arrives
+    if (stepResult.leadUpdate) {
+      try {
+        const customerName =
+          rawPayload?.payload?._data?.notifyName ||
+          rawPayload?.notifyName ||
+          rawPayload?._data?.notifyName ||
+          null;
+        await supabase
+          .schema("central_cab")
+          .from("leads")
+          .upsert(
+            {
+              user_id: userId,
+              phone_number: phoneNumber,
+              normal_phone: phoneDigits || phoneNumber,
+              ...(customerName ? { customer_name: customerName } : {}),
+              status: "new",
+              lead_source: "whatsapp",
+              custom_fields: {
+                last_lead_message: stepResult.leadUpdate.message,
+                is_voice: Boolean(stepResult.leadUpdate.isVoice),
+                last_lead_at: new Date().toISOString(),
+              },
+            },
+            { onConflict: "user_id,phone_number" }
+          );
+      } catch (leadErr) {
+        console.warn(`[${corrId}] Lead upsert warning:`, (leadErr as Error).message);
+      }
+    }
+
+    // Send WhatsApp Lead Alert to Admin number
+    if (stepResult.adminAlertText) {
+      const targetAdminPhone = (
+        systemSettings?.hire_admin_number ||
+        systemSettings?.admin_whatsapp_number ||
+        ""
+      ).trim();
+      if (targetAdminPhone) {
+        try {
+          console.log(`[${corrId}] Sending New Lead Alert to admin ${targetAdminPhone}`);
+          await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${supabaseServiceKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              to: targetAdminPhone,
+              message: stepResult.adminAlertText,
+              sessionApiKey,
+            }),
+          });
+        } catch (alertErr) {
+          console.warn(`[${corrId}] Admin Lead Alert warning:`, (alertErr as Error).message);
+        }
+      }
+    }
+
+    // 4. Send outbound WhatsApp reply, follow-up form, or poll if generated
+    if (replyText || stepPoll || stepMediaUrl || stepFollowUpMessages.length > 0) {
       let mediaSentOk = false;
       if (stepMediaUrl) {
         console.log(`[${corrId}] Outbound media to ${phoneNumber}: ${stepMediaUrl}`);
@@ -443,7 +507,20 @@ async function handleSingleMessage(
           });
           if (mediaRes.ok) {
             const mJson = await mediaRes.json().catch(() => ({}));
-            if (mJson.success) mediaSentOk = true;
+            if (mJson.success) {
+              mediaSentOk = true;
+              await supabase
+                .schema("central_cab")
+                .from("conversations")
+                .insert({
+                  user_id: userId,
+                  phone_number: phoneNumber,
+                  message: replyText || "[media]",
+                  direction: "outbound",
+                  message_type: "image",
+                  metadata: { correlationId: corrId, mediaUrl: stepMediaUrl },
+                });
+            }
           }
         } catch (err) {
           console.error("Media send error:", err);
@@ -480,6 +557,36 @@ async function handleSingleMessage(
             direction: "outbound",
             message_type: "text",
             metadata: { correlationId: corrId },
+          });
+      }
+
+      // Send sequential follow-up messages (e.g. 10-point Sinhala Trip Details Form after Welcome)
+      for (const followUpMsg of stepFollowUpMessages) {
+        console.log(`[${corrId}] Outbound follow-up message to ${phoneNumber}: ${followUpMsg.substring(0, 60)}`);
+
+        await fetch(`${supabaseUrl}/functions/v1/send-whatsapp-central_cab`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${supabaseServiceKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            to: phoneNumber,
+            message: followUpMsg,
+            sessionApiKey,
+          }),
+        });
+
+        await supabase
+          .schema("central_cab")
+          .from("conversations")
+          .insert({
+            user_id: userId,
+            phone_number: phoneNumber,
+            message: followUpMsg,
+            direction: "outbound",
+            message_type: "text",
+            metadata: { correlationId: corrId, followUp: true },
           });
       }
 
