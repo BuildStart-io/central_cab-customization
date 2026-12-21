@@ -175,16 +175,7 @@ export async function queryFaqsAndAi(
       }
     }
 
-    // High confidence direct database match in matching script
-    if (bestFaq && highestScore >= 10) {
-      const hasSinhalaChars = /[\u0D80-\u0DFF]/.test(bestFaq.answer);
-      const langMatches = (lang === "si" && hasSinhalaChars) || (lang === "en" && !hasSinhalaChars);
-      if (langMatches) {
-        return bestFaq.answer;
-      }
-    }
-
-    // If candidate found (even across different language/script), pass as matched hint to AI
+    // Pass matched candidate to OpenRouter so answers combine FAQs + AI Training topics naturally
     if (bestFaq && highestScore >= 2) {
       matchedFaqHint = bestFaq;
     }

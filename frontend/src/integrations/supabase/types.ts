@@ -673,6 +673,42 @@ export type Database = {
       contact_usage: Database["public"]["Tables"]["contact_usage"]
       faq_usage_logs: Database["public"]["Tables"]["faq_usage_logs"]
       faqs: Database["public"]["Tables"]["faqs"]
+      ai_knowledge_topics: {
+        Row: {
+          category: string
+          content: string
+          created_at: string
+          id: string
+          is_active: boolean
+          priority: number
+          topic: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          category?: string
+          content: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          priority?: number
+          topic: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          category?: string
+          content?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          priority?: number
+          topic?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       fcm_tokens: Database["public"]["Tables"]["fcm_tokens"]
       leads: Database["public"]["Tables"]["leads"]
       platform_settings: Database["public"]["Tables"]["platform_settings"]

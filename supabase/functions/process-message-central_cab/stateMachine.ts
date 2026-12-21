@@ -282,6 +282,72 @@ function getWelcomeMessage(welcomeSetting?: any): string {
   return "Welcome to Central Cabs & Delivery / Central Cabs වෙත සාදරයෙන් පිළිගනිමු!";
 }
 
+const MAX_KNOWLEDGE_BASE_CHARS = 14000;
+
+async function fetchKnowledgeBaseText(
+  supabase: any,
+  userId: string,
+  userMessage: string
+): Promise<string> {
+  try {
+    const { data: topics, error } = await supabase
+      .schema("central_cab")
+      .from("ai_knowledge_topics")
+      .select("topic, category, content, priority, updated_at")
+      .eq("user_id", userId)
+      .eq("is_active", true)
+      .order("priority", { ascending: false })
+      .order("updated_at", { ascending: false });
+
+    if (error || !Array.isArray(topics) || topics.length === 0) {
+      return "";
+    }
+
+    const tokens = (userMessage || "")
+      .toLowerCase()
+      .replace(/[?!,.:;()_\-/\\]+/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+
+    const scored = topics
+      .filter((t: any) => String(t?.topic || "").trim() && String(t?.content || "").trim())
+      .map((t: any, idx: number) => {
+        const topicLower = String(t.topic).toLowerCase();
+        const contentLower = String(t.content).toLowerCase();
+        let score = (Number(t.priority) || 0) * 2;
+        for (const tok of tokens) {
+          if (topicLower.includes(tok)) score += 5;
+          else if (contentLower.includes(tok)) score += 1;
+        }
+        return { t, score, idx };
+      })
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+
+    const blocks: string[] = [];
+    let totalLen = 0;
+    for (const { t } of scored) {
+      const cat = String(t.category || "general").trim();
+      const header = `### Topic: ${String(t.topic).trim()} [${cat}]\n`;
+      const body = String(t.content).trim();
+      const block = `${header}${body}`;
+      if (totalLen + block.length > MAX_KNOWLEDGE_BASE_CHARS) {
+        const remaining = MAX_KNOWLEDGE_BASE_CHARS - totalLen - header.length - 4;
+        if (remaining > 120) {
+          blocks.push(`${header}${body.slice(0, remaining)}...`);
+        }
+        break;
+      }
+      blocks.push(block);
+      totalLen += block.length + 2;
+    }
+
+    return blocks.join("\n\n");
+  } catch (err) {
+    console.warn("[fetchKnowledgeBaseText] Warning:", err);
+    return "";
+  }
+}
+
 async function classifyLeadOrFaqWithAi(
   supabase: any,
   userId: string,
@@ -302,38 +368,44 @@ async function classifyLeadOrFaqWithAi(
     return { type: "trip_details", reply: "" };
   }
 
-  // Fetch active FAQs from central_cab.faqs
+  // Fetch active FAQs and topic-based AI Training knowledge in parallel
   let faqs: Array<{ question: string; answer: string }> = [];
+  let knowledgeText = "";
   try {
-    const { data: dbFaqs } = await supabase
-      .schema("central_cab")
-      .from("faqs")
-      .select("question, answer")
-      .eq("is_active", true)
-      .eq("user_id", userId);
-    if (Array.isArray(dbFaqs)) faqs = dbFaqs;
+    const [faqRes, kbText] = await Promise.all([
+      supabase
+        .schema("central_cab")
+        .from("faqs")
+        .select("question, answer")
+        .eq("is_active", true)
+        .eq("user_id", userId),
+      fetchKnowledgeBaseText(supabase, userId, trimmed),
+    ]);
+    if (Array.isArray(faqRes?.data)) faqs = faqRes.data;
+    knowledgeText = kbText;
   } catch (err) {
-    console.warn("[classifyLeadOrFaqWithAi] FAQ fetch warning:", err);
+    console.warn("[classifyLeadOrFaqWithAi] Knowledge fetch warning:", err);
   }
 
   const faqText = faqs.length > 0
     ? faqs.map((f) => `Q: ${f.question}\nA: ${f.answer}`).join("\n\n")
     : "No custom FAQs available in database.";
 
-  // High-confidence direct Sinhala FAQ substring match (works even offline)
-  if (faqs.length > 0) {
+  const knowledgeSection = knowledgeText
+    ? `\n=== AI TRAINING KNOWLEDGE BASE (TOPICS & NOTES) ===\n${knowledgeText}\n`
+    : "";
+
+  const openRouterApiKey = Deno.env.get("OPENROUTER_API_KEY_CENTRAL_CAB") || Deno.env.get("OPENROUTER_API_KEY");
+  const openRouterModel = Deno.env.get("OPENROUTER_MODEL_CENTRAL_CAB") || "google/gemini-3.1-flash-lite";
+
+  if (!openRouterApiKey) {
+    // Offline fallback only if OpenRouter API key is not configured
     for (const f of faqs) {
       const qLower = (f.question || "").toLowerCase().trim();
       if (qLower && (qLower.includes(lower) || lower.includes(qLower)) && lower.length >= 8) {
         return { type: "faq_question", reply: f.answer };
       }
     }
-  }
-
-  const openRouterApiKey = Deno.env.get("OPENROUTER_API_KEY_CENTRAL_CAB") || Deno.env.get("OPENROUTER_API_KEY");
-  const openRouterModel = Deno.env.get("OPENROUTER_MODEL_CENTRAL_CAB") || "google/gemini-3.1-flash-lite";
-
-  if (!openRouterApiKey) {
     return isPossibleQuestion(trimmed)
       ? {
           type: "faq_question",
@@ -351,16 +423,16 @@ async function classifyLeadOrFaqWithAi(
 
   const systemPrompt = `You are the Ceylon Central Cabs & Delivery WhatsApp Assistant.
 We have ALREADY sent the customer a 10-point trip details form and are waiting for them to fill it or ask a question.
-
+${knowledgeSection}
 === VERIFIED DATABASE FAQS ===
 ${faqText}
 
 === STRICT RULES ===
 - Classify the customer's message into ONE of:
-  1. "faq_question": The customer is asking a question/doubt about our services, vehicles, booking process, cancellation, airport transfers, lorry/van/bus availability, or pricing policy.
-     - Answer strictly based on the VERIFIED DATABASE FAQS above in 1-3 concise sentences.
-     - Do NOT invent exact prices, per-km rates, or discounts. If asked for exact price, politely ask them to share their trip details from the form above so our team can send the Final Quotation.
-     - If the question is NOT covered in the FAQs at all, reply briefly that our team will answer shortly with the exact details.
+  1. "faq_question": The customer is asking a question/doubt about our services, vehicles, policies, booking process, cancellation, airport transfers, lorry/van/bus availability, pricing policy, or any topic covered above.
+     - Answer accurately based ONLY on the AI TRAINING KNOWLEDGE BASE (TOPICS & NOTES) and VERIFIED DATABASE FAQS above in 1-3 concise sentences. Combine relevant points naturally if needed.
+     - Do NOT invent exact trip prices, per-km rates, or discounts that are NOT explicitly written above. If asked for exact price and not explicitly listed above, politely ask them to share their trip details from the form above so our team can send the Final Quotation.
+     - If the question is NOT covered in either the AI Training Topics or the FAQs, reply briefly that our team will answer shortly with the exact details.
      - ${langRule}
   2. "trip_details": The customer is sharing trip/booking details (pickup, destination, dates, passenger count, vehicle preference, AC/Non-AC, route, stops, or their name/number for a hire). Set "reply" to "".
   3. "greeting": Simple greeting, acknowledgment, or emoji with no question and no trip details. Set "reply" to "".
@@ -1208,20 +1280,25 @@ export async function classifyAndAnswerWithAi(
     return { action: "cancel", reply: "" };
   }
 
-  // 1. Fetch FAQs from database
+  // 1. Fetch FAQs and topic-based AI Training knowledge in parallel
   let faqs: Array<{ question: string; answer: string; category?: string }> = [];
+  let knowledgeText = "";
   try {
-    const { data: dbFaqs, error } = await supabase
-      .schema("central_cab")
-      .from("faqs")
-      .select("question, answer, category")
-      .eq("is_active", true)
-      .eq("user_id", userId);
-    if (!error && Array.isArray(dbFaqs)) {
-      faqs = dbFaqs;
+    const [faqRes, kbText] = await Promise.all([
+      supabase
+        .schema("central_cab")
+        .from("faqs")
+        .select("question, answer, category")
+        .eq("is_active", true)
+        .eq("user_id", userId),
+      fetchKnowledgeBaseText(supabase, userId, trimmed),
+    ]);
+    if (!faqRes?.error && Array.isArray(faqRes?.data)) {
+      faqs = faqRes.data;
     }
+    knowledgeText = kbText;
   } catch (err) {
-    console.warn("[classifyAndAnswerWithAi] Error fetching faqs:", err);
+    console.warn("[classifyAndAnswerWithAi] Error fetching knowledge/faqs:", err);
   }
 
   let faqText = "No custom FAQs available in database.";
@@ -1261,14 +1338,7 @@ export async function classifyAndAnswerWithAi(
       }
     }
 
-    if (bestFaq && highestScore >= 10) {
-      const hasSinhalaChars = /[\u0D80-\u0DFF]/.test(bestFaq.answer);
-      const langMatches = (lang === "si" && hasSinhalaChars) || (lang === "en" && !hasSinhalaChars);
-      if (langMatches) {
-        return { action: "answer_question", reply: bestFaq.answer };
-      }
-    }
-
+    // Always pass matched FAQ as a hint to OpenRouter so responses combine FAQs + AI Training topics naturally
     if (bestFaq && highestScore >= 2) {
       matchedFaqHint = bestFaq;
     }
@@ -1428,12 +1498,12 @@ ${serviceKnowledge}
 ${vehicleModelsContext}
 
 === STRICT PRICING & RATE POLICY ===
-- You do NOT know or calculate vehicle base prices, per-kilometer rates, coverage distances, or estimated total trip fares.
-- DO NOT quote or guess any prices, per-km rates, or fare numbers.
+- You do NOT know or calculate vehicle base prices, per-kilometer rates, coverage distances, or estimated total trip fares unless explicitly stated in the AI TRAINING KNOWLEDGE BASE or VERIFIED DATABASE FAQS below.
+- DO NOT invent or guess any prices, per-km rates, or fare numbers.
 - Trip fare calculation is performed automatically by the Central Cabs booking engine upon receiving the customer's pickup and drop-off locations.
-- If a customer asks about prices, rates, or fares, inform them that the exact fare is calculated automatically by the system when they share their pickup and destination locations, OR answer strictly from the VERIFIED DATABASE FAQS below if an exact matching FAQ exists.
+- If a customer asks about prices, rates, or fares, inform them that the exact fare is calculated automatically by the system when they share their pickup and destination locations, OR answer strictly from the AI TRAINING KNOWLEDGE BASE / VERIFIED DATABASE FAQS below if an exact matching policy exists.
 
-=== VERIFIED DATABASE FAQS ===
+${knowledgeText ? `=== AI TRAINING KNOWLEDGE BASE (TOPICS & NOTES) ===\n${knowledgeText}\n\n` : ""}=== VERIFIED DATABASE FAQS ===
 ${faqText}
 
 === TOOL CALLING & INTENT CLASSIFICATION INSTRUCTIONS ===
@@ -1449,8 +1519,8 @@ You MUST return a JSON object with this exact schema:
 Actions:
 1. "answer_question":
    The customer is asking a doubt, question, travel duration inquiry (e.g. "Kochchara welawak yaida", "how long will it take?"), driver arrival inquiry (e.g. "driver kawadda enne?"), vehicle feature question, payment question, or asking why an input is needed (e.g. "Thanagannadha avashava Enna").
-   - Answer directly and helpfully in "reply" in 1-3 sentences strictly based on the VERIFIED DATABASE FAQS and service specifications above.
-   - Do NOT quote unauthorized base prices, per-km rates, or invent pricing numbers.
+   - Answer directly and helpfully in "reply" in 1-3 sentences strictly based on the AI TRAINING KNOWLEDGE BASE (TOPICS & NOTES), VERIFIED DATABASE FAQS, and service specifications above. Combine relevant details naturally if needed.
+   - Do NOT quote unauthorized base prices, per-km rates, or invent pricing numbers that are not explicitly written above.
    - If asking about travel time/duration, use their route distance and Sri Lankan conditions (approx 40-50 km/h) to provide a helpful, realistic estimate, and reassure them that the driver will call in 5-10 minutes.
    - If asking when driver will arrive or call, explain that their order has been dispatched and a nearby driver will call within 5-10 minutes.
    - Follow ${langRule}.
@@ -1474,9 +1544,6 @@ OUTPUT ONLY THE JSON OBJECT. No markdown code blocks, no backticks, no extra exp
 
   const openRouterApiKey = Deno.env.get("OPENROUTER_API_KEY_CENTRAL_CAB") || Deno.env.get("OPENROUTER_API_KEY");
   const openRouterModel = Deno.env.get("OPENROUTER_MODEL_CENTRAL_CAB") || "google/gemini-3.1-flash-lite";
-  const aiGenerateUrl = Deno.env.get("AI_GENERATE_URL");
-  const botApiKey = Deno.env.get("BOT_API_KEY");
-  const lovableApiKey = Deno.env.get("LOVABLE_API_KEY");
 
   try {
     let rawText = "";
@@ -1507,38 +1574,8 @@ OUTPUT ONLY THE JSON OBJECT. No markdown code blocks, no backticks, no extra exp
       } catch (orErr) {
         console.warn("[classifyAndAnswerWithAi] OpenRouter error:", orErr);
       }
-    }
-    if (!rawText && aiGenerateUrl && botApiKey) {
-      const res = await fetch(aiGenerateUrl, {
-        method: "POST",
-        headers: {
-          "x-bot-key": botApiKey,
-          "x-bot-api-key": botApiKey,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          messages,
-          model: "google/gemini-2.5-flash",
-          temperature: 0.4,
-          maxTokens: 800
-        }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.ok) {
-        const j = await res.json();
-        rawText = j.text || j.choices?.[0]?.message?.content || "";
-      }
-    } else if (!rawText && lovableApiKey) {
-      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${lovableApiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "google/gemini-2.5-flash", messages, temperature: 0.4, max_tokens: 800 }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.ok) {
-        const j = await res.json();
-        rawText = j.choices?.[0]?.message?.content || "";
-      }
+    } else {
+      console.warn("[classifyAndAnswerWithAi] OPENROUTER_API_KEY_CENTRAL_CAB / OPENROUTER_API_KEY is not configured.");
     }
 
     let cleaned = rawText.trim();

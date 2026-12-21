@@ -21,6 +21,10 @@ BEGIN
     PERFORM cron.unschedule('send-followups-central_cab');
   END IF;
 
+  IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'send-broadcast-central_cab') THEN
+    PERFORM cron.unschedule('send-broadcast-central_cab');
+  END IF;
+
   -- Clean up any obsolete un-suffixed / old test job names if they exist
   IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'drain-central-cab-queue') THEN
     PERFORM cron.unschedule('drain-central-cab-queue');
@@ -35,6 +39,19 @@ SELECT cron.schedule(
   $$
   SELECT net.http_post(
     url     := '<FUNCTIONS_URL>/process-message-central_cab',
+    headers := '{"Content-Type":"application/json","Authorization":"Bearer <SERVICE_ROLE_KEY>"}'::jsonb,
+    body    := '{"trigger":"cron"}'::jsonb
+  );
+  $$
+);
+
+-- Driver group broadcast queue drainer safety net (prevents batches > batchSize from sitting pending for days).
+SELECT cron.schedule(
+  'send-broadcast-central_cab',
+  '* * * * *',
+  $$
+  SELECT net.http_post(
+    url     := '<FUNCTIONS_URL>/send-broadcast-central_cab',
     headers := '{"Content-Type":"application/json","Authorization":"Bearer <SERVICE_ROLE_KEY>"}'::jsonb,
     body    := '{"trigger":"cron"}'::jsonb
   );

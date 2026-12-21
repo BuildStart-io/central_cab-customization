@@ -8,6 +8,7 @@ import Auth from "./pages/Auth";
 import Dashboard from "./pages/Dashboard";
 import Products from "./pages/Products";
 import Faqs from "./pages/Faqs";
+import AiTraining from "./pages/AiTraining";
 import Orders from "./pages/Orders";
 import Conversations from "./pages/Conversations";
 import Leads from "./pages/Leads";
@@ -42,6 +43,7 @@ const App = () => (
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/dashboard/products" element={<Products />} />
           <Route path="/dashboard/faqs" element={<Faqs />} />
+          <Route path="/dashboard/ai-training" element={<AiTraining />} />
           <Route path="/dashboard/orders" element={<Orders />} />
           <Route path="/dashboard/conversations" element={<Conversations />} />
           <Route path="/dashboard/leads" element={<Leads />} />

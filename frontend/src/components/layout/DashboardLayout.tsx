@@ -21,7 +21,8 @@ import {
   Target,
   Lock,
   Pin,
-  PinOff
+  PinOff,
+  BrainCircuit
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import buildstartLogo from "@/assets/buildstart-logo.png";
@@ -34,6 +35,7 @@ const allBusinessNavItems = [
   { href: "/dashboard/leads", label: "Leads", icon: Target, permission: "leads" },
   { href: "/dashboard/products", label: "Products", icon: Package, permission: "products" },
   { href: "/dashboard/faqs", label: "FAQs", icon: HelpCircle, permission: "faqs" },
+  { href: "/dashboard/ai-training", label: "AI Training", icon: BrainCircuit, permission: "faqs" },
   { href: "/dashboard/orders", label: "Orders", icon: ShoppingCart, permission: "orders" },
   { href: "/dashboard/settings", label: "Settings", icon: Settings, permission: "settings" },
 ];
