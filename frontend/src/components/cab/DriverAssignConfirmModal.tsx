@@ -366,6 +366,8 @@ export default function DriverAssignConfirmModal({
         assigned_driver_phone: cleanAssigneePhone,
         assigned_vehicle_number: vehicleIdentifier.trim(),
         assigned_driver_license_url: licensePhotoUrl || null,
+        assigned_driver_message: driverMessage,
+        assigned_customer_message: customerMessage,
         driver_assigned_at: new Date().toISOString(),
         confirmation_3way_dispatched: true,
       };

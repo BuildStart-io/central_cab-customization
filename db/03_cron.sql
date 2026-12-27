@@ -25,6 +25,10 @@ BEGIN
     PERFORM cron.unschedule('send-broadcast-central_cab');
   END IF;
 
+  IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'send-trip-reminders-central_cab') THEN
+    PERFORM cron.unschedule('send-trip-reminders-central_cab');
+  END IF;
+
   -- Clean up any obsolete un-suffixed / old test job names if they exist
   IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'drain-central-cab-queue') THEN
     PERFORM cron.unschedule('drain-central-cab-queue');
@@ -67,6 +71,19 @@ SELECT cron.schedule(
     url     := '<FUNCTIONS_URL>/send-followups-central_cab',
     headers := '{"Content-Type":"application/json","Authorization":"Bearer <SERVICE_ROLE_KEY>"}'::jsonb,
     body    := '{}'::jsonb
+  );
+  $$
+);
+
+-- 2-day advance Trip Reminders for central_cab (Daily 08:30 AM Sri Lanka Time = 03:00 UTC).
+SELECT cron.schedule(
+  'send-trip-reminders-central_cab',
+  '0 3 * * *',
+  $$
+  SELECT net.http_post(
+    url     := '<FUNCTIONS_URL>/send-trip-reminders-central_cab',
+    headers := '{"Content-Type":"application/json","Authorization":"Bearer <SERVICE_ROLE_KEY>"}'::jsonb,
+    body    := '{"trigger":"cron"}'::jsonb
   );
   $$
 );
