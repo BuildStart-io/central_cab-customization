@@ -494,6 +494,55 @@ Output STRICTLY raw JSON (no markdown, no backticks):
   return { type: "trip_details", reply: "" };
 }
 
+function isBareLocationOrMapLink(text: string, messageType?: string): boolean {
+  if (messageType === "location") return true;
+  const trimmed = (text || "").trim();
+  if (!trimmed) return false;
+  if (/^https?:\/\/(?:maps\.google\.com|goo\.gl\/maps|maps\.app\.goo\.gl|www\.google\.com\/maps|google\.com\/maps|maps\.apple\.com|apple\.com\/maps|g\.co\/)\S*$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^location:\s*[-+]?\d{1,2}\.\d+,\s*[-+]?\d{1,3}\.\d+/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+async function hasRecentActiveOrder(
+  supabase: any,
+  userId: string,
+  phoneNumber: string
+): Promise<boolean> {
+  try {
+    const phoneDigits = String(phoneNumber || "").split("@")[0].replace(/\D/g, "");
+    const last9 = phoneDigits.slice(-9);
+    if (!phoneDigits) return false;
+
+    const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    const { data: recentOrders } = await supabase
+      .schema("central_cab")
+      .from("orders")
+      .select("id, status, customer_phone, whatsapp_phone, custom_fields")
+      .eq("user_id", userId)
+      .in("status", ["pending", "confirmed", "assigned"])
+      .gte("updated_at", cutoffIso)
+      .order("updated_at", { ascending: false })
+      .limit(20);
+
+    return (recentOrders || []).some((ord: any) => {
+      const cf = ord?.custom_fields || {};
+      const phones: string[] = [
+        ord?.customer_phone,
+        ord?.whatsapp_phone,
+        ...(Array.isArray(cf.customer_sent_phones) ? cf.customer_sent_phones : []),
+      ].map((p: any) => String(p || "").replace(/\D/g, ""));
+      return phones.some((d) => d && (d === phoneDigits || (last9.length >= 7 && d.endsWith(last9))));
+    });
+  } catch (err) {
+    console.warn("[hasRecentActiveOrder] Warning:", err);
+    return false;
+  }
+}
+
 export async function processCustomerChatStep(
   supabase: any,
   supabaseUrl: string,
@@ -522,6 +571,43 @@ export async function processCustomerChatStep(
       session.current_step === "AWAITING_DETAILS" &&
       sentAtMs > 0 &&
       (Date.now() - sentAtMs) < SIMPLE_LEAD_COOLDOWN_MS;
+
+    // Guard for customers who already have an active/confirmed/assigned order (last 48h):
+    // Prevent re-sending Welcome + 10-point form or firing false "New Trip Lead" alerts on pickup map links / short acks.
+    const activeOrderExists = await hasRecentActiveOrder(supabase, userId, phoneNumber);
+    if (activeOrderExists) {
+      if (isBareLocationOrMapLink(trimmed, messageType)) {
+        console.log(`[stateMachine] SIMPLE_LEAD_MODE: Active order exists for ${phoneNumber}; ignoring bare map/location pin (no false New Trip Lead).`);
+        return {
+          replyText: "",
+          nextFlow: "IDLE",
+          nextStep: "BOOKING_COMPLETED",
+          sessionData: data,
+        };
+      }
+
+      if (!isWithinCooldown) {
+        // Still answer direct FAQ questions cleanly, but never re-send Welcome + 10-point form on an active order
+        if (trimmed && isPossibleQuestion(trimmed, messageType)) {
+          const classified = await classifyLeadOrFaqWithAi(supabase, userId, trimmed, phoneNumber);
+          if (classified.type === "faq_question" && classified.reply) {
+            return {
+              replyText: classified.reply,
+              nextFlow: "IDLE",
+              nextStep: "BOOKING_COMPLETED",
+              sessionData: data,
+            };
+          }
+        }
+        console.log(`[stateMachine] SIMPLE_LEAD_MODE: Active order exists for ${phoneNumber}; suppressing duplicate Welcome + 10-point form.`);
+        return {
+          replyText: "",
+          nextFlow: "IDLE",
+          nextStep: "BOOKING_COMPLETED",
+          sessionData: data,
+        };
+      }
+    }
 
     // First message (or after 24-hour cooldown): send Welcome banner/text + 10-point Sinhala form
     if (!isWithinCooldown) {

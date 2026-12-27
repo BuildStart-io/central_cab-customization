@@ -316,7 +316,7 @@ async function handleSingleMessage(
           .from("orders")
           .select("*")
           .eq("user_id", userId)
-          .in("status", ["pending", "assigned"])
+          .in("status", ["pending", "assigned", "confirmed"])
           .order("updated_at", { ascending: false })
           .limit(15);
 
@@ -381,6 +381,23 @@ async function handleSingleMessage(
               body: JSON.stringify({ to: targetAdminPhone, message: adminAlert, sessionApiKey }),
             }).catch((e) => console.warn(`[${corrId}] Admin OK alert warning:`, e));
           }
+          // Mark session as BOOKING_COMPLETED so follow-up messages (e.g. pickup map pins) aren't treated as brand-new leads
+          await supabase
+            .schema("central_cab")
+            .from("bot_sessions")
+            .upsert({
+              phone_number: phoneNumber,
+              user_id: userId,
+              flow_type: "IDLE",
+              current_step: "BOOKING_COMPLETED",
+              session_data: {
+                ...(currentSession.session_data || {}),
+                last_order_code: matchedOrder.order_code,
+              },
+              last_interaction: nowIso,
+              updated_at: nowIso,
+            });
+
           console.log(`[${corrId}] ✅ Customer OK matched dashboard-sent order #${matchedOrder.order_code}; Admin notified.`);
           return;
         }
